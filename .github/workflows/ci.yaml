@@ -122,7 +122,7 @@ jobs:
                   - type: mrkdwn
                     text: "*Version:*\n`${{ steps.chart.outputs.version }}`"
                   - type: mrkdwn
-                    text: "*OCI Repo:*\n${{ inputs.oci_repo || 'oci://quay.io/duplocloud' }}"
+                    text: "*OCI Repo:*\nquay.io/duplocloud/helpdesk"
                   - type: mrkdwn
                     text: "*Commit:*\n<https://github.com/${{ github.repository }}/commit/${{ github.sha }}|${{ steps.chart.outputs.short_sha }}>"
               - type: actions
