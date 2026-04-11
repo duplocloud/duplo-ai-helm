@@ -87,9 +87,7 @@ jobs:
   notify-slack:
     name: 'Notify Slack on Publish'
     needs: helm-publish
-    if: |
-      always() &&
-      needs.helm-publish.result == 'success'
+    if: needs.helm-publish.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
