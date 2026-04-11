@@ -87,10 +87,7 @@ jobs:
   notify-slack:
     name: 'Notify Slack on Publish'
     needs: helm-publish
-    if: |
-      success() &&
-      github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/brownfield-providerdb-add' || github.ref == 'refs/heads/feature/workspaces')
+    if: needs.helm-publish.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -98,13 +95,15 @@ jobs:
       - name: Read chart version
         id: chart
         run: |
+          set -euo pipefail
           VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
           NAME=$(grep '^name:' Chart.yaml | awk '{print $2}')
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "name=$NAME" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
 
       - name: Send Slack notification
-        uses: slackapi/slack-github-action@v2
+        uses: slackapi/slack-github-action@485a9d42d3a73031f12ec201c457e2ef47082e34  # v2.0.0
         with:
           method: chat.postMessage
           token: ${{ secrets.AI_SLACK_NOTIFICATION_TOKEN }}
@@ -115,7 +114,7 @@ jobs:
               - type: section
                 text:
                   type: mrkdwn
-                  text: ":helm: *Helm Chart Published*"
+                  text: ":package: *Helm Chart Published*"
               - type: section
                 fields:
                   - type: mrkdwn
@@ -125,7 +124,7 @@ jobs:
                   - type: mrkdwn
                     text: "*OCI Repo:*\n${{ inputs.oci_repo || 'oci://quay.io/duplocloud' }}"
                   - type: mrkdwn
-                    text: "*Commit:*\n<https://github.com/${{ github.repository }}/commit/${{ github.sha }}|${{ github.sha && github.sha[:7] || '' }}>"
+                    text: "*Commit:*\n<https://github.com/${{ github.repository }}/commit/${{ github.sha }}|${{ steps.chart.outputs.short_sha }}>"
               - type: actions
                 elements:
                   - type: button
