@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "duplo-ai-helpdesk.configMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+data:
+  ASPNETCORE_ENVIRONMENT: {{ .Values.config.aspnetcoreEnvironment | quote }}
+  MongoDB__DatabaseName: {{ .Values.config.mongoDbDatabaseName | quote }}
+  Authentication__SuperUsers: {{ .Values.config.authSuperUsers | quote }}
+  Authentication__AllowedOrigins: {{ .Values.config.authAllowedOrigins | quote }}
+  Authentication__FrontendBaseUrl: {{ .Values.config.authFrontendBaseUrl | quote }}
+  Authentication__OpenIdConnect__CallbackPath: {{ .Values.config.authCallbackPath | quote }}
+  AIStudio__IsMasterDisabled: {{ .Values.config.aiStudioIsMasterDisabled | quote }}
+  AIStudio__XtermHost: {{ .Values.xterm.hostname | quote }}
+  DUPLO_MASTER_URL: {{ .Values.config.duploMasterUrl | quote }}
+  INFRA_REGION: {{ .Values.config.infraRegion | quote }}
+  AgentBaseUrl: {{ .Values.config.agentBaseUrl | default (printf "http://%s-duplo-agent:%d" (include "duplo-ai-helpdesk.fullname" .) (.Values.duploAgent.service.port | int)) | quote }}

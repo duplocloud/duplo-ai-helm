@@ -1,0 +1,46 @@
+{{- if .Values.internalIngress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-internal
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+  {{- with .Values.internalIngress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.internalIngress.className }}
+  ingressClassName: {{ .Values.internalIngress.className | quote }}
+  {{- end }}
+  {{- if .Values.internalIngress.tls }}
+  tls:
+    {{- toYaml .Values.internalIngress.tls | nindent 4 }}
+  {{- end }}
+  rules:
+    - {{- if .Values.internalIngress.hostname }}
+      host: {{ .Values.internalIngress.hostname | quote }}
+      {{- end }}
+      http:
+        paths:
+          {{- range .Values.internalIngress.paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType }}
+            backend:
+              service:
+                {{- if eq .service "duplo-agent" }}
+                name: {{ include "duplo-ai-helpdesk.fullname" $ }}-duplo-agent
+                port:
+                  number: {{ $.Values.duploAgent.service.port }}
+                {{- else if eq .service "slack-backend" }}
+                name: {{ include "duplo-ai-helpdesk.fullname" $ }}-slack-backend
+                port:
+                  number: 3000
+                {{- else if eq .service "backend" }}
+                name: {{ include "duplo-ai-helpdesk.fullname" $ }}-backend
+                port:
+                  number: {{ $.Values.backend.service.port }}
+                {{- end }}
+          {{- end }}
+{{- end }}

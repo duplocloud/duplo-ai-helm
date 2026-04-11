@@ -1,0 +1,832 @@
+# -- Override the chart name
+nameOverride: ""
+# -- Override the full release name
+fullnameOverride: ""
+
+# -- Image pull secrets for all pods
+imagePullSecrets: []
+
+# -- Global nodeSelector applied to all pods. Per-component nodeSelector is merged on top (component wins).
+nodeSelector: {}
+
+# -- Build provenance metadata annotated on pods
+build:
+  ref: ""
+  sha: ""
+  tag: ""
+
+# -----------------------------------------------------------------------------
+# Backend (duplo-ai-studio ASP.NET Core)
+# -----------------------------------------------------------------------------
+backend:
+  image:
+    # -- Backend container image repository
+    repository: quay.io/duplocloud/duplo-ai-helpdesk
+    # -- Image tag; defaults to chart appVersion when set to "latest"
+    tag: v1.0.1
+    # -- Image pull policy
+    pullPolicy: IfNotPresent
+
+  # -- Number of backend pod replicas
+  replicaCount: 1
+
+  service:
+    # -- Kubernetes Service type for the backend
+    type: ClusterIP
+    # -- Service port exposed to other cluster services
+    port: 60021
+    # -- Container port the backend listens on
+    targetPort: 60021
+    # nodePort is only used when type=NodePort
+    nodePort: ""
+
+  # -- CPU/memory resource requests and limits for the backend container
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+  # -- Liveness probe configuration for the backend container
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: 60021
+    initialDelaySeconds: 30
+    periodSeconds: 15
+    failureThreshold: 3
+
+  # -- Readiness probe configuration for the backend container
+  readinessProbe:
+    httpGet:
+      path: /healthz
+      port: 60021
+    initialDelaySeconds: 15
+    periodSeconds: 10
+    failureThreshold: 3
+
+  # -- Horizontal Pod Autoscaler settings for the backend
+  hpa:
+    # -- Enable HPA for the backend
+    enabled: false
+    # -- Minimum number of backend replicas
+    minReplicas: 1
+    # -- Maximum number of backend replicas
+    maxReplicas: 5
+    # -- Target CPU utilization percentage that triggers scaling
+    targetCPUUtilizationPercentage: 70
+    # Leave empty to omit the memory metric
+    targetMemoryUtilizationPercentage: ""
+
+  serviceAccount:
+    # -- Create a dedicated ServiceAccount
+    create: true
+    # -- Annotations on the ServiceAccount (e.g. IRSA role-arn)
+    annotations: {}
+    # eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/my-role
+    name: ""
+
+  # -- Annotations added to backend pods
+  podAnnotations: {}
+
+  # -- nodeSelector for backend pods (merged with global nodeSelector)
+  nodeSelector: {}
+  # -- Tolerations for backend pods
+  tolerations: []
+  # -- Affinity rules for backend pods
+  affinity: {}
+
+  # -- Additional raw environment variables injected into the backend container
+  extraEnv: []
+  # - name: MY_VAR
+  #   value: "my-value"
+
+  # -- Persistent volume mount for shared file storage (EFS / Filestore / Azure Files / NFS)
+  persistence:
+    # -- Enable a PersistentVolumeClaim for the backend. When false, no volume is mounted.
+    enabled: true
+    # -- Reference a pre-existing PVC instead of creating one. Skips PVC creation when set.
+    existingClaim: ""
+    # -- StorageClass to use for the PVC.
+    #    AWS EFS:          "efs-sc"
+    #    GCP Filestore:    "filestore-rwx"
+    #    Azure Files NFS:  "azurefile-csi-nfs"
+    #    In-cluster NFS:   "nfs"  (requires nfsServer.enabled=true)
+    #    Leave empty to use the cluster default StorageClass.
+    storageClass: ""
+    # -- Access modes. ReadWriteMany is required when replicaCount > 1.
+    accessModes:
+      - ReadWriteMany
+    # -- Requested storage size.
+    size: 10Gi
+    # -- Path inside the backend container where the volume is mounted.
+    mountPath: /data/ai-helpdesk
+    # -- Optional sub-path within the volume to mount (useful to isolate tenants or environments).
+    subPath: ""
+
+# -----------------------------------------------------------------------------
+# Frontend (nginx)
+# -----------------------------------------------------------------------------
+frontend:
+  image:
+    # -- Frontend container image repository
+    repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
+    # -- Image tag
+    tag: f51cfab0156fb5fa5beeb529640da7b74155a31d-linux-amd64
+    # -- Image pull policy
+    pullPolicy: IfNotPresent
+
+  # -- Number of frontend pod replicas
+  replicaCount: 1
+
+  service:
+    # -- Kubernetes Service type for the frontend
+    type: ClusterIP
+    # -- Service port exposed to other cluster services
+    port: 80
+    # -- Container port nginx listens on
+    targetPort: 80
+    nodePort: ""
+
+  # -- CPU/memory resource requests and limits for the frontend container
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+  # -- Liveness probe configuration for the frontend container
+  livenessProbe:
+    httpGet:
+      path: /
+      port: 80
+    initialDelaySeconds: 10
+    periodSeconds: 15
+    failureThreshold: 3
+
+  # -- Readiness probe configuration for the frontend container
+  readinessProbe:
+    httpGet:
+      path: /
+      port: 80
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    failureThreshold: 3
+
+  # -- Annotations added to frontend pods
+  podAnnotations: {}
+
+  # -- Pod-level security context for the frontend pod
+  podSecurityContext: {}
+
+  # -- Container-level security context for the frontend container
+  securityContext: {}
+
+  # -- nodeSelector for frontend pods (merged with global nodeSelector)
+  nodeSelector: {}
+  # -- Tolerations for frontend pods
+  tolerations: []
+  # -- Affinity rules for frontend pods
+  affinity: {}
+
+# -----------------------------------------------------------------------------
+# Non-sensitive application configuration (ConfigMap)
+# -----------------------------------------------------------------------------
+config:
+  # -- ASP.NET Core environment name (Development / Staging / Production)
+  aspnetcoreEnvironment: Production
+  # -- MongoDB database name the backend connects to
+  mongoDbDatabaseName: duplo-ai-helpdesk
+  # -- Comma-separated list of email addresses granted super-user privileges
+  authSuperUsers: ""
+  # -- Comma-separated list of origins allowed by the CORS policy
+  authAllowedOrigins: ""
+  # -- Public base URL of the frontend; used to construct OAuth redirect URIs
+  authFrontendBaseUrl: ""
+  # -- Relative path the OAuth provider redirects to after external login
+  authCallbackPath: /api/Account/ExternalLoginCallback
+  # -- When true, disables the AI Studio master account integration
+  aiStudioIsMasterDisabled: true
+  # -- DuploCloud master URL. Must be set aiStudioIsMasterDisabled is false. Example: https://your-portal.duplocloud.net
+  duploMasterUrl: ""
+  # -- AWS/infra region used for storage configuration (e.g. us-east-1)
+  infraRegion: "us-east-1"
+  # -- Override the Agent base URL. If empty, defaults to the in-cluster duplo-agent service URL.
+  agentBaseUrl: ""
+
+# -----------------------------------------------------------------------------
+# Sensitive configuration (Secret)
+# -----------------------------------------------------------------------------
+secrets:
+  # -- If set, use this pre-existing Secret instead of creating one.
+  #    The existing secret must contain all required keys.
+  existingSecret: ""
+
+  # -- MongoDB connection string (only used when mongodb.enabled=false)
+  mongoDbConnectionString: ""
+
+  # -- Required: random secret for internal JWT signing
+  jwtSharedSecret: ""
+
+  # -- 96-byte base64-encoded master key for secrets encryption (CSFLE).
+  #    Leave empty to auto-generate on first install and reuse on upgrades.
+  #    To manually generate: openssl rand -base64 96
+  encryptionMasterKey: ""
+
+  # -- Google OAuth
+  googleClientId: ""
+  googleClientSecret: ""
+
+  # -- Microsoft OAuth
+  microsoftClientId: ""
+  microsoftClientSecret: ""
+  microsoftTenantId: ""
+
+  # -- Keycloak OAuth
+  keycloakAuthority: ""
+  keycloakClientId: ""
+  keycloakClientSecret: ""
+
+# -----------------------------------------------------------------------------
+# In-cluster NFS server provisioner
+# Enable when no external RWX StorageClass (EFS, Filestore, Azure Files) is available.
+# When enabled, a StorageClass named by nfs-server.storageClass.name is created and
+# the backend PVC will automatically use it (unless backend.persistence.storageClass
+# is explicitly set to something else).
+# Set to false when providing an external StorageClass via backend.persistence.storageClass.
+# -----------------------------------------------------------------------------
+nfs-server:
+  # -- Install the in-cluster NFS server provisioner sub-chart
+  enabled: false
+  storageClass:
+    # -- Name of the StorageClass the NFS provisioner creates and the backend PVC will use
+    name: nfs
+
+# -----------------------------------------------------------------------------
+# Bitnami MongoDB sub-chart with Backups Enabled
+# See: https://github.com/bitnami/charts/tree/main/bitnami/mongodb
+# -----------------------------------------------------------------------------
+mongodb:
+  # -- Enable the Bitnami MongoDB sub-chart. Set to false to use an external MongoDB instance
+  #    and provide secrets.mongoDbConnectionString instead.
+  enabled: true
+  # -- MongoDB container image. Pinned to a specific digest for reproducibility.
+  image:
+    registry: public.ecr.aws
+    repository: bitnami/mongodb
+    tag: 7.0.14-debian-12-r3
+  auth:
+    # -- MongoDB root username
+    rootUser: authuser
+    # -- MongoDB root password. Required when mongodb.enabled=true.
+    rootPassword: ""
+  persistence:
+    # -- Enable persistent storage for MongoDB data
+    enabled: true
+    # -- Size of the MongoDB PersistentVolumeClaim
+    size: 8Gi
+    # -- StorageClass for the MongoDB PVC. Leave empty to use the cluster default.
+    storageClass: ""
+
+  # Built-in backup CronJob (mongodump → PVC)
+  # Docs: https://github.com/bitnami/charts/tree/main/bitnami/mongodb#backup
+  backup:
+    # -- Enable the backup CronJob
+    enabled: true
+    cronjob:
+      # -- Cron schedule for the backup job (default: daily at 02:00)
+      schedule: "0 0 * * *"
+      # -- How many failed job records to keep
+      failedJobsHistoryLimit: 1
+      # -- How many successful job records to keep
+      successfulJobsHistoryLimit: 2
+      # -- Seconds to wait before declaring the job missed its schedule
+      startingDeadlineSeconds: ""
+      # -- TTL to auto-delete finished job pods (leave empty to disable)
+      ttlSecondsAfterFinished: ""
+
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
+
+      storage:
+        # -- Reference a pre-existing PVC instead of creating one (standalone arch only)
+        existingClaim: ""
+        # -- StorageClass for the backup PVC. Leave empty for cluster default.
+        #    Use "efs-sc", "filestore-rwx", etc. to match your environment.
+        storageClass: ""
+        # -- Access mode. ReadWriteOnce is fine for a standalone backup job.
+        accessModes:
+          - ReadWriteOnce
+        # -- How much disk space to reserve for backup dumps
+        size: 25Gi
+        # -- Mount path inside the backup container
+        mountPath: /backup/mongodb
+        # -- Optional sub-path within the volume
+        subPath: ""
+        # -- Set to "keep" to preserve the PVC when `helm delete` is run
+        resourcePolicy: ""
+
+# -----------------------------------------------------------------------------
+# xterm (terminal + SSO-proxy sidecar)
+# -----------------------------------------------------------------------------
+xterm:
+  # -- Enable the xterm terminal component
+  enabled: true
+
+  # -- Hostname for host-based ingress routing to xterm.
+  hostname: ""
+
+  # -- Number of xterm pod replicas
+  replicaCount: 1
+
+  image:
+    # -- XTerm container image repository
+    repository: quay.io/duplocloud/duplo-xterm
+    # -- XTerm image tag
+    tag: v0.1.2
+    # -- Image pull policy
+    pullPolicy: IfNotPresent
+
+  # -- CPU/memory resource requests and limits for the xterm container
+  resources: {}
+
+  # -- nodeSelector for xterm pods (merged with global nodeSelector)
+  nodeSelector: {}
+  # -- Tolerations for xterm pods
+  tolerations: []
+  # -- Affinity rules for xterm pods
+  affinity: {}
+
+  # -- SSO proxy sidecar that sits in front of the xterm process
+  proxy:
+    image:
+      # -- SSO proxy container image repository
+      repository: quay.io/duplocloud/duplo-ai-sso-proxy
+      # -- SSO proxy image tag
+      tag: v0.0.13
+      # -- Image pull policy
+      pullPolicy: IfNotPresent
+
+    # -- URL the proxy forwards requests to (xterm listens on this inside the pod)
+    backendUrl: "http://localhost:6060"
+
+    # -- Override for PORTAL_HOST env var. Defaults to config.authFrontendBaseUrl if empty.
+    # This needs to be set when HelpDesk is deployed in integrated mode. This URL needs
+    # to be set to the Core Platform Portal URL.
+    portalHost: ""
+
+    # -- CPU/memory resource requests and limits for the SSO proxy sidecar
+    resources: {}
+
+# -----------------------------------------------------------------------------
+# Ingress
+# -----------------------------------------------------------------------------
+ingress:
+  enabled: true
+  # -- IngressClass name (e.g. "alb" for AWS ALB Ingress Controller)
+  className: alb
+  # -- Annotations applied to the Ingress resource. Commonly used for ALB configuration.
+  annotations: {}
+  # alb.ingress.kubernetes.io/scheme: internet-facing
+  # alb.ingress.kubernetes.io/target-type: ip
+
+  # -- Each entry becomes a path under the main host rule (host derived from config.authFrontendBaseUrl).
+  #    service: "backend"    routes to the backend Service.
+  #    service: "mcp-server" routes to the MCP Server Service (requires duploMcpServer.enabled=true).
+  #    Anything else routes to the frontend Service.
+  paths:
+    - path: /api
+      pathType: Prefix
+      service: backend
+    - path: /admin/IsGoogleAuthenticationDisabled
+      pathType: Prefix
+      service: backend
+    - path: /v3
+      pathType: Prefix
+      service: backend
+    - path: /v1
+      pathType: Prefix
+      service: backend
+    - path: /signin-google
+      pathType: Prefix
+      service: backend
+    - path: /access/GetAuthConfig
+      pathType: Prefix
+      service: backend
+    - path: /admin/GetUserRoleInfo
+      pathType: Prefix
+      service: backend
+    - path: /admin/GetAllUserRoles
+      pathType: Prefix
+      service: backend
+    - path: /admin/duploaccounts/ListDuploAccounts
+      pathType: Prefix
+      service: backend
+    - path: /admin/GetTenantsForUser
+      pathType: Prefix
+      service: backend
+    - path: /swagger
+      pathType: Prefix
+      service: backend
+    - path: /mcp
+      pathType: Prefix
+      service: mcp-server
+      port: 8000
+    - path: /
+      pathType: Prefix
+      service: frontend
+
+  # -- TLS configuration for the Ingress. When using ALB with ACM, TLS is terminated
+  #    at the load balancer via annotations and this block can be left empty.
+  tls: []
+  # - secretName: duplo-ai-helpdesk-tls
+  #   hosts:
+  #     - duplo-ai-helpdesk.example.com
+
+# -----------------------------------------------------------------------------
+# Internal Ingress for Agents/Services that should not be exposed to internet
+# -----------------------------------------------------------------------------
+internalIngress:
+  enabled: true
+  className: alb
+  # -- Optional hostname for host-based routing. Leave empty to match all hosts.
+  hostname: ""
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/target-type: ip
+  paths:
+    - path: /
+      pathType: Prefix
+      service: duplo-agent
+      port: 8000
+  tls: []
+
+# -----------------------------------------------------------------------------
+# Duplo-Agent (claude-code-generic-ai-agent)
+# -----------------------------------------------------------------------------
+duploAgent:
+  # -- Enable the DuploAgent deployment, service, and PVC.
+  #    The internalIngress duplo-agent paths require this to be true.
+  enabled: true
+
+  image:
+    # -- DuploAgent container image repository
+    repository: quay.io/duplocloud/duplo-agent
+    # -- Image tag
+    tag: v0.1.1
+    # -- Image pull policy
+    pullPolicy: IfNotPresent
+
+  # -- Number of DuploAgent pod replicas
+  replicaCount: 1
+
+  # -- Seconds Kubernetes waits for in-flight agent tasks to finish before force-killing the pod
+  terminationGracePeriodSeconds: 120
+
+  # -- Horizontal Pod Autoscaler settings for the DuploAgent
+  hpa:
+    # -- Enable HPA for the DuploAgent
+    enabled: false
+    # -- Minimum number of DuploAgent replicas
+    minReplicas: 1
+    # -- Maximum number of DuploAgent replicas
+    maxReplicas: 5
+    # -- Target CPU utilization percentage that triggers scaling
+    targetCPUUtilizationPercentage: 70
+    # -- Leave empty to omit the memory metric
+    targetMemoryUtilizationPercentage: 70
+    # -- Scale-down behavior: stabilization window and pod removal rate
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      periodSeconds: 120
+    # -- Scale-up behavior: stabilization window before adding pods
+    scaleUp:
+      stabilizationWindowSeconds: 30
+
+  service:
+    # -- Kubernetes Service type for the DuploAgent
+    type: ClusterIP
+    # -- Service port exposed to other cluster services
+    port: 8000
+    # -- Container port the DuploAgent listens on
+    targetPort: 8000
+    nodePort: ""
+
+  # -- CPU/memory resource requests and limits for the DuploAgent container
+  resources:
+    requests:
+      memory: 1Gi
+      cpu: 500m
+    limits:
+      memory: 8Gi
+      cpu: 2
+
+  # -- Liveness probe configuration for the DuploAgent container
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: 8000
+    timeoutSeconds: 5       # generous for a trivial handler
+    periodSeconds: 15       # no need to check frequently
+    failureThreshold: 4     # 60s grace (15x4) before kill
+
+  # -- Readiness probe configuration for the DuploAgent container
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: 8000
+    timeoutSeconds: 5
+    periodSeconds: 10
+    failureThreshold: 3     # stop routing traffic after 30s
+    initialDelaySeconds: 5
+
+  # -- Startup probe configuration for the DuploAgent container
+  startupProbe:
+    httpGet:
+      path: /health
+      port: 8000
+    failureThreshold: 12
+    initialDelaySeconds: 1
+    periodSeconds: 5
+    timeoutSeconds: 5
+
+  persistence:
+      # -- Enable the volume mount for the DuploAgent container.
+      enabled: true
+      # -- Name of a pre-existing PersistentVolumeClaim to mount.
+      #    When set, the chart skips PVC creation and uses this claim directly.
+      #    Leave empty to have the chart create a PVC automatically.
+      existingClaim: ""
+      # -- StorageClass for the auto-created PVC (only used when existingClaim is empty).
+      #    Leave empty to use the cluster default StorageClass.
+      storageClass: ""
+      # -- Access modes for the auto-created PVC.
+      accessModes:
+        - ReadWriteMany
+      # -- Storage size for the auto-created PVC.
+      size: 10Gi
+      # -- List of volume mounts for the DuploAgent container.
+      #    Each entry maps to a mountPath within the container using the shared EFS volume.
+      #    When set, mountPath and subPath below are ignored.
+      volumeMounts:
+        - mountPath: /data/tickets
+          name: efs
+          subPath: tickets
+        - mountPath: /data/projects
+          name: efs
+          subPath: projects
+        - mountPath: /data/skills
+          name: efs
+          subPath: skills
+          readOnly: true
+        - mountPath: /root/.claude/projects
+          name: efs
+          subPath: agents
+        - mountPath: /data/workspaces
+          name: efs
+          subPath: workspaces
+      # -- Path inside the DuploAgent container where the volume is mounted (used when volumeMounts is not set).
+      mountPath: /data
+      # -- Sub-path within the volume to mount (used when volumeMounts is not set).
+      subPath: ""
+
+  # -- Annotations added to DuploAgent pods
+  podAnnotations: {}
+
+  # -- Pod-level security context for the DuploAgent pod
+  podSecurityContext: {}
+
+  # -- Container-level security context for the DuploAgent container
+  securityContext: {}
+
+  # -- Additional raw environment variables injected into the DuploAgent container
+  extraEnv: []
+  # - name: CLAUDE_MODEL
+  #   value: "us.anthropic.claude-opus-4-1-20250805-v1:0"
+
+  # -- nodeSelector for DuploAgent pods (merged with global nodeSelector)
+  nodeSelector: {}
+  # -- Tolerations for DuploAgent pods
+  tolerations: []
+  # -- Affinity rules for DuploAgent pods
+  affinity: {}
+
+# -----------------------------------------------------------------------------
+# Slack-Backend
+# -----------------------------------------------------------------------------
+slackBackend:
+  # -- Enable the Slack Backend deployment and secret
+  enabled: true
+
+  image:
+    # -- Slack Backend container image repository
+    repository: quay.io/duplocloud/ai-helpdesk-slack-backend
+    # -- Image tag
+    tag: v0.1.4
+    # -- Image pull policy
+    pullPolicy: IfNotPresent
+
+  # -- Number of Slack Backend pod replicas
+  replicaCount: 1
+
+  # service:
+  #   # -- Kubernetes Service type for the Slack Backend
+  #   type: ClusterIP
+  #   # -- Service port exposed to other cluster services
+  #   port: 3000
+  #   # -- Container port Slack Backend listens on
+  #   targetPort: 3000
+  #   nodePort: ""
+
+  # -- CPU/memory resource requests and limits for the Slack Backend container
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+  # -- Liveness probe configuration for the Slack Backend container
+  livenessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /health
+      port: 3000
+    periodSeconds: 5
+
+  # -- Readiness probe configuration for the Slack Backend container
+  readinessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /health
+      port: 3000
+    periodSeconds: 5
+
+  # -- Startup probe configuration for the Slack Backend container
+  startupProbe:
+    failureThreshold: 25
+    httpGet:
+      path: /health
+      port: 3000
+    initialDelaySeconds: 60
+    periodSeconds: 10
+
+  # -- Application-level environment variables injected into the Slack Backend container
+  env:
+    # -- Display label used for workspaces in the helpdesk UI
+    helpdeskWorkspaceLabel: ""
+    # -- Default workspace name the Slack Backend connects to
+    helpdeskDefaultWorkspace: ""
+    # -- Default agent assigned to new helpdesk sessions
+    helpdeskDefaultAgent: ""
+    # -- Comma-separated list of scope IDs the Slack Backend is permitted to access
+    helpdeskAllowedScopeIds: ""
+
+# ---------------------------------------------------------------------------
+  # Secret configuration for Slack OAuth tokens and signing secrets.
+  #
+  # OPTION A — Let the chart create the secret:
+  #   Set existingSecret: "" and create: true, then fill in the data fields.
+  #   The chart will create a Secret named by secretName on first install.
+  #
+  # OPTION B — Use a pre-existing secret (default):
+  #   Set existingSecret to the name of your secret and leave create: false.
+  #   The chart will reference that secret directly and will NOT create one.
+  # ---------------------------------------------------------------------------
+  envFromSecret:
+      # -- Set to true to have the chart create the secret from the data below.
+      #    Defaults to true. Set to false only if you are managing the secret externally.
+      create: true
+
+      # -- Name of the Secret the chart will create.
+      secretName: "slack-managed-portals"
+
+      # -- Secret key/value pairs. Empty values are allowed — the secret will
+      #    still be created so you can patch it later.
+      data:
+        # -- Slack app-level token (starts with xapp-)
+        SLACK_APP_TOKEN: ""
+        # -- Slack bot OAuth token (starts with xoxb-)
+        SLACK_BOT_TOKEN: ""
+        # -- List of DuploCloud portal credentials. Provide as a YAML list;
+        #    the chart serializes it to JSON for the application.
+        #    Example:
+        #
+        #    DUPLO_SLACK_APP_PORTALS:
+        #      - duplo_host: https://your-tenant.duplocloud.net
+        #        duplo_token: your-duplo-token
+        #
+        DUPLO_SLACK_APP_PORTALS: []
+
+  # -- Annotations added to Slack Backend pods
+  podAnnotations: {}
+
+  # -- Pod-level security context for the Slack Backend pod
+  podSecurityContext: {}
+
+  # -- Container-level security context for the Slack Backend container
+  securityContext: {}
+
+  # -- nodeSelector for Slack Backend pods (merged with global nodeSelector)
+  nodeSelector: {}
+  # -- Tolerations for Slack Backend pods
+  tolerations: []
+  # -- Affinity rules for Slack Backend pods
+  affinity: {}
+
+# -----------------------------------------------------------------------------
+# Duplo MCP Server
+# ClusterIP service. Enable and configure the image/port once the image is known.
+# -----------------------------------------------------------------------------
+duploMcpServer:
+  # -- Enable the Duplo MCP Server deployment and service.
+  enabled: true
+  image:
+    # -- MCP Server container image repository
+    repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
+    # -- Image tag
+    tag: main-c130a25
+    # -- Image pull policy
+    pullPolicy: IfNotPresent
+  # -- Number of MCP Server pod replicas
+  replicaCount: 1
+
+  service:
+    # -- Kubernetes Service type for the MCP Server
+    type: ClusterIP
+    # -- Service port exposed to other cluster services
+    port: 8000
+    # -- Container port the MCP Server listens on (server binds to 0.0.0.0:8000)
+    targetPort: 8000
+    nodePort: ""
+
+  # -- CPU/memory resource requests and limits for the MCP Server container
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  # -- Liveness probe configuration for the MCP Server container
+  livenessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /health
+      port: 8000
+    periodSeconds: 10
+    initialDelaySeconds: 30
+
+  # -- Readiness probe configuration for the MCP Server container
+  readinessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /health
+      port: 8000
+    periodSeconds: 10
+    initialDelaySeconds: 10
+
+  # -- Startup probe configuration for the MCP Server container
+  startupProbe:
+    failureThreshold: 25
+    httpGet:
+      path: /health
+      port: 8000
+    initialDelaySeconds: 30
+    periodSeconds: 10
+
+  # -- Additional raw environment variables injected into the MCP Server container.
+  #    DUPLO_HOST is automatically defaulted to config.authFrontendBaseUrl (the helpdesk URL).
+  #    Override it here only if the MCP server needs to reach a different DuploCloud instance.
+  extraEnv: []
+  # - name: DUPLO_HOST
+  #   value: "https://other-instance.duplocloud.net"  # DUPLO_HOST is not coming from extraEnv — it's hardcoded directly into the /templates/duplo-mcp/deployment.yaml, sourced from config.authFrontendBaseUrl
+  # - name: LOG_LEVEL
+  #   value: "INFO"                                   # optional; DEBUG for verbose output
+
+  # -- Annotations added to MCP Server pods
+  podAnnotations: {}
+
+  # -- Pod-level security context for the MCP Server pod
+  podSecurityContext: {}
+
+  # -- Container-level security context for the MCP Server container
+  securityContext: {}
+
+  # -- nodeSelector for MCP Server pods (merged with global nodeSelector)
+  nodeSelector: {}
+  # -- Tolerations for MCP Server pods
+  tolerations: []
+  # -- Affinity rules for MCP Server pods
+  affinity: {}

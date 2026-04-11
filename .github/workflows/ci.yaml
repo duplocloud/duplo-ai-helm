@@ -1,0 +1,85 @@
+name: 'Helm Chart CI/CD'
+
+on:
+  push:
+    branches:
+      - 'main'
+  pull_request:
+    branches:
+      - 'main'
+
+  workflow_dispatch:
+    inputs:
+      chart_version:
+        description: 'Optional: override chart version to publish (SemVer). If empty, uses helm/Chart.yaml version.'
+        required: false
+        default: ''
+        type: string
+      oci_repo:
+        description: 'OCI target repo'
+        required: false
+        default: 'oci://quay.io/duplocloud'
+        type: string
+
+jobs:
+  ci-checks:
+    name: 'CI Checks'
+    uses: duplocloud-internal/.github/.github/workflows/ci-checks.yml@feature/DUPLO-35229-update-service-pipeline
+    secrets:
+      GITLEAKS_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
+  helm-validate:
+    name: 'Helm Validate'
+    needs: ci-checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - name: Add Bitnami repo
+        run: helm repo add bitnami https://charts.bitnami.com/bitnami
+
+      - name: Add nfs repo
+        run: helm repo add nfs-ganesha-server-and-external-provisioner https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner
+
+      - name: Cache helm dependencies
+        uses: actions/cache@v4
+        with:
+          path: charts
+          key: helm-deps-${{ runner.os }}-${{ hashFiles('Chart.lock') }}
+          restore-keys: |
+            helm-deps-${{ runner.os }}-
+
+      - name: Build chart dependencies
+        run: helm dependency build
+
+      - name: Helm lint
+        run: helm lint . --set secrets.existingSecret="ci-placeholder-secret" --set backend.persistence.storageClass=standard
+
+      - name: Helm template (values)
+        run: |
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            > /dev/null
+
+  helm-publish:
+    name: 'Publish Helm Chart (OCI -> Quay)'
+    needs: helm-validate
+    if: |
+      success() &&
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/brownfield-providerdb-add' || github.ref == 'refs/heads/feature/workspaces')
+    uses: duplocloud-internal/.github/.github/workflows/helm-helpdesk.yml@feature/Duplo-helm-cicd
+    with:
+      chart_path: .
+      oci_repo: ${{ inputs.oci_repo || 'oci://quay.io/duplocloud' }}
+      chart_version: ${{ inputs.chart_version || '' }}
+    secrets:
+      REGISTRY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      REGISTRY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}

@@ -1,0 +1,73 @@
+{{- if .Values.xterm.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-xterm
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: xterm
+spec:
+  replicas: {{ .Values.xterm.replicaCount }}
+  selector:
+    matchLabels:
+      app: xterm
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  revisionHistoryLimit: 10
+  progressDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: xterm
+        {{- include "duplo-ai-helpdesk.labels" . | nindent 8 }}
+        app.kubernetes.io/component: xterm
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 30
+      dnsPolicy: ClusterFirst
+      containers:
+        - name: xterm
+          image: "{{ .Values.xterm.image.repository }}:{{ .Values.xterm.image.tag }}"
+          imagePullPolicy: {{ .Values.xterm.image.pullPolicy }}
+          securityContext:
+            privileged: true
+          resources:
+            {{- toYaml .Values.xterm.resources | nindent 12 }}
+        - name: proxy
+          image: "{{ .Values.xterm.proxy.image.repository }}:{{ .Values.xterm.proxy.image.tag }}"
+          imagePullPolicy: {{ .Values.xterm.proxy.image.pullPolicy }}
+          env:
+            - name: PORTAL_HOST
+              value: {{ .Values.xterm.proxy.portalHost | default .Values.config.authFrontendBaseUrl | quote }}
+            - name: BACKEND_URL
+              value: {{ .Values.xterm.proxy.backendUrl | quote }}
+            - name: FLASK_APP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.fullname" . }}-xterm-flask-secret
+                  key: flask-app-secret
+          resources:
+            {{- toYaml .Values.xterm.proxy.resources | nindent 12 }}
+      {{- $nodeSelector := merge .Values.xterm.nodeSelector .Values.nodeSelector }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.xterm.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.xterm.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

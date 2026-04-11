@@ -1,0 +1,23 @@
+{{- if .Values.duploMcpServer.enabled -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-mcp-server
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp-server
+spec:
+  type: {{ .Values.duploMcpServer.service.type }}
+  selector:
+    {{- include "duplo-ai-helpdesk.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp-server
+  ports:
+    - name: http
+      protocol: TCP
+      port: {{ .Values.duploMcpServer.service.port }}
+      targetPort: {{ .Values.duploMcpServer.service.targetPort }}
+      {{- if and (eq .Values.duploMcpServer.service.type "NodePort") .Values.duploMcpServer.service.nodePort }}
+      nodePort: {{ .Values.duploMcpServer.service.nodePort }}
+      {{- end }}
+{{- end }}

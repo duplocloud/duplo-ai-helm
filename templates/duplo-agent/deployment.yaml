@@ -1,0 +1,87 @@
+{{- if .Values.duploAgent.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-duplo-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: duplo-agent
+spec:
+  {{- if not .Values.duploAgent.hpa.enabled }}
+  replicas: {{ .Values.duploAgent.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "duplo-ai-helpdesk.duploAgent.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
+        {{- with .Values.duploAgent.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "duplo-ai-helpdesk.duploAgent.selectorLabels" . | nindent 8 }}
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.duploAgent.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.duploAgent.podSecurityContext | nindent 8 }}
+      containers:
+        - name: duplo-agent
+          securityContext:
+            {{- toYaml .Values.duploAgent.securityContext | nindent 12 }}
+          image: "{{ .Values.duploAgent.image.repository }}:{{ .Values.duploAgent.image.tag }}"
+          imagePullPolicy: {{ .Values.duploAgent.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.duploAgent.service.targetPort }}
+              protocol: TCP
+          livenessProbe:
+            {{- toYaml .Values.duploAgent.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.duploAgent.readinessProbe | nindent 12 }}
+          startupProbe:
+            {{- toYaml .Values.duploAgent.startupProbe | nindent 12 }}
+          resources:
+            {{- toYaml .Values.duploAgent.resources | nindent 12 }}
+          {{- with .Values.duploAgent.extraEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if .Values.duploAgent.persistence.enabled }}
+          volumeMounts:
+            {{- if .Values.duploAgent.persistence.volumeMounts }}
+            {{- toYaml .Values.duploAgent.persistence.volumeMounts | nindent 12 }}
+            {{- else }}
+            - name: efs
+              mountPath: {{ .Values.duploAgent.persistence.mountPath }}
+              {{- if .Values.duploAgent.persistence.subPath }}
+              subPath: {{ .Values.duploAgent.persistence.subPath }}
+              {{- end }}
+            {{- end }}
+          {{- end }}
+      {{- if .Values.duploAgent.persistence.enabled }}
+      volumes:
+        - name: efs
+          persistentVolumeClaim:
+            claimName: {{ .Values.backend.persistence.existingClaim | default (printf "%s-backend" (include "duplo-ai-helpdesk.fullname" .)) }}
+      {{- end }}
+      {{- $nodeSelector := merge .Values.duploAgent.nodeSelector .Values.nodeSelector }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.duploAgent.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.duploAgent.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

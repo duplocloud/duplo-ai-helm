@@ -1,0 +1,70 @@
+{{- if .Values.duploMcpServer.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-mcp-server
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp-server
+spec:
+  replicas: {{ .Values.duploMcpServer.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "duplo-ai-helpdesk.duploMcpServer.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
+        {{- with .Values.duploMcpServer.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "duplo-ai-helpdesk.duploMcpServer.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.duploMcpServer.podSecurityContext | nindent 8 }}
+      containers:
+        - name: mcp-server
+          securityContext:
+            {{- toYaml .Values.duploMcpServer.securityContext | nindent 12 }}
+          image: "{{ .Values.duploMcpServer.image.repository }}:{{ .Values.duploMcpServer.image.tag }}"
+          imagePullPolicy: {{ .Values.duploMcpServer.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.duploMcpServer.service.targetPort }}
+              protocol: TCP
+          livenessProbe:
+            {{- toYaml .Values.duploMcpServer.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.duploMcpServer.readinessProbe | nindent 12 }}
+          startupProbe:
+            {{- toYaml .Values.duploMcpServer.startupProbe | nindent 12 }}
+          resources:
+            {{- toYaml .Values.duploMcpServer.resources | nindent 12 }}
+          env:
+            - name: DUPLO_HOST
+              value: {{ .Values.config.authFrontendBaseUrl | quote }}
+            - name: SWAGGER_URLS
+              value: {{ printf "%s/swagger/v1/swagger.json" .Values.config.authFrontendBaseUrl | quote }}
+            {{- with .Values.duploMcpServer.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      {{- $nodeSelector := merge .Values.duploMcpServer.nodeSelector .Values.nodeSelector }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.duploMcpServer.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.duploMcpServer.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

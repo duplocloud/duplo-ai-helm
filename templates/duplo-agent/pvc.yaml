@@ -1,0 +1,19 @@
+{{- if and .Values.duploAgent.enabled .Values.duploAgent.persistence.enabled (not .Values.duploAgent.persistence.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-duplo-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: duplo-agent
+spec:
+  accessModes:
+    {{- toYaml .Values.duploAgent.persistence.accessModes | nindent 4 }}
+  {{- if .Values.duploAgent.persistence.storageClass }}
+  storageClassName: {{ .Values.duploAgent.persistence.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.duploAgent.persistence.size }}
+{{- end }}

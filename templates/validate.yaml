@@ -1,0 +1,3 @@
+{{- if and (not .Values.config.aiStudioIsMasterDisabled) (empty .Values.config.duploMasterUrl) }}
+  {{- fail "config.duploMasterUrl must be set when config.aiStudioIsMasterDisabled is false" }}
+{{- end }}

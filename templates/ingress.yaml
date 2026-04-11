@@ -1,0 +1,38 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className | quote }}
+  {{- end }}
+  {{- if .Values.ingress.tls }}
+  tls:
+    {{- toYaml .Values.ingress.tls | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- include "duplo-ai-helpdesk.ingressRule" (dict "host" (.Values.config.authFrontendBaseUrl | trimPrefix "https://" | trimPrefix "http://") "root" .) | nindent 4 }}
+    {{- if .Values.config.duploMasterUrl }}
+    {{- include "duplo-ai-helpdesk.ingressRule" (dict "host" (.Values.config.duploMasterUrl | trimPrefix "https://" | trimPrefix "http://") "root" .) | nindent 4 }}
+    {{- end }}
+    {{- if .Values.xterm.enabled }}
+    - host: {{ .Values.xterm.hostname | trimPrefix "https://" | trimPrefix "http://" | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "duplo-ai-helpdesk.fullname" . }}-xterm
+                port:
+                  number: 80
+    {{- end }}
+{{- end }}

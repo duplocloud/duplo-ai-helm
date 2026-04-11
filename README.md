@@ -1,0 +1,324 @@
+# duplo-ai-helpdesk Helm Chart
+
+## Overview
+
+This chart deploys the **duplo-ai-helpdesk** application stack:
+
+- **Backend** — ASP.NET Core API server
+- **Frontend** — nginx-served React SPA
+- **MongoDB** — Bitnami subchart (StatefulSet or Deployment)
+- **XTerm terminal** — optional web-based terminal integration
+
+The chart is **cloud-agnostic**. Cloud-specific configuration (ingress controller, file storage, object storage, IAM) is provided via values overrides documented below.
+
+---
+
+## Prerequisites
+
+- `helm` >= 3.x
+- `kubectl` configured for the target cluster
+- A Kubernetes cluster on AWS (EKS), GCP (GKE), or Azure (AKS)
+- Cloud-specific prerequisites listed in each section below
+
+---
+
+## Install Chart Dependencies
+
+```bash
+helm dependency update ./helm/duplo-ai-helpdesk
+```
+
+---
+
+## Deploy
+
+```bash
+helm upgrade --install <RELEASE_NAME> ./helm/duplo-ai-helpdesk \
+  --namespace <NAMESPACE> \
+  --values ./values-myenv.yaml \
+  --wait \
+  --timeout 5m
+```
+
+Add `--kubeconfig <PATH>` if not using the default kubeconfig.
+
+---
+
+## Cloud-Specific Configuration
+
+### AWS (EKS)
+
+**Prerequisites:**
+- AWS Load Balancer Controller installed
+- EFS CSI Driver installed + an EFS filesystem created with mount targets in each node subnet
+- ACM certificate for TLS
+- S3 bucket for object storage
+- (Optional) IRSA role for the backend ServiceAccount with S3 + EFS permissions
+
+```yaml
+config:
+  authFrontendBaseUrl: https://ai-helpdesk.example.com
+  authAllowedOrigins: https://ai-helpdesk.example.com,http://localhost:4200
+  authSuperUsers: admin@example.com
+  infraRegion: us-east-1          # AWS region
+  storageProvider: "0"            # 0 = S3
+  storageLocation: my-s3-bucket   # S3 bucket name
+
+ingress:
+  enabled: true
+  className: alb
+  annotations:
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:us-east-1:123456789012:certificate/<CERT_ID>
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/subnets: <SUBNET_ID_1>,<SUBNET_ID_2>
+    alb.ingress.kubernetes.io/security-groups: <SG_ID_1>,<SG_ID_2>
+
+backend:
+  persistence:
+    enabled: true
+    storageClass: efs-sc        # StorageClass backed by EFS CSI driver (pre-created)
+    accessModes: [ReadWriteMany]
+    size: 10Gi
+    mountPath: /data/ai-helpdesk
+  serviceAccount:
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/ai-helpdesk-backend-role
+
+mongodb:
+  auth:
+    rootUser: <DB_USERNAME>
+    rootPassword: <DB_PASSWORD>
+  useStatefulSet: true
+
+nodeSelector:
+  kubernetes.io/os: linux
+  tenantname: <NAMESPACE>
+
+secrets:
+  jwtSharedSecret: <RANDOM_SECRET>
+  googleClientId: <GOOGLE_CLIENT_ID>
+  googleClientSecret: <GOOGLE_CLIENT_SECRET>
+```
+
+**EFS StorageClass** (create once outside the chart):
+```yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: efs-sc
+provisioner: efs.csi.aws.com
+parameters:
+  provisioningMode: efs-ap
+  fileSystemId: fs-0abc1234        # your EFS filesystem ID
+  directoryPerms: "700"
+```
+
+---
+
+### GCP (GKE)
+
+**Prerequisites:**
+- nginx Ingress Controller installed (or GKE built-in ingress)
+- Filestore CSI Driver enabled on the cluster
+- GCS bucket for object storage
+- Workload Identity configured for the backend ServiceAccount
+
+```yaml
+config:
+  authFrontendBaseUrl: https://ai-helpdesk.example.com
+  authAllowedOrigins: https://ai-helpdesk.example.com,http://localhost:4200
+  authSuperUsers: admin@example.com
+  infraRegion: us-central1          # GCP region
+  storageProvider: "0"              # 0 = GCS (S3-compatible via HMAC keys)
+  storageLocation: my-gcs-bucket    # GCS bucket name
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    cert-manager.io/cluster-issuer: letsencrypt-prod   # requires cert-manager
+  tls:
+    - secretName: ai-helpdesk-tls
+      hosts:
+        - ai-helpdesk.example.com
+
+backend:
+  persistence:
+    enabled: true
+    storageClass: filestore-rwx     # StorageClass backed by Filestore CSI driver (pre-created)
+    accessModes: [ReadWriteMany]
+    size: 1Ti                       # Filestore minimum is 1Ti on Basic tier
+    mountPath: /data/ai-helpdesk
+  serviceAccount:
+    annotations:
+      iam.gke.io/gcp-service-account: ai-helpdesk@<GCP_PROJECT>.iam.gserviceaccount.com
+
+mongodb:
+  auth:
+    rootUser: <DB_USERNAME>
+    rootPassword: <DB_PASSWORD>
+  useStatefulSet: true
+
+nodeSelector:
+  kubernetes.io/os: linux
+
+secrets:
+  jwtSharedSecret: <RANDOM_SECRET>
+  googleClientId: <GOOGLE_CLIENT_ID>
+  googleClientSecret: <GOOGLE_CLIENT_SECRET>
+```
+
+**Filestore StorageClass** (create once outside the chart):
+```yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: filestore-rwx
+provisioner: filestore.csi.storage.gke.io
+parameters:
+  tier: standard
+  network: default
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+```
+
+---
+
+### Azure (AKS)
+
+**Prerequisites:**
+- nginx Ingress Controller or Azure Application Gateway Ingress Controller (AGIC) installed
+- Azure Files CSI Driver enabled (built-in on AKS >= 1.21)
+- Azure Blob Storage container for object storage
+- Azure Workload Identity or Pod Identity configured
+
+```yaml
+config:
+  authFrontendBaseUrl: https://ai-helpdesk.example.com
+  authAllowedOrigins: https://ai-helpdesk.example.com,http://localhost:4200
+  authSuperUsers: admin@example.com
+  infraRegion: eastus               # Azure region
+  storageProvider: "1"              # 1 = Azure Blob Storage
+  storageLocation: my-blob-container
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    cert-manager.io/cluster-issuer: letsencrypt-prod   # requires cert-manager
+  tls:
+    - secretName: ai-helpdesk-tls
+      hosts:
+        - ai-helpdesk.example.com
+
+  # -- Alternative: Azure Application Gateway Ingress Controller (AGIC)
+  # className: azure-application-gateway
+  # annotations:
+  #   appgw.ingress.kubernetes.io/ssl-redirect: "true"
+  #   appgw.ingress.kubernetes.io/backend-protocol: "http"
+
+backend:
+  persistence:
+    enabled: true
+    storageClass: azurefile-csi-nfs   # Azure Files NFS StorageClass (pre-created)
+    accessModes: [ReadWriteMany]
+    size: 100Gi
+    mountPath: /data/ai-helpdesk
+  serviceAccount:
+    annotations:
+      azure.workload.identity/client-id: <MANAGED_IDENTITY_CLIENT_ID>
+
+mongodb:
+  auth:
+    rootUser: <DB_USERNAME>
+    rootPassword: <DB_PASSWORD>
+  useStatefulSet: true
+
+nodeSelector:
+  kubernetes.io/os: linux
+
+secrets:
+  jwtSharedSecret: <RANDOM_SECRET>
+  googleClientId: <GOOGLE_CLIENT_ID>
+  googleClientSecret: <GOOGLE_CLIENT_SECRET>
+```
+
+**Azure Files NFS StorageClass** (create once outside the chart):
+```yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: azurefile-csi-nfs
+provisioner: file.csi.azure.com
+parameters:
+  protocol: nfs          # NFS is preferred over SMB for Linux containers
+  skuName: Standard_LRS
+mountOptions:
+  - nconnect=8
+volumeBindingMode: Immediate
+allowVolumeExpansion: true
+```
+
+---
+
+## Verify
+
+```bash
+# Check pods are running
+kubectl get pods -n <NAMESPACE> -l app.kubernetes.io/instance=<RELEASE_NAME>
+
+# Check PVCs are bound
+kubectl get pvc -n <NAMESPACE> -l app.kubernetes.io/instance=<RELEASE_NAME>
+
+# Health check the backend
+kubectl exec -n <NAMESPACE> deploy/<RELEASE_NAME>-helm-helpdesk-backend -- \
+  curl -sf http://localhost:60021/healthz
+
+# Tail backend logs
+kubectl logs -n <NAMESPACE> \
+  -l app.kubernetes.io/instance=<RELEASE_NAME>,app.kubernetes.io/component=backend \
+  --tail=50
+```
+
+---
+
+## Uninstall
+
+```bash
+helm uninstall <RELEASE_NAME> --namespace <NAMESPACE>
+
+# Secrets are kept by default (helm.sh/resource-policy: keep). Delete manually if needed:
+kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
+```
+
+---
+
+## Key Values Reference
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `config.authFrontendBaseUrl` | `""` | Public URL of the app |
+| `config.authAllowedOrigins` | `""` | CORS allowed origins |
+| `config.infraRegion` | `us-east-1` | Cloud region |
+| `config.storageProvider` | `"0"` | `0` = S3/GCS, `1` = Azure Blob |
+| `config.storageLocation` | `""` | Bucket / container name for object storage |
+| `secrets.jwtSharedSecret` | `""` | **Required.** JWT signing secret |
+| `mongodb.auth.rootPassword` | `""` | **Required.** MongoDB root password |
+| `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
+| `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
+| `ingress.enabled` | `false` | Enable ingress |
+| `ingress.className` | `alb` | Ingress class (`alb` / `nginx` / `azure-application-gateway`) |
+| `backend.persistence.enabled` | `true` | Mount shared file storage into the backend |
+| `backend.persistence.storageClass` | `""` | StorageClass for the backend PVC |
+| `backend.persistence.size` | `10Gi` | Backend PVC size |
+| `backend.persistence.mountPath` | `/data/ai-helpdesk` | Mount path inside the backend container |
+| `backend.persistence.existingClaim` | `""` | Use a pre-existing PVC (skips PVC creation) |
+| `backend.serviceAccount.annotations` | `{}` | IRSA / Workload Identity / Pod Identity annotations |
+| `xterm.hostname` | `""` | XTerm hostname (leave empty to disable) |

@@ -1,0 +1,40 @@
+1. Get the application status:
+   kubectl get pods -n {{ .Release.Namespace }} -l app.kubernetes.io/instance={{ .Release.Name }}
+
+{{- if .Values.ingress.enabled }}
+
+2. Application is accessible via Ingress:
+   {{- range .Values.ingress.hosts }}
+   {{- range .paths }}
+   {{- if eq .service "frontend" }}
+   Frontend: http{{ if $.Values.ingress.tls }}s{{ end }}://{{ (index $.Values.ingress.hosts 0).host }}{{ .path }}
+   {{- end }}
+   {{- if eq .service "backend" }}
+   Backend API: http{{ if $.Values.ingress.tls }}s{{ end }}://{{ (index $.Values.ingress.hosts 0).host }}{{ .path }}
+   {{- end }}
+   {{- end }}
+   {{- end }}
+
+{{- else }}
+
+2. Access the application via port-forward:
+
+   # Frontend
+   kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "duplo-ai-helpdesk.fullname" . }}-frontend 4200:80 &
+   open http://localhost:4200
+
+   # Backend API
+   kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "duplo-ai-helpdesk.fullname" . }}-backend 8080:80 &
+   curl http://localhost:8080/healthz
+
+{{- end }}
+
+3. Check backend health:
+   kubectl exec -n {{ .Release.Namespace }} deploy/{{ include "duplo-ai-helpdesk.fullname" . }}-backend -- \
+     curl -sf http://localhost:60021/healthz
+
+4. Secret lifecycle note:
+   The managed Secret '{{ include "duplo-ai-helpdesk.fullname" . }}-secrets' is annotated with
+   'helm.sh/resource-policy: keep' and will NOT be deleted by 'helm uninstall'.
+   To remove it manually:
+   kubectl delete secret -n {{ .Release.Namespace }} {{ include "duplo-ai-helpdesk.fullname" . }}-secrets
