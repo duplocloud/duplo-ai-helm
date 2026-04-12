@@ -23,7 +23,7 @@ backend:
     # -- Backend container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk
     # -- Image tag; defaults to chart appVersion when set to "latest"
-    tag: v1.0.1
+    tag: main-d751b98
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -134,7 +134,7 @@ frontend:
     # -- Frontend container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
     # -- Image tag
-    tag: f51cfab0156fb5fa5beeb529640da7b74155a31d-linux-amd64
+    tag: 37086740c6f9878f9bdfa181b368eb5877c5fd68-linux-amd64
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -352,7 +352,7 @@ xterm:
     # -- XTerm container image repository
     repository: quay.io/duplocloud/duplo-xterm
     # -- XTerm image tag
-    tag: v0.1.2
+    tag: main-d323e0b
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -372,7 +372,7 @@ xterm:
       # -- SSO proxy container image repository
       repository: quay.io/duplocloud/duplo-ai-sso-proxy
       # -- SSO proxy image tag
-      tag: v0.0.13
+      tag: v0.0.16
       # -- Image pull policy
       pullPolicy: IfNotPresent
 
@@ -482,7 +482,7 @@ duploAgent:
     # -- DuploAgent container image repository
     repository: quay.io/duplocloud/duplo-agent
     # -- Image tag
-    tag: v0.1.1
+    tag: main-b90f99d
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -631,7 +631,7 @@ slackBackend:
     # -- Slack Backend container image repository
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
     # -- Image tag
-    tag: v0.1.4
+    tag: main-8b770f5
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
