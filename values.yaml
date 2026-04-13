@@ -482,7 +482,7 @@ duploAgent:
     # -- DuploAgent container image repository
     repository: quay.io/duplocloud/duplo-agent
     # -- Image tag
-    tag: main-b90f99d
+    tag: main-1e11860
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
