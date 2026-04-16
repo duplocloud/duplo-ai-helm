@@ -461,7 +461,6 @@ internalIngress:
   # -- Optional hostname for host-based routing. Leave empty to match all hosts.
   hostname: ""
   annotations:
-    alb.ingress.kubernetes.io/healthcheck-path: /health
     alb.ingress.kubernetes.io/scheme: internal
     alb.ingress.kubernetes.io/target-type: ip
   paths:
