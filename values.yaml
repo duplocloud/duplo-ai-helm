@@ -395,8 +395,7 @@ ingress:
   # -- IngressClass name (e.g. "alb" for AWS ALB Ingress Controller)
   className: alb
   # -- Annotations applied to the Ingress resource. Commonly used for ALB configuration.
-  annotations:
-    alb.ingress.kubernetes.io/healthcheck-path: /healthz
+  annotations: {}
   # alb.ingress.kubernetes.io/scheme: internet-facing
   # alb.ingress.kubernetes.io/target-type: ip
 

@@ -7,6 +7,8 @@ metadata:
   labels:
     {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
     app.kubernetes.io/component: mcp-server
+  annotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /health
 spec:
   type: {{ .Values.duploMcpServer.service.type }}
   selector:
