@@ -6,6 +6,8 @@ metadata:
   labels:
     {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
     app.kubernetes.io/component: backend
+  annotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /healthz
 spec:
   type: {{ .Values.backend.service.type }}
   ports:
