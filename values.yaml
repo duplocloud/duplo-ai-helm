@@ -606,7 +606,13 @@ duploAgent:
   podSecurityContext: {}
 
   # -- Container-level security context for the DuploAgent container
-  securityContext: {}
+  # SYS_ADMIN is required by the bwrap sandbox for mount + PID namespaces.
+  # NET_ADMIN is reserved for future --unshare-net isolation of sandboxed commands.
+  securityContext:
+    capabilities:
+      add:
+        - SYS_ADMIN
+        - NET_ADMIN
 
   # -- Additional raw environment variables injected into the DuploAgent container
   extraEnv: []
