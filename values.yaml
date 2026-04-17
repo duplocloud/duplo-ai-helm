@@ -761,7 +761,7 @@ duploMcpServer:
     # -- MCP Server container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
     # -- Image tag
-    tag: main-c130a25
+    tag: main-7c6b71c
     # -- Image pull policy
     pullPolicy: IfNotPresent
   # -- Number of MCP Server pod replicas
