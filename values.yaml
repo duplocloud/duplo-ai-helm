@@ -618,6 +618,58 @@ duploAgent:
   extraEnv: []
   # - name: CLAUDE_MODEL
   #   value: "us.anthropic.claude-opus-4-1-20250805-v1:0"
+  #
+  # Core Configuration:
+  #
+  # - name: LOG_LEVEL
+  #   value: "INFO"
+  #   # Logging level. Possible values: DEBUG, INFO, WARNING, ERROR
+  #
+  # - name: CLAUDE_MODEL
+  #   value: "us.anthropic.claude-sonnet-4-6"
+  #   # Claude model ID to use
+  #
+  # Sandbox & Permissions:
+  #
+  # - name: CCA_EXTRA_READ_PATHS
+  #   value: "/data/skills"
+  #   # Comma-separated extra readable paths for agent sandbox
+  #
+  # - name: CCA_EXTRA_WRITE_PATHS
+  #   value: ""
+  #   # Comma-separated extra writable paths (implicitly readable)
+  #
+  # - name: CCA_SANDBOX_DENY_PATHS
+  #   value: ""
+  #   # Comma-separated paths to deny in bubblewrap sandbox
+  #
+  # - name: CCA_CLEANUP_EXTRA_DIRS
+  #   value: ""
+  #   # Comma-separated extra dirs (relative to thread dir) to delete on exit
+  #
+  # Agent Behavior:
+  #
+  # - name: CCA_MAX_TURNS
+  #   value: "20"
+  #   # Maximum conversation turns per session
+  #
+  # - name: CCA_MAX_BUDGET_USD
+  #   value: "5.00"
+  #   # Maximum budget in USD per session
+  #
+  # Debugging:
+  #
+  # - name: CCA_DEBUG_CLI
+  #   value: "1"
+  #   # Enable CLI debug output. Possible values: 1/true/yes
+  #
+  # - name: CCA_DEBUG_CLI_STDERR
+  #   value: "1"
+  #   # Enable CLI stderr debug output. Possible values: 1/true/yes
+  #
+  # - name: PRINT_FULL_REQUEST_BODY
+  #   value: "false"
+  #   # Print full HTTP request body in logs. Possible values: true/false
 
   # -- nodeSelector for DuploAgent pods (merged with global nodeSelector)
   nodeSelector: {}
