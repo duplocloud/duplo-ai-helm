@@ -71,6 +71,23 @@ jobs:
         run: |
           helm push helpdesk-${{ steps.version.outputs.dev_version }}.tgz oci://quay.io/duplocloud
 
+      - name: Output chart version
+        run: |
+          DEV_VERSION="${{ steps.version.outputs.dev_version }}"
+          cat >> $GITHUB_STEP_SUMMARY << EOF
+          ## 📦 Dev Chart Published
+
+          **Version:** \`${DEV_VERSION}\`
+
+          **Install:**
+          \`\`\`bash
+          helm install my-release oci://quay.io/duplocloud/helpdesk --version ${DEV_VERSION}
+          \`\`\`
+
+          **Branch:** ${{ github.ref_name }}
+          **Commit:** ${{ github.sha }}
+          EOF
+
       - name: Logout from OCI registry
         if: always()
         run: helm registry logout quay.io
