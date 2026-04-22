@@ -47,7 +47,7 @@ jobs:
           # Sanitize branch name (replace / with -)
           BRANCH_NAME=$(echo "${{ github.ref_name }}" | sed 's/\//-/g')
 
-          DEV_VERSION="${BRANCH_NAME}-${SHORT_SHA}"
+          DEV_VERSION="0.0.0-${BRANCH_NAME}-${SHORT_SHA}"
           echo "dev_version=$DEV_VERSION" >> "$GITHUB_OUTPUT"
           echo "branch=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
           echo "sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
