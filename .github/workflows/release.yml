@@ -1,0 +1,273 @@
+name: 'Release Chart Publisher'
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (SemVer: major.minor.patch, e.g., 1.2.3)'
+        required: true
+        type: string
+      oci_repo:
+        description: 'OCI target repo'
+        required: false
+        default: 'oci://quay.io/duplocloud'
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  validate-version:
+    name: 'Validate Version'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+    steps:
+      - name: Validate SemVer format
+        id: validate
+        run: |
+          VERSION="${{ inputs.version }}"
+
+          # Validate SemVer format (major.minor.patch)
+          if ! echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Error: Version must be valid SemVer format (e.g., 1.2.3)"
+            echo "Provided: $VERSION"
+            exit 1
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "✓ Valid SemVer version: $VERSION"
+
+  build:
+    name: 'Build and Validate'
+    needs: validate-version
+    uses: ./.github/workflows/helm-build.yml
+
+  update-version:
+    name: 'Update Chart Version'
+    needs: [validate-version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Verify running on main branch
+        run: |
+          if [ "${{ github.ref_name }}" != "main" ]; then
+            echo "Error: Release workflow must run from main branch"
+            echo "Current branch: ${{ github.ref_name }}"
+            exit 1
+          fi
+
+      - name: Update Chart.yaml version
+        id: update_version
+        run: |
+          OLD_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
+          VERSION="${{ needs.validate-version.outputs.version }}"
+          sed -i "s/^version: .*/version: $VERSION/" Chart.yaml
+
+          # Verify the update worked
+          NEW_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
+          if [ "$NEW_VERSION" != "$VERSION" ]; then
+            echo "Error: Failed to update Chart.yaml version"
+            echo "Expected: $VERSION, Got: $NEW_VERSION"
+            exit 1
+          fi
+
+          echo "old_version=$OLD_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Updated Chart.yaml from $OLD_VERSION to $VERSION"
+          grep '^version:' Chart.yaml
+
+      - name: Commit version bump
+        run: |
+          VERSION="${{ needs.validate-version.outputs.version }}"
+          OLD_VERSION="${{ steps.update_version.outputs.old_version }}"
+          git add Chart.yaml
+          git commit -m "Bump version from $OLD_VERSION to $VERSION"
+
+      - name: Create git tag
+        run: |
+          VERSION="${{ needs.validate-version.outputs.version }}"
+          git tag -a "v$VERSION" -m "Release v$VERSION"
+
+      - name: Push changes and tag
+        run: |
+          git push origin main
+          git push origin --tags
+
+  publish-release:
+    name: 'Publish Release Chart'
+    needs: [validate-version, update-version]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Pull latest changes
+        run: git pull origin main --tags
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - name: Add Bitnami repo
+        run: helm repo add bitnami https://charts.bitnami.com/bitnami
+
+      - name: Add nfs repo
+        run: helm repo add nfs-ganesha-server-and-external-provisioner https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner
+
+      - name: Build chart dependencies
+        run: helm dependency build
+
+      - name: Verify Chart.yaml version
+        run: |
+          CHART_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
+          EXPECTED_VERSION="${{ needs.validate-version.outputs.version }}"
+
+          if [ "$CHART_VERSION" != "$EXPECTED_VERSION" ]; then
+            echo "Error: Chart.yaml version ($CHART_VERSION) doesn't match expected ($EXPECTED_VERSION)"
+            exit 1
+          fi
+
+          echo "✓ Chart.yaml version verified: $CHART_VERSION"
+
+      - name: Package Helm chart
+        run: |
+          VERSION="${{ needs.validate-version.outputs.version }}"
+          helm package .
+          ls -lh helpdesk-${VERSION}.tgz
+
+      - name: Login to OCI registry
+        run: |
+          echo "${{ secrets.QUAY_PASSWORD }}" | helm registry login quay.io \
+            --username "${{ secrets.QUAY_USERNAME }}" \
+            --password-stdin
+
+      - name: Push chart to OCI registry
+        run: |
+          VERSION="${{ needs.validate-version.outputs.version }}"
+          OCI_REPO="${{ inputs.oci_repo }}"
+          helm push helpdesk-${VERSION}.tgz ${OCI_REPO}
+          echo "✓ Chart pushed to ${OCI_REPO}/helpdesk:${VERSION}"
+
+      - name: Logout from OCI registry
+        if: always()
+        run: helm registry logout quay.io
+
+  create-github-release:
+    name: 'Create GitHub Release'
+    needs: [validate-version, publish-release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate release notes
+        id: notes
+        run: |
+          VERSION="${{ needs.validate-version.outputs.version }}"
+
+          # Get previous tag
+          PREV_TAG=$(git describe --tags --abbrev=0 HEAD~1 2>/dev/null || echo "")
+
+          if [ -n "$PREV_TAG" ]; then
+            COMMITS=$(git log ${PREV_TAG}..HEAD --oneline --no-merges)
+          else
+            COMMITS=$(git log --oneline --no-merges -10)
+          fi
+
+          # Generate release notes
+          cat > release_notes.md << EOF
+          ## Helm Chart Release v${VERSION}
+
+          **Install:**
+          \`\`\`bash
+          helm install my-release oci://quay.io/duplocloud/helpdesk --version ${VERSION}
+          \`\`\`
+
+          **Upgrade:**
+          \`\`\`bash
+          helm upgrade my-release oci://quay.io/duplocloud/helpdesk --version ${VERSION}
+          \`\`\`
+
+          ## Changes
+
+          ${COMMITS}
+          EOF
+
+          cat release_notes.md
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.validate-version.outputs.version }}
+          name: Release v${{ needs.validate-version.outputs.version }}
+          body_path: release_notes.md
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  notify-slack:
+    name: 'Notify Slack'
+    needs: [validate-version, create-github-release]
+    if: always() && needs.create-github-release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read chart metadata
+        id: chart
+        run: |
+          NAME=$(grep '^name:' Chart.yaml | awk '{print $2}')
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Send Slack notification
+        uses: slackapi/slack-github-action@v2.1.1
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.AI_SLACK_NOTIFICATION_TOKEN }}
+          payload: |
+            channel: "C090MV9QPCP"
+            text: "🚀 Helm chart *${{ steps.chart.outputs.name }}* `${{ needs.validate-version.outputs.version }}` released!"
+            blocks:
+              - type: section
+                text:
+                  type: mrkdwn
+                  text: ":rocket: *Helm Chart Release Published*"
+              - type: section
+                fields:
+                  - type: mrkdwn
+                    text: "*Chart:*\n${{ steps.chart.outputs.name }}"
+                  - type: mrkdwn
+                    text: "*Version:*\n`${{ needs.validate-version.outputs.version }}`"
+                  - type: mrkdwn
+                    text: "*OCI Repo:*\nquay.io/duplocloud/helpdesk"
+                  - type: mrkdwn
+                    text: "*Tag:*\nv${{ needs.validate-version.outputs.version }}"
+              - type: section
+                text:
+                  type: mrkdwn
+                  text: "*Install Command:*\n```helm install my-release oci://quay.io/duplocloud/helpdesk --version ${{ needs.validate-version.outputs.version }}```"
+              - type: actions
+                elements:
+                  - type: button
+                    text:
+                      type: plain_text
+                      text: "View Release"
+                    url: "https://github.com/${{ github.repository }}/releases/tag/v${{ needs.validate-version.outputs.version }}"
+                  - type: button
+                    text:
+                      type: plain_text
+                      text: "View Workflow Run"
+                    url: "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
