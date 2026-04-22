@@ -1,17 +1,7 @@
-name: 'Release Chart Publisher'
+name: 'Release Chart from Chart.yaml'
 
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Release version (SemVer: major.minor.patch, e.g., 1.2.3)'
-        required: true
-        type: string
-      oci_repo:
-        description: 'OCI target repo'
-        required: false
-        default: 'oci://quay.io/duplocloud'
-        type: string
 
 permissions:
   contents: write
@@ -19,25 +9,34 @@ permissions:
 
 jobs:
   validate-version:
-    name: 'Validate Version'
+    name: 'Read and Validate Version'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.validate.outputs.version }}
     steps:
-      - name: Validate SemVer format
+      - uses: actions/checkout@v4
+
+      - name: Read and validate version from Chart.yaml
         id: validate
         run: |
-          VERSION="${{ inputs.version }}"
+          VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
 
           # Validate SemVer format (major.minor.patch)
           if ! echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "Error: Version must be valid SemVer format (e.g., 1.2.3)"
-            echo "Provided: $VERSION"
+            echo "Error: Chart.yaml version must be valid SemVer format (e.g., 1.2.3)"
+            echo "Found: $VERSION"
+            exit 1
+          fi
+
+          # Check if tag already exists
+          if git ls-remote --tags origin | grep -q "refs/tags/v${VERSION}$"; then
+            echo "Error: Tag v${VERSION} already exists"
+            echo "Update Chart.yaml version before releasing"
             exit 1
           fi
 
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "✓ Valid SemVer version: $VERSION"
+          echo "✓ Valid SemVer version from Chart.yaml: $VERSION"
 
   build:
     name: 'Build and Validate'
@@ -155,9 +154,8 @@ jobs:
       - name: Push chart to OCI registry
         run: |
           VERSION="${{ needs.validate-version.outputs.version }}"
-          OCI_REPO="${{ inputs.oci_repo }}"
-          helm push helpdesk-${VERSION}.tgz ${OCI_REPO}
-          echo "✓ Chart pushed to ${OCI_REPO}/helpdesk:${VERSION}"
+          helm push helpdesk-${VERSION}.tgz oci://quay.io/duplocloud
+          echo "✓ Chart pushed to oci://quay.io/duplocloud/helpdesk:${VERSION}"
 
       - name: Logout from OCI registry
         if: always()
