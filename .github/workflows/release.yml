@@ -13,6 +13,10 @@ on:
         default: 'oci://quay.io/duplocloud'
         type: string
 
+permissions:
+  contents: write
+  pull-requests: write
+
 jobs:
   validate-version:
     name: 'Validate Version'
@@ -54,18 +58,37 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
+      - name: Verify running on main branch
+        run: |
+          if [ "${{ github.ref_name }}" != "main" ]; then
+            echo "Error: Release workflow must run from main branch"
+            echo "Current branch: ${{ github.ref_name }}"
+            exit 1
+          fi
+
       - name: Update Chart.yaml version
         run: |
+          OLD_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
           VERSION="${{ needs.validate-version.outputs.version }}"
           sed -i "s/^version: .*/version: $VERSION/" Chart.yaml
-          echo "Updated Chart.yaml to version: $VERSION"
+
+          # Verify the update worked
+          NEW_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
+          if [ "$NEW_VERSION" != "$VERSION" ]; then
+            echo "Error: Failed to update Chart.yaml version"
+            echo "Expected: $VERSION, Got: $NEW_VERSION"
+            exit 1
+          fi
+
+          echo "Updated Chart.yaml from $OLD_VERSION to $VERSION"
           grep '^version:' Chart.yaml
 
       - name: Commit version bump
         run: |
+          OLD_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
           VERSION="${{ needs.validate-version.outputs.version }}"
           git add Chart.yaml
-          git commit -m "Bump version from $(git diff HEAD~1 Chart.yaml | grep '^-version:' | awk '{print $2}') to $VERSION"
+          git commit -m "Bump version from $OLD_VERSION to $VERSION"
 
       - name: Create git tag
         run: |
