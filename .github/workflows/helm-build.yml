@@ -1,0 +1,68 @@
+name: 'Helm Build and Validate (Reusable)'
+
+on:
+  workflow_call:
+    inputs:
+      chart_path:
+        description: 'Path to the Helm chart'
+        required: false
+        type: string
+        default: '.'
+    outputs:
+      chart_name:
+        description: 'Name of the Helm chart'
+        value: ${{ jobs.build.outputs.chart_name }}
+      chart_version:
+        description: 'Version of the Helm chart'
+        value: ${{ jobs.build.outputs.chart_version }}
+
+jobs:
+  build:
+    name: 'Build and Validate'
+    runs-on: ubuntu-latest
+    outputs:
+      chart_name: ${{ steps.chart.outputs.name }}
+      chart_version: ${{ steps.chart.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - name: Add Bitnami repo
+        run: helm repo add bitnami https://charts.bitnami.com/bitnami
+
+      - name: Add nfs repo
+        run: helm repo add nfs-ganesha-server-and-external-provisioner https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner
+
+      - name: Cache helm dependencies
+        uses: actions/cache@v4
+        with:
+          path: charts
+          key: helm-deps-${{ runner.os }}-${{ hashFiles('Chart.lock') }}
+          restore-keys: |
+            helm-deps-${{ runner.os }}-
+
+      - name: Build chart dependencies
+        run: helm dependency build
+
+      - name: Read chart metadata
+        id: chart
+        run: |
+          set -euo pipefail
+          VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
+          NAME=$(grep '^name:' Chart.yaml | awk '{print $2}')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Helm lint
+        run: helm lint . --set secrets.existingSecret="ci-placeholder-secret" --set backend.persistence.storageClass=standard
+
+      - name: Helm template (values)
+        run: |
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            > /dev/null
