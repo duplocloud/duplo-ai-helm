@@ -14,13 +14,13 @@ This repository uses two separate pipelines for chart publishing:
 Every commit to any branch automatically publishes a dev chart with version format:
 
 ```
-{branch-name}-{short-sha}
+0.0.0-{branch-name}-{short-sha}
 ```
 
 **Examples:**
-- Commit to `main`: `main-a1b2c3d`
-- Commit to `feature/auth`: `feature-auth-b2c3d4e`
-- Commit to `bugfix/fix-login`: `bugfix-fix-login-c3d4e5f`
+- Commit to `main`: `0.0.0-main-a1b2c3d`
+- Commit to `feature/auth`: `0.0.0-feature-auth-b2c3d4e`
+- Commit to `bugfix/fix-login`: `0.0.0-bugfix-fix-login-c3d4e5f`
 
 ### Using Dev Charts
 
@@ -28,7 +28,7 @@ Install a specific dev version:
 
 ```bash
 helm install my-dev-release oci://quay.io/duplocloud/helpdesk \
-  --version feature-auth-a1b2c3d
+  --version 0.0.0-feature-auth-a1b2c3d
 ```
 
 List all available dev versions:
@@ -122,7 +122,7 @@ helm install my-release oci://quay.io/duplocloud/helpdesk --version 1.2.3
 Install a specific dev version:
 
 ```bash
-helm install my-dev oci://quay.io/duplocloud/helpdesk --version feature-auth-a1b2c3d
+helm install my-dev oci://quay.io/duplocloud/helpdesk --version 0.0.0-feature-auth-a1b2c3d
 ```
 
 ## Troubleshooting

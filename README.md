@@ -49,7 +49,7 @@ Add `--kubeconfig <PATH>` if not using the default kubeconfig.
 This chart uses two versioning schemes:
 
 - **Release versions**: Semantic versions (e.g., `1.2.3`) published manually via the release pipeline
-- **Dev versions**: Auto-published on every commit (e.g., `main-a1b2c3d`)
+- **Dev versions**: Auto-published on every commit (e.g., `0.0.0-main-a1b2c3d`)
 
 ### Installing Latest Release
 
@@ -64,7 +64,7 @@ helm install my-release oci://quay.io/duplocloud/helpdesk
 helm install my-release oci://quay.io/duplocloud/helpdesk --version 1.2.3
 
 # Dev version
-helm install my-dev oci://quay.io/duplocloud/helpdesk --version feature-auth-a1b2c3d
+helm install my-dev oci://quay.io/duplocloud/helpdesk --version 0.0.0-feature-auth-a1b2c3d
 ```
 
 For detailed release process documentation, see [RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md).
