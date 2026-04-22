@@ -2,12 +2,6 @@ name: 'Helm Build and Validate (Reusable)'
 
 on:
   workflow_call:
-    inputs:
-      chart_path:
-        description: 'Path to the Helm chart'
-        required: false
-        type: string
-        default: '.'
     outputs:
       chart_name:
         description: 'Name of the Helm chart'
@@ -35,6 +29,9 @@ jobs:
 
       - name: Add nfs repo
         run: helm repo add nfs-ganesha-server-and-external-provisioner https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner
+
+      - name: Update helm repos
+        run: helm repo update
 
       - name: Cache helm dependencies
         uses: actions/cache@v4
