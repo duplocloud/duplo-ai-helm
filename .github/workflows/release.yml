@@ -67,6 +67,7 @@ jobs:
           fi
 
       - name: Update Chart.yaml version
+        id: update_version
         run: |
           OLD_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
           VERSION="${{ needs.validate-version.outputs.version }}"
@@ -80,13 +81,14 @@ jobs:
             exit 1
           fi
 
+          echo "old_version=$OLD_VERSION" >> "$GITHUB_OUTPUT"
           echo "Updated Chart.yaml from $OLD_VERSION to $VERSION"
           grep '^version:' Chart.yaml
 
       - name: Commit version bump
         run: |
-          OLD_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
           VERSION="${{ needs.validate-version.outputs.version }}"
+          OLD_VERSION="${{ steps.update_version.outputs.old_version }}"
           git add Chart.yaml
           git commit -m "Bump version from $OLD_VERSION to $VERSION"
 
