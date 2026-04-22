@@ -43,13 +43,14 @@ jobs:
     needs: validate-version
     uses: ./.github/workflows/helm-build.yml
 
-  update-version:
-    name: 'Update Chart Version'
+  create-tag:
+    name: 'Create Git Tag'
     needs: [validate-version, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Configure git
@@ -57,53 +58,35 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Verify running on main branch
+      - name: Verify Chart.yaml version matches
         run: |
-          if [ "${{ github.ref_name }}" != "main" ]; then
-            echo "Error: Release workflow must run from main branch"
-            echo "Current branch: ${{ github.ref_name }}"
+          CHART_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
+          EXPECTED_VERSION="${{ needs.validate-version.outputs.version }}"
+
+          if [ "$CHART_VERSION" != "$EXPECTED_VERSION" ]; then
+            echo "Error: Chart.yaml version mismatch"
+            echo "Chart.yaml has: $CHART_VERSION"
+            echo "Expected: $EXPECTED_VERSION"
             exit 1
           fi
 
-      - name: Update Chart.yaml version
-        id: update_version
-        run: |
-          OLD_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
-          VERSION="${{ needs.validate-version.outputs.version }}"
-          sed -i "s/^version: .*/version: $VERSION/" Chart.yaml
-
-          # Verify the update worked
-          NEW_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
-          if [ "$NEW_VERSION" != "$VERSION" ]; then
-            echo "Error: Failed to update Chart.yaml version"
-            echo "Expected: $VERSION, Got: $NEW_VERSION"
-            exit 1
-          fi
-
-          echo "old_version=$OLD_VERSION" >> "$GITHUB_OUTPUT"
-          echo "Updated Chart.yaml from $OLD_VERSION to $VERSION"
-          grep '^version:' Chart.yaml
-
-      - name: Commit version bump
-        run: |
-          VERSION="${{ needs.validate-version.outputs.version }}"
-          OLD_VERSION="${{ steps.update_version.outputs.old_version }}"
-          git add Chart.yaml
-          git commit -m "Bump version from $OLD_VERSION to $VERSION"
+          echo "✓ Chart.yaml version verified: $CHART_VERSION"
 
       - name: Create git tag
         run: |
           VERSION="${{ needs.validate-version.outputs.version }}"
           git tag -a "v$VERSION" -m "Release v$VERSION"
+          echo "✓ Created tag v$VERSION"
 
-      - name: Push changes and tag
+      - name: Push tag
         run: |
-          git push origin main
-          git push origin --tags
+          VERSION="${{ needs.validate-version.outputs.version }}"
+          git push origin "v$VERSION"
+          echo "✓ Pushed tag v$VERSION"
 
   publish-release:
     name: 'Publish Release Chart'
-    needs: [validate-version, update-version]
+    needs: [validate-version, create-tag]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
