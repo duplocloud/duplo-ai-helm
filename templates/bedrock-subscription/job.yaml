@@ -1,0 +1,66 @@
+{{- if .Values.bedrockSubscription.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-bedrock-subscription
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: bedrock-subscription
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: {{ .Values.bedrockSubscription.backoffLimit }}
+  {{- if .Values.bedrockSubscription.ttlSecondsAfterFinished }}
+  ttlSecondsAfterFinished: {{ .Values.bedrockSubscription.ttlSecondsAfterFinished }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "duplo-ai-helpdesk.labels" . | nindent 8 }}
+        app.kubernetes.io/component: bedrock-subscription
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ include "duplo-ai-helpdesk.bedrockSubscription.serviceAccountName" . }}
+      {{- with mergeOverwrite (deepCopy .Values.nodeSelector) .Values.bedrockSubscription.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.bedrockSubscription.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: bedrock-subscription
+          image: "{{ .Values.bedrockSubscription.image.repository }}:{{ .Values.bedrockSubscription.image.tag }}"
+          imagePullPolicy: {{ .Values.bedrockSubscription.image.pullPolicy }}
+          env:
+            - name: AWS_DEFAULT_REGION
+              value: {{ .Values.config.infraRegion | quote }}
+          resources:
+            {{- toYaml .Values.bedrockSubscription.resources | nindent 12 }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "Starting Bedrock model agreement setup in region: $AWS_DEFAULT_REGION"
+              for model in {{ join " " .Values.bedrockSubscription.models }}; do
+                echo "Processing: $model"
+                OFFER_TOKEN=$(aws bedrock list-foundation-model-agreement-offers \
+                  --model-id "$model" \
+                  --query 'offers[0].offerToken' \
+                  --output text 2>/dev/null || echo "")
+                if [ -z "$OFFER_TOKEN" ] || [ "$OFFER_TOKEN" = "None" ]; then
+                  echo "  No offer available for $model — skipping."
+                  continue
+                fi
+                aws bedrock create-foundation-model-agreement \
+                  --model-id "$model" \
+                  --offer-token "$OFFER_TOKEN" \
+                  && echo "  Agreement accepted for $model." \
+                  || echo "  Already accepted or non-fatal error for $model — continuing."
+              done
+              echo "Bedrock subscription setup complete."
+{{- end }}

@@ -888,3 +888,70 @@ duploMcpServer:
   tolerations: []
   # -- Affinity rules for MCP Server pods
   affinity: {}
+
+# -----------------------------------------------------------------------------
+# Bedrock Model Subscription Job
+# Runs as a post-install/post-upgrade Helm hook Job to accept AWS Bedrock
+# model EULAs. Core application pods are NOT blocked — this Job runs after
+# all Deployments are created and pods have started spinning up.
+#
+# IRSA: Set serviceAccount.irsaRoleArn to the tenant role ARN produced by
+# Step 5a-policy in the install skill (arn:aws:iam::<ACCOUNT>:role/duploservices-<tenant>).
+# The duplo-helpdesk-policy attached in that step already includes the required
+# bedrock:* permissions — no separate IAM role is needed.
+# -----------------------------------------------------------------------------
+bedrockSubscription:
+  # -- Enable the Bedrock model subscription Job
+  enabled: true
+
+  # -- List of Bedrock model IDs to accept EULA agreements for.
+  #    Add new model IDs here; no template changes required.
+  models:
+    - "us.anthropic.claude-sonnet-4-6"
+    - "anthropic.claude-3-haiku-20240307-v1:0"
+    - "anthropic.claude-sonnet-4-5-20250929-v1:0"
+    - "anthropic.claude-haiku-4-5-20251001-v1:0"
+    - "anthropic.claude-opus-4-1-20250805-v1:0"
+    - "anthropic.claude-opus-4-20250514-v1:0"
+    - "anthropic.claude-sonnet-4-20250514-v1:0"
+    - "anthropic.claude-3-5-sonnet-20240620-v1:0"
+    - "anthropic.claude-3-7-sonnet-20250219-v1:0"
+
+  image:
+    # -- Official AWS CLI image — no custom image required
+    repository: amazon/aws-cli
+    tag: latest
+    pullPolicy: IfNotPresent
+
+  serviceAccount:
+    # -- Create a dedicated ServiceAccount for the subscription Job
+    create: true
+    # -- Override the auto-generated ServiceAccount name
+    name: ""
+    # -- IRSA role ARN. In INTEGRATED mode set this to the tenant role ARN from
+    #    Step 5a-policy: arn:aws:iam::<ACCOUNT_ID>:role/duploservices-<tenantName>
+    #    Leave empty to fall back to the node instance profile.
+    irsaRoleArn: ""
+    # -- Additional annotations merged onto the ServiceAccount
+    annotations: {}
+
+  # -- CPU/memory resource requests and limits for the subscription container
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+  # -- Job retry limit before marking the Job as failed
+  backoffLimit: 2
+
+  # -- Seconds after Job completion before Kubernetes auto-deletes it.
+  #    Set to 0 for immediate cleanup; omit the field to keep indefinitely.
+  ttlSecondsAfterFinished: 3600
+
+  # -- nodeSelector for the Job pod (merged with global nodeSelector)
+  nodeSelector: {}
+  # -- Tolerations for the Job pod
+  tolerations: []

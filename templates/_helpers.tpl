@@ -187,6 +187,17 @@ app.kubernetes.io/component: mcp-server
 {{- end }}
 
 {{/*
+ServiceAccount name for the Bedrock subscription Job
+*/}}
+{{- define "duplo-ai-helpdesk.bedrockSubscription.serviceAccountName" -}}
+{{- if .Values.bedrockSubscription.serviceAccount.create }}
+{{- default (printf "%s-bedrock-subscription" (include "duplo-ai-helpdesk.fullname" .)) .Values.bedrockSubscription.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.bedrockSubscription.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{/*
 Ingress rule block shared across hosts.
 Usage: include "duplo-ai-helpdesk.ingressRule" (dict "host" "hostname" "root" .)
 */}}
