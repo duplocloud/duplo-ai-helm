@@ -46,12 +46,25 @@ spec:
             - -c
             - |
               echo "Starting Bedrock model agreement setup in region: $AWS_DEFAULT_REGION"
+              echo "=== AWS Credential Check ==="
+              aws sts get-caller-identity || echo "FAILED: No AWS credentials configured"
+              echo ""
+
               for model in {{ join " " .Values.bedrockSubscription.models }}; do
                 echo "Processing: $model"
+                echo "  Fetching offers for $model..."
                 OFFER_TOKEN=$(aws bedrock list-foundation-model-agreement-offers \
                   --model-id "$model" \
                   --query 'offers[0].offerToken' \
-                  --output text 2>/dev/null || echo "")
+                  --output text 2>&1)
+                EXIT_CODE=$?
+
+                if [ $EXIT_CODE -ne 0 ]; then
+                  echo "  ERROR: AWS CLI failed with exit code $EXIT_CODE"
+                  echo "  Error message: $OFFER_TOKEN"
+                  continue
+                fi
+
                 if [ -z "$OFFER_TOKEN" ] || [ "$OFFER_TOKEN" = "None" ]; then
                   echo "  No offer available for $model — skipping."
                   continue
