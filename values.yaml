@@ -806,8 +806,8 @@ slackBackend:
 # Duplo MCP Server
 # ClusterIP service. Enable and configure the image/port once the image is known.
 # -----------------------------------------------------------------------------
-duploMcpServer:
-  # -- Enable the Duplo MCP Server deployment and service.
+helpdeskMcp:
+  # -- Enable the Helpdesk MCP Server deployment and service (always enabled for helpdesk functionality)
   enabled: true
   image:
     # -- MCP Server container image repository
