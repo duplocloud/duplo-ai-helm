@@ -441,6 +441,10 @@ ingress:
       pathType: Prefix
       service: helpdesk-mcp
       port: 8000
+    - path: /core-mcp
+      pathType: Prefix
+      service: core-mcp
+      port: 8000
     - path: /
       pathType: Prefix
       service: frontend
