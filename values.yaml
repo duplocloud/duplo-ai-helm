@@ -439,7 +439,7 @@ ingress:
       service: backend
     - path: /mcp
       pathType: Prefix
-      service: mcp-server
+      service: helpdesk-mcp
       port: 8000
     - path: /
       pathType: Prefix
