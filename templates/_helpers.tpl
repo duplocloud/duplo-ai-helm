@@ -144,8 +144,11 @@ Fails if nfs-server is enabled alongside an explicit storageClass (conflicting c
 {{- if and (eq .service "duplo-agent") (not $.Values.duploAgent.enabled) }}
 {{- fail "internalIngress has a path routing to 'duplo-agent' but duploAgent.enabled=false. Set duploAgent.enabled=true or remove the duplo-agent path from internalIngress.paths." }}
 {{- end }}
-{{- if and (eq .service "mcp-server") (not $.Values.duploMcpServer.enabled) }}
-{{- fail "internalIngress has a path routing to 'mcp-server' but duploMcpServer.enabled=false. Set duploMcpServer.enabled=true or remove the mcp-server path from internalIngress.paths." }}
+{{- if and (eq .service "helpdesk-mcp") (not $.Values.helpdeskMcp.enabled) }}
+{{- fail "internalIngress has a path routing to 'helpdesk-mcp' but helpdeskMcp.enabled=false. Set helpdeskMcp.enabled=true or remove the helpdesk-mcp path from internalIngress.paths." }}
+{{- end }}
+{{- if and (eq .service "core-mcp") (not $.Values.coreMcp.enabled) }}
+{{- fail "internalIngress has a path routing to 'core-mcp' but coreMcp.enabled=false. Set coreMcp.enabled=true or remove the core-mcp path from internalIngress.paths." }}
 {{- end }}
 {{- end }}
 {{- end }}
