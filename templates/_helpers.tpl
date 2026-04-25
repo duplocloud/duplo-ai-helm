@@ -198,6 +198,14 @@ app.kubernetes.io/component: helpdesk-mcp
 {{- end }}
 
 {{/*
+CoreMcp selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.coreMcp.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: core-mcp
+{{- end }}
+
+{{/*
 ServiceAccount name for the Bedrock subscription Job
 */}}
 {{- define "duplo-ai-helpdesk.bedrockSubscription.serviceAccountName" -}}
