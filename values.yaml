@@ -869,7 +869,7 @@ helpdeskMcp:
   #    Override it here only if the MCP server needs to reach a different DuploCloud instance.
   extraEnv: []
   # - name: DUPLO_HOST
-  #   value: "https://other-instance.duplocloud.net"  # DUPLO_HOST is not coming from extraEnv — it's hardcoded directly into the /templates/duplo-mcp/deployment.yaml, sourced from config.authFrontendBaseUrl
+  #   value: "https://other-instance.duplocloud.net"  # DUPLO_HOST is not coming from extraEnv — it's hardcoded directly into the /templates/helpdesk-mcp/deployment.yaml, sourced from config.authFrontendBaseUrl
   # - name: LOG_LEVEL
   #   value: "INFO"                                   # optional; DEBUG for verbose output
 
