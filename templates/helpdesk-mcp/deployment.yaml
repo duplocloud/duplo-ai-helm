@@ -1,0 +1,70 @@
+{{- if .Values.helpdeskMcp.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-helpdesk-mcp
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: helpdesk-mcp
+spec:
+  replicas: {{ .Values.helpdeskMcp.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "duplo-ai-helpdesk.helpdeskMcp.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
+        {{- with .Values.helpdeskMcp.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "duplo-ai-helpdesk.helpdeskMcp.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.helpdeskMcp.podSecurityContext | nindent 8 }}
+      containers:
+        - name: helpdesk-mcp
+          securityContext:
+            {{- toYaml .Values.helpdeskMcp.securityContext | nindent 12 }}
+          image: "{{ .Values.helpdeskMcp.image.repository }}:{{ .Values.helpdeskMcp.image.tag }}"
+          imagePullPolicy: {{ .Values.helpdeskMcp.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.helpdeskMcp.service.targetPort }}
+              protocol: TCP
+          livenessProbe:
+            {{- toYaml .Values.helpdeskMcp.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.helpdeskMcp.readinessProbe | nindent 12 }}
+          startupProbe:
+            {{- toYaml .Values.helpdeskMcp.startupProbe | nindent 12 }}
+          resources:
+            {{- toYaml .Values.helpdeskMcp.resources | nindent 12 }}
+          env:
+            - name: DUPLO_HOST
+              value: {{ .Values.config.authFrontendBaseUrl | quote }}
+            - name: SWAGGER_URLS
+              value: {{ printf "%s/swagger/v1/swagger.json" .Values.config.authFrontendBaseUrl | quote }}
+            {{- with .Values.helpdeskMcp.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      {{- $nodeSelector := merge .Values.helpdeskMcp.nodeSelector .Values.nodeSelector }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.helpdeskMcp.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.helpdeskMcp.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
