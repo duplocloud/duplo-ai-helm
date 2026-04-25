@@ -890,6 +890,97 @@ helpdeskMcp:
   affinity: {}
 
 # -----------------------------------------------------------------------------
+# Core MCP Server (DuploCloud Platform)
+# Optional component for DuploCloud platform MCP functionality.
+# Requires config.duploMasterUrl to be set.
+# -----------------------------------------------------------------------------
+coreMcp:
+  # -- Enable the Core MCP Server deployment and service.
+  #    Only deploys if config.duploMasterUrl is also set.
+  enabled: false
+
+  image:
+    # -- Core MCP Server container image repository
+    repository: docker.io/duplocloud/mcp
+    # -- Image tag
+    tag: latest
+    # -- Image pull policy
+    pullPolicy: IfNotPresent
+
+  # -- Number of Core MCP Server pod replicas
+  replicaCount: 1
+
+  service:
+    # -- Kubernetes Service type for the Core MCP Server
+    type: ClusterIP
+    # -- Service port exposed to other cluster services
+    port: 8000
+    # -- Container port the Core MCP Server listens on
+    targetPort: 8000
+    nodePort: ""
+
+  # -- CPU/memory resource requests and limits for the Core MCP Server container
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  # -- Liveness probe configuration for the Core MCP Server container
+  livenessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /health
+      port: 8000
+    periodSeconds: 10
+    initialDelaySeconds: 30
+
+  # -- Readiness probe configuration for the Core MCP Server container
+  readinessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /health
+      port: 8000
+    periodSeconds: 10
+    initialDelaySeconds: 10
+
+  # -- Startup probe configuration for the Core MCP Server container
+  startupProbe:
+    failureThreshold: 25
+    httpGet:
+      path: /health
+      port: 8000
+    initialDelaySeconds: 30
+    periodSeconds: 10
+
+  # -- Additional raw environment variables injected into the Core MCP Server container.
+  #    DUPLO_HOST is automatically set from config.duploMasterUrl.
+  #    DUPLO_TOKEN and DUPLO_TENANT are omitted to support request-scoped authentication.
+  extraEnv: []
+  # - name: LOG_LEVEL
+  #   value: "INFO"
+  # - name: DUPLO_MCP_TOOL_MODE
+  #   value: "compact"
+
+  # -- Annotations added to Core MCP Server pods
+  podAnnotations: {}
+
+  # -- Pod-level security context for the Core MCP Server pod
+  podSecurityContext: {}
+
+  # -- Container-level security context for the Core MCP Server container
+  securityContext: {}
+
+  # -- nodeSelector for Core MCP Server pods (merged with global nodeSelector)
+  nodeSelector: {}
+  # -- Tolerations for Core MCP Server pods
+  tolerations: []
+  # -- Affinity rules for Core MCP Server pods
+  affinity: {}
+
+# -----------------------------------------------------------------------------
 # Bedrock Model Subscription Job
 # Runs as a post-install/post-upgrade Helm hook Job to accept AWS Bedrock
 # model EULAs. Core application pods are NOT blocked — this Job runs after
