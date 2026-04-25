@@ -223,10 +223,10 @@ Usage: include "duplo-ai-helpdesk.ingressRule" (dict "host" "hostname" "root" .)
             name: {{ include "duplo-ai-helpdesk.fullname" $ctx }}-backend
             port:
               number: {{ $ctx.Values.backend.service.port }}
-            {{- else if eq .service "mcp-server" }}
-            name: {{ include "duplo-ai-helpdesk.fullname" $ctx }}-mcp-server
+            {{- else if eq .service "helpdesk-mcp" }}
+            name: {{ include "duplo-ai-helpdesk.fullname" $ctx }}-helpdesk-mcp
             port:
-              number: {{ $ctx.Values.duploMcpServer.service.port }}
+              number: {{ $ctx.Values.helpdeskMcp.service.port }}
             {{- else }}
             name: {{ include "duplo-ai-helpdesk.fullname" $ctx }}-frontend
             port:
