@@ -1,0 +1,74 @@
+{{- if and .Values.coreMcp.enabled .Values.config.duploMasterUrl }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-core-mcp
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: core-mcp
+spec:
+  replicas: {{ .Values.coreMcp.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "duplo-ai-helpdesk.coreMcp.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
+        {{- with .Values.coreMcp.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "duplo-ai-helpdesk.coreMcp.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.coreMcp.podSecurityContext | nindent 8 }}
+      containers:
+        - name: core-mcp
+          securityContext:
+            {{- toYaml .Values.coreMcp.securityContext | nindent 12 }}
+          image: "{{ .Values.coreMcp.image.repository }}:{{ .Values.coreMcp.image.tag }}"
+          imagePullPolicy: {{ .Values.coreMcp.image.pullPolicy }}
+          args:
+            - "mcp"
+            - "--transport"
+            - "http"
+          ports:
+            - name: http
+              containerPort: {{ .Values.coreMcp.service.targetPort }}
+              protocol: TCP
+          livenessProbe:
+            {{- toYaml .Values.coreMcp.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.coreMcp.readinessProbe | nindent 12 }}
+          startupProbe:
+            {{- toYaml .Values.coreMcp.startupProbe | nindent 12 }}
+          resources:
+            {{- toYaml .Values.coreMcp.resources | nindent 12 }}
+          env:
+            - name: DUPLO_HOST
+              value: {{ .Values.config.duploMasterUrl | quote }}
+            - name: DUPLO_MCP_TRANSPORT
+              value: "http"
+            {{- with .Values.coreMcp.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      {{- $nodeSelector := merge .Values.coreMcp.nodeSelector .Values.nodeSelector }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.coreMcp.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.coreMcp.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
