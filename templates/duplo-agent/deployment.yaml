@@ -25,6 +25,7 @@ spec:
         {{- include "duplo-ai-helpdesk.duploAgent.selectorLabels" . | nindent 8 }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.duploAgent.terminationGracePeriodSeconds }}
+      serviceAccountName: {{ include "duplo-ai-helpdesk.duploAgent.serviceAccountName" . }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
