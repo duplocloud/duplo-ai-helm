@@ -206,6 +206,17 @@ app.kubernetes.io/component: core-mcp
 {{- end }}
 
 {{/*
+ServiceAccount name for the duploAgent
+*/}}
+{{- define "duplo-ai-helpdesk.duploAgent.serviceAccountName" -}}
+{{- if .Values.duploAgent.serviceAccount.create }}
+{{- default (printf "%s-duplo-agent" (include "duplo-ai-helpdesk.fullname" .)) .Values.duploAgent.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.duploAgent.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{/*
 ServiceAccount name for the Bedrock subscription Job
 */}}
 {{- define "duplo-ai-helpdesk.bedrockSubscription.serviceAccountName" -}}

@@ -81,12 +81,16 @@ backend:
     targetMemoryUtilizationPercentage: ""
 
   serviceAccount:
-    # -- Create a dedicated ServiceAccount
+    # -- Create a dedicated ServiceAccount for the backend pod
     create: true
-    # -- Annotations on the ServiceAccount (e.g. IRSA role-arn)
-    annotations: {}
-    # eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/my-role
+    # -- Override the auto-generated ServiceAccount name
     name: ""
+    # -- IRSA role ARN. In INTEGRATED mode set this to the helpdesk role ARN
+    #    produced by the install skill. Leave empty to fall back to the node
+    #    instance profile.
+    irsaRoleArn: ""
+    # -- Additional annotations merged onto the ServiceAccount
+    annotations: {}
 
   # -- Annotations added to backend pods
   podAnnotations: {}
@@ -602,6 +606,18 @@ duploAgent:
       mountPath: /data
       # -- Sub-path within the volume to mount (used when volumeMounts is not set).
       subPath: ""
+
+  serviceAccount:
+    # -- Create a dedicated ServiceAccount for the duploAgent pod
+    create: true
+    # -- Override the auto-generated ServiceAccount name
+    name: ""
+    # -- IRSA role ARN. In INTEGRATED mode set this to the helpdesk role ARN
+    #    produced by the install skill. Leave empty to fall back to the node
+    #    instance profile.
+    irsaRoleArn: ""
+    # -- Additional annotations merged onto the ServiceAccount
+    annotations: {}
 
   # -- Annotations added to DuploAgent pods
   podAnnotations: {}
