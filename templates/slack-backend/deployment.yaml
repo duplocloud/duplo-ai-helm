@@ -21,6 +21,7 @@ spec:
     metadata:
       annotations:
         {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
+        checksum/slack-secret: {{ include (print $.Template.BasePath "/slack-backend/secret.yaml") . | sha256sum | quote }}
         {{- with .Values.slackBackend.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
