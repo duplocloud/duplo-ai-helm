@@ -51,7 +51,7 @@ spec:
             - name: NODE_ENV
               value: {{ .Values.teamsBackend.env.nodeEnv | quote }}
             - name: MS_APP_TYPE
-              value: {{ .Values.teamsBackend.env.msAppType | quote }}
+              value: "SingleTenant"
             - name: TEAMS_PUBLIC_BASE_URL
               value: {{ .Values.teamsBackend.env.teamsPublicBaseUrl | quote }}
             - name: TEAMS_PORT

@@ -890,8 +890,6 @@ teamsBackend:
   env:
     # -- Node environment (production / development)
     nodeEnv: "production"
-    # -- Microsoft app type (SingleTenant for per-customer deployment)
-    msAppType: "SingleTenant"
     # -- Public base URL of the Teams bot (e.g., https://helpdesk.acme.com)
     teamsPublicBaseUrl: ""
     # -- Teams bot listener port
@@ -907,18 +905,17 @@ teamsBackend:
   # ---------------------------------------------------------------------------
   # Secret configuration for Teams OAuth and Azure Bot credentials.
   #
-  # OPTION A — Let the chart create the secret:
-  #   Set existingSecret: "" and create: true, then fill in the data fields.
-  #   The chart will create a Secret named by secretName on first install.
+  # When teamsBackend.enabled=true and create=true, the chart will automatically
+  # create a Secret named by secretName with the credentials below on first install.
   #
-  # OPTION B — Use a pre-existing secret (default):
-  #   Set existingSecret to the name of your secret and leave create: false.
-  #   The chart will reference that secret directly and will NOT create one.
+  # To use a pre-existing secret instead, set create: false and ensure the secret
+  # exists in the same namespace with all required keys (MS_APP_ID, MS_APP_PASSWORD,
+  # MS_APP_TENANT_ID, TEAMS_MODAL_SECRET, DUPLO_SLACK_APP_PORTALS).
   # ---------------------------------------------------------------------------
   envFromSecret:
-      # -- Set to true to have the chart create the secret from the data below.
-      #    Defaults to false. Set to true to enable Teams bot deployment.
-      create: false
+      # -- Set to false to prevent the chart from creating the secret.
+      #    Defaults to true. Secret is only created when teamsBackend.enabled=true.
+      create: true
 
       # -- Name of the Secret the chart will create.
       secretName: "teams-managed-portals"
