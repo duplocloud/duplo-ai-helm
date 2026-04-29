@@ -843,6 +843,15 @@ teamsBackend:
   # -- Number of Teams Backend pod replicas (keep at 1; thread state is in-memory)
   replicaCount: 1
 
+  service:
+    # -- Kubernetes Service type for the Teams Backend
+    type: ClusterIP
+    # -- Service port exposed to other cluster services
+    port: 80
+    # -- Container port the Teams Backend listens on
+    targetPort: 3978
+    nodePort: ""
+
   # -- CPU/memory resource requests and limits for the Teams Backend container
   resources:
     requests:
@@ -951,6 +960,10 @@ teamsBackend:
   tolerations: []
   # -- Affinity rules for Teams Backend pods
   affinity: {}
+
+  # -- Hostname for host-based ingress routing to Teams Backend (e.g., mx-teams.duplocloud.net)
+  #    Must match teamsPublicBaseUrl. Only used when added to the main ingress.
+  hostname: ""
 
 # -----------------------------------------------------------------------------
 # Duplo MCP Server

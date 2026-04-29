@@ -35,4 +35,16 @@ spec:
                 port:
                   number: 80
     {{- end }}
+    {{- if and .Values.teamsBackend.enabled .Values.teamsBackend.hostname }}
+    - host: {{ .Values.teamsBackend.hostname | trimPrefix "https://" | trimPrefix "http://" | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "duplo-ai-helpdesk.fullname" . }}-teams-backend
+                port:
+                  number: {{ .Values.teamsBackend.service.port }}
+    {{- end }}
 {{- end }}
