@@ -7,6 +7,8 @@ metadata:
   labels:
     {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
     app.kubernetes.io/component: teams-backend
+  annotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /teams/health
 spec:
   type: {{ .Values.teamsBackend.service.type }}
   ports:
