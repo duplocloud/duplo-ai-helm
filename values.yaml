@@ -823,6 +823,136 @@ slackBackend:
   affinity: {}
 
 # -----------------------------------------------------------------------------
+# Teams-Backend
+# Per-customer Teams bot deployment with Azure Bot integration
+# Each customer gets a dedicated Deployment with a dedicated backend container.
+# No per-deployment Service or Ingress — customer provides their own ingress.
+# -----------------------------------------------------------------------------
+teamsBackend:
+  # -- Enable the Teams Backend deployment and secret
+  enabled: false
+
+  image:
+    # -- Teams Backend container image repository
+    repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
+    # -- Image tag
+    tag: ""
+    # -- Image pull policy
+    pullPolicy: IfNotPresent
+
+  # -- Number of Teams Backend pod replicas (keep at 1; thread state is in-memory)
+  replicaCount: 1
+
+  # -- CPU/memory resource requests and limits for the Teams Backend container
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+  # -- Liveness probe configuration for the Teams Backend container
+  livenessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /teams/health
+      port: 3978
+    periodSeconds: 5
+
+  # -- Readiness probe configuration for the Teams Backend container
+  readinessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /teams/health
+      port: 3978
+    periodSeconds: 5
+
+  # -- Startup probe configuration for the Teams Backend container
+  startupProbe:
+    failureThreshold: 25
+    httpGet:
+      path: /teams/health
+      port: 3978
+    initialDelaySeconds: 60
+    periodSeconds: 10
+
+  # -- Application-level environment variables injected into the Teams Backend container
+  env:
+    # -- Node environment (production / development)
+    nodeEnv: "production"
+    # -- Microsoft app type (SingleTenant for per-customer deployment)
+    msAppType: "SingleTenant"
+    # -- Public base URL of the Teams bot (e.g., https://helpdesk.acme.com)
+    teamsPublicBaseUrl: ""
+    # -- Teams bot listener port
+    teamsPort: "3978"
+    # -- Display label used for workspaces in the helpdesk UI
+    helpdeskWorkspaceLabel: ""
+    # -- Default workspace name the Teams Backend connects to
+    helpdeskDefaultWorkspace: ""
+    # -- Default agent assigned to new helpdesk sessions
+    helpdeskDefaultAgent: ""
+    # -- Comma-separated list of scope IDs the Teams Backend is permitted to access
+    helpdeskAllowedScopeIds: ""
+
+  # ---------------------------------------------------------------------------
+  # Secret configuration for Teams OAuth and Azure Bot credentials.
+  #
+  # OPTION A — Let the chart create the secret:
+  #   Set existingSecret: "" and create: true, then fill in the data fields.
+  #   The chart will create a Secret named by secretName on first install.
+  #
+  # OPTION B — Use a pre-existing secret (default):
+  #   Set existingSecret to the name of your secret and leave create: false.
+  #   The chart will reference that secret directly and will NOT create one.
+  # ---------------------------------------------------------------------------
+  envFromSecret:
+      # -- Set to true to have the chart create the secret from the data below.
+      #    Defaults to false. Set to true to enable Teams bot deployment.
+      create: false
+
+      # -- Name of the Secret the chart will create.
+      secretName: "teams-managed-portals"
+
+      # -- Secret key/value pairs. Empty values are allowed — the secret will
+      #    still be created so you can patch it later.
+      data:
+        # -- Microsoft App ID from Azure Bot resource
+        MS_APP_ID: ""
+        # -- Microsoft App Password (client secret) from Azure Bot resource
+        MS_APP_PASSWORD: ""
+        # -- Microsoft App Tenant ID (customer's Entra tenant ID)
+        MS_APP_TENANT_ID: ""
+        # -- 32-byte hex secret for Teams Task Module JWT signing (openssl rand -hex 32)
+        TEAMS_MODAL_SECRET: ""
+        # -- List of DuploCloud portal credentials. Provide as a YAML list;
+        #    the chart serializes it to JSON for the application.
+        #    Example:
+        #
+        #    DUPLO_SLACK_APP_PORTALS:
+        #      - duplo_host: https://your-tenant.duplocloud.net
+        #        duplo_token: your-duplo-token
+        #
+        DUPLO_SLACK_APP_PORTALS: []
+
+  # -- Annotations added to Teams Backend pods
+  podAnnotations: {}
+
+  # -- Pod-level security context for the Teams Backend pod
+  podSecurityContext: {}
+
+  # -- Container-level security context for the Teams Backend container
+  securityContext: {}
+
+  # -- nodeSelector for Teams Backend pods (merged with global nodeSelector)
+  nodeSelector: {}
+  # -- Tolerations for Teams Backend pods
+  tolerations: []
+  # -- Affinity rules for Teams Backend pods
+  affinity: {}
+
+# -----------------------------------------------------------------------------
 # Duplo MCP Server
 # ClusterIP service. Enable and configure the image/port once the image is known.
 # -----------------------------------------------------------------------------
