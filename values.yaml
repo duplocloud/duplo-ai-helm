@@ -836,7 +836,7 @@ teamsBackend:
     # -- Teams Backend container image repository
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
     # -- Image tag
-    tag: ""
+    tag: main-7e85afd
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
