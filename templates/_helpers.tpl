@@ -174,6 +174,25 @@ Name of the Slack Backend Secret to use (existing or chart-managed)
 {{- end }}
 
 {{/*
+Teams Backend selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.teamsBackend.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: teams-backend
+{{- end }}
+
+{{/*
+Name of the Teams Backend Secret to use (existing or chart-managed)
+*/}}
+{{- define "duplo-ai-helpdesk.teamsBackend.secretName" -}}
+{{- if .Values.teamsBackend.envFromSecret.existingSecret }}
+{{- .Values.teamsBackend.envFromSecret.existingSecret }}
+{{- else }}
+{{- .Values.teamsBackend.envFromSecret.secretName }}
+{{- end }}
+{{- end }}
+
+{{/*
 DuploAgent selector labels
 */}}
 {{- define "duplo-ai-helpdesk.duploAgent.selectorLabels" -}}

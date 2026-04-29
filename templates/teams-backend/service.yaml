@@ -1,0 +1,21 @@
+{{- if .Values.teamsBackend.enabled -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-teams-backend
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: teams-backend
+  annotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /teams/health
+spec:
+  type: {{ .Values.teamsBackend.service.type }}
+  ports:
+    - port: {{ .Values.teamsBackend.service.port }}
+      targetPort: {{ .Values.teamsBackend.service.targetPort }}
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "duplo-ai-helpdesk.teamsBackend.selectorLabels" . | nindent 4 }}
+{{- end }}

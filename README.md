@@ -8,6 +8,7 @@ This chart deploys the **duplo-ai-helpdesk** application stack:
 - **Frontend** — nginx-served React SPA
 - **MongoDB** — Bitnami subchart (StatefulSet or Deployment)
 - **XTerm terminal** — optional web-based terminal integration
+- **Teams Backend** — optional Microsoft Teams bot integration
 
 The chart is **cloud-agnostic**. Cloud-specific configuration (ingress controller, file storage, object storage, IAM) is provided via values overrides documented below.
 
@@ -349,3 +350,11 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `backend.persistence.existingClaim` | `""` | Use a pre-existing PVC (skips PVC creation) |
 | `backend.serviceAccount.annotations` | `{}` | IRSA / Workload Identity / Pod Identity annotations |
 | `xterm.hostname` | `""` | XTerm hostname (leave empty to disable) |
+| `teamsBackend.enabled` | `false` | Enable Microsoft Teams Backend deployment |
+| `teamsBackend.hostname` | `""` | Teams Backend hostname for ingress routing (e.g., `mx-teams.duplocloud.net`) |
+| `teamsBackend.image.tag` | `""` | Teams Backend container image tag |
+| `teamsBackend.env.teamsPublicBaseUrl` | `""` | Public base URL of the Teams bot (e.g., `https://mx-teams.duplocloud.net`) |
+| `teamsBackend.envFromSecret.create` | `false` | Create Secret for Teams bot credentials |
+| `teamsBackend.envFromSecret.data.MS_APP_ID` | `""` | Microsoft App ID from Azure Bot resource |
+| `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
+| `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Tenant ID (customer's Entra tenant) |

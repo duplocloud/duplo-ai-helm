@@ -1,0 +1,88 @@
+{{- if .Values.teamsBackend.enabled -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-teams-backend
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: teams-backend
+spec:
+  replicas: {{ .Values.teamsBackend.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "duplo-ai-helpdesk.teamsBackend.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
+        checksum/teams-secret: {{ include (print $.Template.BasePath "/teams-backend/secret.yaml") . | sha256sum | quote }}
+        {{- with .Values.teamsBackend.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "duplo-ai-helpdesk.teamsBackend.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.teamsBackend.podSecurityContext | nindent 8 }}
+      containers:
+        - name: teams-backend
+          securityContext:
+            {{- toYaml .Values.teamsBackend.securityContext | nindent 12 }}
+          image: "{{ .Values.teamsBackend.image.repository }}:{{ .Values.teamsBackend.image.tag }}"
+          imagePullPolicy: {{ .Values.teamsBackend.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 3978
+              protocol: TCP
+          envFrom:
+            - secretRef:
+                name: {{ include "duplo-ai-helpdesk.teamsBackend.secretName" . }}
+          env:
+            - name: NODE_ENV
+              value: {{ .Values.teamsBackend.env.nodeEnv | quote }}
+            - name: MS_APP_TYPE
+              value: "SingleTenant"
+            - name: TEAMS_PUBLIC_BASE_URL
+              value: {{ .Values.teamsBackend.env.teamsPublicBaseUrl | quote }}
+            - name: TEAMS_PORT
+              value: {{ .Values.teamsBackend.env.teamsPort | quote }}
+            - name: HELPDESK_WORKSPACE_LABEL
+              value: {{ .Values.teamsBackend.env.helpdeskWorkspaceLabel | quote }}
+            - name: HELPDESK_DEFAULT_WORKSPACE
+              value: {{ .Values.teamsBackend.env.helpdeskDefaultWorkspace | quote }}
+            - name: HELPDESK_DEFAULT_AGENT
+              value: {{ .Values.teamsBackend.env.helpdeskDefaultAgent | quote }}
+            - name: HELPDESK_ALLOWED_SCOPE_IDS
+              value: {{ .Values.teamsBackend.env.helpdeskAllowedScopeIds | quote }}
+          livenessProbe:
+            {{- toYaml .Values.teamsBackend.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.teamsBackend.readinessProbe | nindent 12 }}
+          startupProbe:
+            {{- toYaml .Values.teamsBackend.startupProbe | nindent 12 }}
+          resources:
+            {{- toYaml .Values.teamsBackend.resources | nindent 12 }}
+      {{- $nodeSelector := merge .Values.teamsBackend.nodeSelector .Values.nodeSelector }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.teamsBackend.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.teamsBackend.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
