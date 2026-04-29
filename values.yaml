@@ -896,7 +896,14 @@ teamsBackend:
     teamsPublicBaseUrl: ""
     # -- Teams bot listener port
     teamsPort: "3978"
-
+    # -- Display label used for workspaces in the helpdesk UI
+    helpdeskWorkspaceLabel: ""
+    # -- Default workspace name the Slack Backend connects to
+    helpdeskDefaultWorkspace: ""
+    # -- Default agent assigned to new helpdesk sessions
+    helpdeskDefaultAgent: ""
+    # -- Comma-separated list of scope IDs the Slack Backend is permitted to access
+    helpdeskAllowedScopeIds: ""
   # ---------------------------------------------------------------------------
   # Secret configuration for Teams OAuth and Azure Bot credentials.
   #
