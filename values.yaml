@@ -23,7 +23,7 @@ backend:
     # -- Backend container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk
     # -- Image tag; defaults to chart appVersion when set to "latest"
-    tag: main-4d07778
+    tag: main-3102880
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
