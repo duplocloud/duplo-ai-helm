@@ -256,6 +256,8 @@ Usage: include "duplo-ai-helpdesk.ingressRule" (dict "host" "hostname" "root" .)
   http:
     paths:
       {{- range $ctx.Values.ingress.paths }}
+      {{- if or (not (eq .service "helpdesk-mcp")) $ctx.Values.helpdeskMcp.enabled }}
+      {{- if or (not (eq .service "core-mcp")) $ctx.Values.coreMcp.enabled }}
       - path: {{ .path }}
         pathType: {{ .pathType }}
         backend:
@@ -277,5 +279,7 @@ Usage: include "duplo-ai-helpdesk.ingressRule" (dict "host" "hostname" "root" .)
             port:
               number: {{ $ctx.Values.frontend.service.port }}
             {{- end }}
+      {{- end }}
+      {{- end }}
       {{- end }}
 {{- end }}
