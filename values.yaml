@@ -255,6 +255,9 @@ secrets:
   keycloakClientId: ""
   keycloakClientSecret: ""
 
+  # -- Provisioning token
+  authProvisioningToken: ""
+
 # -----------------------------------------------------------------------------
 # In-cluster NFS server provisioner
 # Enable when no external RWX StorageClass (EFS, Filestore, Azure Files) is available.
