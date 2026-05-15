@@ -255,6 +255,7 @@ secrets:
   keycloakClientId: ""
   keycloakClientSecret: ""
   keycloakRealm: ""
+  keycloakHost: ""
 
   # -- Provisioning token
   authProvisioningToken: ""
