@@ -318,6 +318,11 @@ mongodb:
       # -- TTL to auto-delete finished job pods (leave empty to disable)
       ttlSecondsAfterFinished: ""
 
+      # -- Node selector for the backup CronJob pod. Use this to pin the pod to
+      #    nodes that can pull the MongoDB image (e.g. amd64-only nodes).
+      #    Example: { kubernetes.io/os: linux, tenantname: duploservices-<tenant> }
+      nodeSelector: {}
+
       resources:
         requests:
           cpu: 100m
