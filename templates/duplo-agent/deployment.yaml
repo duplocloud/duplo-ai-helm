@@ -50,10 +50,28 @@ spec:
             {{- toYaml .Values.duploAgent.startupProbe | nindent 12 }}
           resources:
             {{- toYaml .Values.duploAgent.resources | nindent 12 }}
-          {{- with .Values.duploAgent.extraEnv }}
           env:
+            {{- if .Values.config.azureBaseUrl }}
+            - name: AZURE_BASE_URL
+              value: {{ .Values.config.azureBaseUrl | quote }}
+            {{- end }}
+            {{- if .Values.secrets.azureClientId }}
+            - name: AZURE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret | default (printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .)) }}
+                  key: azureClientId
+            {{- end }}
+            {{- if .Values.secrets.azureApiKey }}
+            - name: AZURE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret | default (printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .)) }}
+                  key: azureApiKey
+            {{- end }}
+            {{- with .Values.duploAgent.extraEnv }}
             {{- toYaml . | nindent 12 }}
-          {{- end }}
+            {{- end }}
           {{- if .Values.duploAgent.persistence.enabled }}
           volumeMounts:
             {{- if .Values.duploAgent.persistence.volumeMounts }}
