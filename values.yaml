@@ -221,6 +221,8 @@ config:
   infraRegion: "us-east-1"
   # -- Override the Agent base URL. If empty, defaults to the in-cluster duplo-agent service URL.
   agentBaseUrl: ""
+  # -- Azure AI Foundry endpoint URL (for Claude API access via Azure). Example: https://<resource-name>.services.ai.azure.com/anthropic
+  azureBaseUrl: ""
 
 # -----------------------------------------------------------------------------
 # Sensitive configuration (Secret)
@@ -259,6 +261,15 @@ secrets:
 
   # -- Provisioning token
   authProvisioningToken: ""
+
+  # -- Azure AI Foundry Managed Identity Client ID (optional; for user-assigned MI auth)
+  #    Required when using Azure AI Foundry with user-assigned managed identity.
+  #    Leave empty for system-assigned MI or API key authentication.
+  azureClientId: ""
+  # -- Azure AI Foundry API Key (optional; for API key authentication)
+  #    Required when using Azure AI Foundry API key authentication.
+  #    Leave empty for managed identity authentication.
+  azureApiKey: ""
 
 # -----------------------------------------------------------------------------
 # In-cluster NFS server provisioner
@@ -646,9 +657,59 @@ duploAgent:
 
   # -- Additional raw environment variables injected into the DuploAgent container
   extraEnv: []
-  # - name: CLAUDE_MODEL
-  #   value: "us.anthropic.claude-opus-4-1-20250805-v1:0"
   #
+  # =============================================================================
+  # ⚠️  CRITICAL: CLAUDE_MODEL FORMAT DEPENDS ON CLOUD PROVIDER
+  # =============================================================================
+  # AWS Bedrock:           us.anthropic.claude-sonnet-4-6
+  # Azure AI Foundry:      claude-sonnet-4-6
+  #
+  # Using the wrong format will cause authentication failures!
+  # =============================================================================
+  #
+  # =============================================================================
+  # Azure AI Foundry Configuration
+  # =============================================================================
+  #
+  # OPTION A — Managed Identity Auth (preferred for Azure-hosted deployments)
+  # Use when the agent runs on Azure (AKS, App Service, VM) with a managed identity.
+  # No secrets to manage or rotate — the SDK handles token acquisition and refresh.
+  #
+  # - name: AZURE_BASE_URL
+  #   value: "https://<resource-name>.services.ai.azure.com/anthropic"
+  #   # Find this in Azure AI Foundry portal → Project → Overview → Endpoint
+  #
+  # - name: AZURE_CLIENT_ID
+  #   value: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+  #   # Required for user-assigned managed identity; omit for system-assigned MI
+  #
+  # - name: CLAUDE_MODEL
+  #   value: "claude-sonnet-4-6"
+  #   # Azure AI Foundry model format: claude-<model-name> (e.g., claude-sonnet-4-6)
+  #   # ⚠️  NOT the AWS Bedrock format (us.anthropic.claude-sonnet-4-6)
+  #
+  # ============================================================================
+  #
+  # OPTION B — API Key Auth
+  # Use when running outside Azure or when Managed Identity is not available.
+  # Both AZURE_BASE_URL and AZURE_API_KEY must be set.
+  # WARNING: AZURE_API_KEY is sensitive — consider using secrets.azureApiKey instead.
+  #
+  # - name: AZURE_BASE_URL
+  #   value: "https://<resource-name>.services.ai.azure.com/anthropic"
+  #
+  # - name: AZURE_API_KEY
+  #   valueFrom:
+  #     secretKeyRef:
+  #       name: helpdesk-secrets  # or your custom secret name
+  #       key: azureApiKey
+  #
+  # - name: CLAUDE_MODEL
+  #   value: "claude-sonnet-4-6"
+  #   # Azure AI Foundry model format: claude-<model-name> (e.g., claude-sonnet-4-6)
+  #   # ⚠️  NOT the AWS Bedrock format (us.anthropic.claude-sonnet-4-6)
+  #
+  # =============================================================================
   # Core Configuration:
   #
   # - name: LOG_LEVEL
@@ -656,7 +717,7 @@ duploAgent:
   #   # Logging level. Possible values: DEBUG, INFO, WARNING, ERROR
   #
   # - name: CLAUDE_MODEL
-  #   value: "us.anthropic.claude-sonnet-4-6"
+  #   value: "claude-sonnet-4-6"
   #   # Claude model ID to use
   #
   # Sandbox & Permissions:
