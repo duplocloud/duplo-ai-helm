@@ -259,6 +259,11 @@ secrets:
   keycloakRealm: ""
   keycloakHost: ""
 
+  # -- Okta OAuth
+  oktaClientId: ""
+  oktaClientSecret: ""
+  oktaDomain: ""
+
   # -- Provisioning token
   authProvisioningToken: ""
 
