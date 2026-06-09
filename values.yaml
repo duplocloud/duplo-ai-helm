@@ -425,9 +425,8 @@ ingress:
   # -- IngressClass name (e.g. "alb" for AWS ALB Ingress Controller)
   className: alb
   # -- Annotations applied to the Ingress resource. Commonly used for ALB configuration.
-  annotations: {}
-  # alb.ingress.kubernetes.io/scheme: internet-facing
-  # alb.ingress.kubernetes.io/target-type: ip
+  annotations:
+    alb.ingress.kubernetes.io/ssl-redirect: '443'
 
   # -- Each entry becomes a path under the main host rule (host derived from config.authFrontendBaseUrl).
   #    service: "backend"    routes to the backend Service.
