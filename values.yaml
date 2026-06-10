@@ -316,6 +316,7 @@ mongodb:
     size: 8Gi
     # -- StorageClass for the MongoDB PVC. Leave empty to use the cluster default.
     storageClass: ""
+    existingClaim: ""
 
   # Built-in backup CronJob (mongodump → PVC)
   # Docs: https://github.com/bitnami/charts/tree/main/bitnami/mongodb#backup
