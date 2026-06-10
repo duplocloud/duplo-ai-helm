@@ -302,7 +302,7 @@ mongodb:
   # -- MongoDB container image. Pinned to a specific digest for reproducibility.
   image:
     registry: public.ecr.aws
-    repository: bitnami/mongodb
+    repository: u9j0k0s0/mongodb
     tag: 7.0.14-debian-12-r3
   auth:
     # -- MongoDB root username
