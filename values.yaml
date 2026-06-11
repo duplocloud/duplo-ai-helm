@@ -138,7 +138,7 @@ frontend:
     # -- Frontend container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
     # -- Image tag
-    tag: 4cd6cce5d1f2c9e081f18962ace375e2def7bf6f-linux-amd64
+    tag: acc093f0dfbf81867085b3d115f14865ec6bf8ef-linux-amd64
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
