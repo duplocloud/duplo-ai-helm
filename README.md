@@ -358,3 +358,12 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `teamsBackend.envFromSecret.data.MS_APP_ID` | `""` | Microsoft App ID from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Tenant ID (customer's Entra tenant) |
+| `collector.enabled` | `false` | Enable analytics collector deployment + bootstrap ConfigMap |
+| `collector.controlPlaneUrl` | `https://controlplane.prod-apps.duplocloud.net/` | Control plane base URL used by collector |
+| `collector.product.name` | `AiHelpdeskV2` | Product identifier included in collector bootstrap |
+| `collector.product.instance` | `""` | Required unique operator-provided instance per cloud environment and cloud identity |
+| `collector.product.features` | `[reporting]` | Feature list rendered into bootstrap config |
+| `collector.image.repository` | `quay.io/duplocloud/duplo-analytics-collector` | Collector image repository |
+| `collector.image.tag` | `dev-2083b562fab2ec155667eb03435359bd9d067cf2` | Collector image tag |
+| `collector.serviceAccount.create` | `true` | Create dedicated ServiceAccount for collector |
+| `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |

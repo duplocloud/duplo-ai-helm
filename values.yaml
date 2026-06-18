@@ -1216,6 +1216,82 @@ coreMcp:
   affinity: {}
 
 # -----------------------------------------------------------------------------
+# Analytics Collector
+# Optional component that collects product snapshots and sends ingestions to
+# Duplo control plane.
+# -----------------------------------------------------------------------------
+collector:
+  # -- Enable the analytics collector deployment and bootstrap ConfigMap.
+  enabled: false
+
+  image:
+    # -- Collector container image repository
+    repository: quay.io/duplocloud/duplo-analytics-collector
+    # -- Image tag
+    tag: dev-2083b562fab2ec155667eb03435359bd9d067cf2
+    # -- Image pull policy
+    pullPolicy: IfNotPresent
+
+  # -- Number of collector pod replicas
+  replicaCount: 1
+
+  # -- Collector control-plane base URL.
+  #    Use production default unless a development environment requires override.
+  controlPlaneUrl: https://controlplane.prod-apps.duplocloud.net/
+
+  product:
+    # -- Product identifier reported by collector.
+    name: AiHelpdeskV2
+    # -- REQUIRED. Operator-provided unique app instance per cloud environment
+    #    and cloud identity (for example AWS account + IAM role).
+    instance: ""
+    auth:
+      # -- Collector auth mode for product bootstrap.
+      mode: duplo_jwt
+      # -- Collector auth audience for product bootstrap.
+      audience: AiHelpDeskV2-app
+    # -- Product capability/features reported by collector.
+    features:
+      - reporting
+
+  serviceAccount:
+    # -- Create a dedicated ServiceAccount for collector pod.
+    create: true
+    # -- Override the auto-generated ServiceAccount name.
+    name: ""
+    # -- REQUIRED when collector.enabled=true. IAM role ARN bound by IRSA.
+    #    This is used as collector cloud identity proof for control-plane trust.
+    irsaRoleArn: ""
+    # -- Additional annotations merged onto the ServiceAccount.
+    #    Keep this for future non-AWS identity annotations.
+    annotations: {}
+
+  # -- CPU/memory resource requests and limits for collector container.
+  resources: {}
+
+  # -- Additional raw environment variables injected into collector container.
+  extraEnv: []
+
+  # -- Annotations added to collector pods.
+  podAnnotations: {}
+
+  # -- Pod-level security context for collector pod.
+  podSecurityContext: {}
+
+  # -- Container-level security context for collector container.
+  securityContext: {}
+
+  # -- nodeSelector for collector pods (merged with global nodeSelector).
+  nodeSelector: {}
+  # -- Tolerations for collector pods.
+  tolerations: []
+  # -- Affinity rules for collector pods.
+  affinity: {}
+
+  # -- Termination grace period for collector pods.
+  terminationGracePeriodSeconds: 30
+
+# -----------------------------------------------------------------------------
 # Bedrock Model Subscription Job
 # Runs as a post-install/post-upgrade Helm hook Job to accept AWS Bedrock
 # model EULAs. Core application pods are NOT blocked — this Job runs after
