@@ -17,3 +17,7 @@ data:
   DUPLO_MASTER_URL: {{ .Values.config.duploMasterUrl | quote }}
   INFRA_REGION: {{ .Values.config.infraRegion | quote }}
   AgentBaseUrl: {{ .Values.config.agentBaseUrl | default (printf "http://%s-duplo-agent:%d" (include "duplo-ai-helpdesk.fullname" .) (.Values.duploAgent.service.port | int)) | quote }}
+  Authentication__JitSync__IntervalMinutes: {{ .Values.config.authJitSyncIntervalMinutes | quote }}
+  Authentication__JitSync__AzureAd__Enabled: {{ .Values.config.authJitSyncAzureAdEnabled | quote }}
+  Authentication__JitSync__AzureAd__AdminGroupName: {{ .Values.config.authJitSyncAzureAdAdminGroupName | quote }}
+  Authentication__JitSync__AzureAd__UserGroupPrefix: {{ .Values.config.authJitSyncAzureAdUserGroupPrefix | quote }}

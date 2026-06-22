@@ -223,6 +223,17 @@ config:
   agentBaseUrl: ""
   # -- Azure AI Foundry endpoint URL (for Claude API access via Azure). Example: https://<resource-name>.services.ai.azure.com/anthropic
   azureBaseUrl: ""
+  # ── JIT user provisioning ──────────────────────────────────────────────────
+  # How often (minutes) the JIT sync worker polls all enabled identity providers.
+  authJitSyncIntervalMinutes: "5"
+  # Azure AD provider — set authJitSyncAzureAdEnabled=true to activate.
+  # Microsoft credentials (TenantId/ClientId/ClientSecret) are shared with the OIDC
+  # login flow; configure them under secrets.microsoftTenantId/ClientId/ClientSecret.
+  # The app registration in Azure AD must have Graph permissions:
+  #   Group.Read.All, GroupMember.Read.All, User.Read.All (Application type).
+  authJitSyncAzureAdEnabled: "false"
+  authJitSyncAzureAdAdminGroupName: "HelpDesk-Admin"
+  authJitSyncAzureAdUserGroupPrefix: "HelpDesk-UG-"
 
 # -----------------------------------------------------------------------------
 # Sensitive configuration (Secret)
