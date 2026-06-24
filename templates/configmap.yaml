@@ -17,3 +17,12 @@ data:
   DUPLO_MASTER_URL: {{ .Values.config.duploMasterUrl | quote }}
   INFRA_REGION: {{ .Values.config.infraRegion | quote }}
   AgentBaseUrl: {{ .Values.config.agentBaseUrl | default (printf "http://%s-duplo-agent:%d" (include "duplo-ai-helpdesk.fullname" .) (.Values.duploAgent.service.port | int)) | quote }}
+  Authentication__IdpSync__IntervalMinutes: {{ .Values.config.authIdpSyncIntervalMinutes | quote }}
+  Authentication__IdpSync__AzureAd__Enabled: {{ .Values.config.authIdpSyncAzureAdEnabled | quote }}
+  Authentication__IdpSync__AzureAd__AdminGroupName: {{ .Values.config.authIdpSyncAzureAdAdminGroupName | quote }}
+  Authentication__IdpSync__AzureAd__UserGroupPrefix: {{ .Values.config.authIdpSyncAzureAdUserGroupPrefix | quote }}
+  Authentication__IdpSync__Okta__Enabled: {{ .Values.config.authIdpSyncOktaEnabled | quote }}
+  Authentication__IdpSync__Okta__AdminGroupName: {{ .Values.config.authIdpSyncOktaAdminGroupName | quote }}
+  Authentication__IdpSync__Okta__UserGroupPrefix: {{ .Values.config.authIdpSyncOktaUserGroupPrefix | quote }}
+  Authentication__IdpSync__Okta__Domain: {{ .Values.config.authIdpSyncOktaDomain | quote }}
+

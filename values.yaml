@@ -223,6 +223,23 @@ config:
   agentBaseUrl: ""
   # -- Azure AI Foundry endpoint URL (for Claude API access via Azure). Example: https://<resource-name>.services.ai.azure.com/anthropic
   azureBaseUrl: ""
+  # ── IdP user provisioning ──────────────────────────────────────────────────
+  # How often (minutes) the IdP sync worker polls all enabled identity providers.
+  authIdpSyncIntervalMinutes: "5"
+  # Azure AD provider — set authIdpSyncAzureAdEnabled=true to activate.
+  # Microsoft credentials (TenantId/ClientId/ClientSecret) are shared with the OIDC
+  # login flow; configure them under secrets.microsoftTenantId/ClientId/ClientSecret.
+  # The app registration in Azure AD must have Graph permissions:
+  #   Group.Read.All, GroupMember.Read.All, User.Read.All (Application type).
+  authIdpSyncAzureAdEnabled: "false"
+  authIdpSyncAzureAdAdminGroupName: "HelpDesk-Admin"
+  authIdpSyncAzureAdUserGroupPrefix: "HelpDesk-UG-"
+  # Okta provider — set authIdpSyncOktaEnabled=true to activate.
+  # Requires an Okta SSWS API token with Groups read access; set idpSyncOktaApiToken in secrets.
+  authIdpSyncOktaEnabled: "false"
+  authIdpSyncOktaAdminGroupName: "HelpDesk-Admin"
+  authIdpSyncOktaUserGroupPrefix: "HelpDesk-UG-"
+  authIdpSyncOktaDomain: ""
 
 # -----------------------------------------------------------------------------
 # Sensitive configuration (Secret)
@@ -263,6 +280,9 @@ secrets:
   oktaClientId: ""
   oktaClientSecret: ""
   oktaDomain: ""
+
+  # -- Okta IdP Sync API token (SSWS token for Groups API)
+  idpSyncOktaApiToken: ""
 
   # -- Provisioning token
   authProvisioningToken: ""
