@@ -234,6 +234,12 @@ config:
   authIdpSyncAzureAdEnabled: "false"
   authIdpSyncAzureAdAdminGroupName: "HelpDesk-Admin"
   authIdpSyncAzureAdUserGroupPrefix: "HelpDesk-UG-"
+  # Okta provider — set authIdpSyncOktaEnabled=true to activate.
+  # Requires an Okta SSWS API token with Groups read access; set idpSyncOktaApiToken in secrets.
+  authIdpSyncOktaEnabled: "false"
+  authIdpSyncOktaAdminGroupName: "HelpDesk-Admin"
+  authIdpSyncOktaUserGroupPrefix: "HelpDesk-UG-"
+  authIdpSyncOktaDomain: ""
 
 # -----------------------------------------------------------------------------
 # Sensitive configuration (Secret)
@@ -274,6 +280,9 @@ secrets:
   oktaClientId: ""
   oktaClientSecret: ""
   oktaDomain: ""
+
+  # -- Okta IdP Sync API token (SSWS token for Groups API)
+  idpSyncOktaApiToken: ""
 
   # -- Provisioning token
   authProvisioningToken: ""
