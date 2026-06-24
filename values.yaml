@@ -1232,6 +1232,24 @@ collector:
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
+  # -- Init container configuration for MongoDB readiness check
+  initContainer:
+    # -- Enable init container that waits for MongoDB to be ready
+    enabled: true
+    image:
+      # -- Official MongoDB image repository. Includes mongosh CLI used in readiness check.
+      repository: mongo
+      # -- Pinned stable tag for reproducible installs.
+      tag: 8.3.4
+      # -- Image pull policy
+      pullPolicy: IfNotPresent
+    # -- Maximum number of attempts to connect to MongoDB
+    maxAttempts: 30
+    # -- Delay in seconds between retry attempts
+    retryDelaySeconds: 10
+    # -- CPU/memory resource requests and limits for init container
+    resources: {}
+
   # -- Number of collector pod replicas
   replicaCount: 1
 

@@ -40,6 +40,40 @@ spec:
             items:
               - key: bootstrap.yaml
                 path: bootstrap.yaml
+      initContainers:
+        {{- if .Values.collector.initContainer.enabled }}
+        - name: wait-for-mongodb
+          image: "{{ .Values.collector.initContainer.image.repository }}:{{ .Values.collector.initContainer.image.tag }}"
+          imagePullPolicy: {{ .Values.collector.initContainer.image.pullPolicy }}
+          env:
+            - name: HELPDESK_MONGO_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.secretName" . }}
+                  key: MongoDB__ConnectionString
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              attempt=1
+              max_attempts={{ .Values.collector.initContainer.maxAttempts }}
+              while [ $attempt -le $max_attempts ]; do
+                echo "Checking MongoDB readiness (attempt $attempt/$max_attempts)..."
+                if mongosh "$HELPDESK_MONGO_CONNECTION_STRING" --eval "db.adminCommand('ping')" --quiet 2>/dev/null; then
+                  echo "MongoDB is ready!"
+                  exit 0
+                fi
+                if [ $attempt -lt $max_attempts ]; then
+                  sleep {{ .Values.collector.initContainer.retryDelaySeconds }}
+                fi
+                attempt=$((attempt + 1))
+              done
+              echo "MongoDB failed to become ready after $max_attempts attempts"
+              exit 1
+          resources:
+            {{- toYaml .Values.collector.initContainer.resources | nindent 12 }}
+        {{- end }}
       containers:
         - name: collector
           securityContext:
