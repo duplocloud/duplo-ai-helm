@@ -1,0 +1,31 @@
+{{- if .Values.collector.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "duplo-ai-helpdesk.collector.configMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: analytics-collector
+data:
+  bootstrap.yaml: |
+    collector:
+      controlPlaneUrl: {{ .Values.collector.controlPlaneUrl | quote }}
+    products:
+      - product: {{ .Values.collector.product.name | quote }}
+        instance: {{ .Values.collector.product.instance | quote }}
+        baseUrl: {{ "{{env.HELPDESK_BASE_URL}}" | quote }}
+        auth:
+          mode: {{ .Values.collector.product.auth.mode | quote }}
+          audience: {{ .Values.collector.product.auth.audience | quote }}
+        features:
+          {{- range .Values.collector.product.features }}
+          - {{ . | quote }}
+          {{- end }}
+        hints:
+          storage:
+            mode: mongo
+            params:
+              database: {{ "{{env.HELPDESK_TARGET_MONGO_DATABASE}}" | quote }}
+              connectionString: {{ "{{env.HELPDESK_MONGO_CONNECTION_STRING}}" | quote }}
+{{- end }}

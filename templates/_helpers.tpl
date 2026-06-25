@@ -152,6 +152,14 @@ Fails if nfs-server is enabled alongside an explicit storageClass (conflicting c
 {{- end }}
 {{- end }}
 {{- end }}
+{{- if .Values.collector.enabled }}
+{{- if empty .Values.collector.product.instance }}
+{{- fail "collector.product.instance is required when collector.enabled=true. Set a unique operator-provided value per cloud environment and cloud identity." }}
+{{- end }}
+{{- if empty .Values.collector.serviceAccount.irsaRoleArn }}
+{{- fail "collector.serviceAccount.irsaRoleArn is required when collector.enabled=true. Set the target IAM role ARN used by collector cloud identity." }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{/*
@@ -225,6 +233,14 @@ app.kubernetes.io/component: core-mcp
 {{- end }}
 
 {{/*
+Collector selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.collector.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: analytics-collector
+{{- end }}
+
+{{/*
 ServiceAccount name for the duploAgent
 */}}
 {{- define "duplo-ai-helpdesk.duploAgent.serviceAccountName" -}}
@@ -244,6 +260,24 @@ ServiceAccount name for the Bedrock subscription Job
 {{- else }}
 {{- default "default" .Values.bedrockSubscription.serviceAccount.name }}
 {{- end }}
+{{- end }}
+
+{{/*
+ServiceAccount name for the collector
+*/}}
+{{- define "duplo-ai-helpdesk.collector.serviceAccountName" -}}
+{{- if .Values.collector.serviceAccount.create }}
+{{- default (printf "%s-collector" (include "duplo-ai-helpdesk.fullname" .)) .Values.collector.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.collector.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{/*
+Name of the collector bootstrap ConfigMap
+*/}}
+{{- define "duplo-ai-helpdesk.collector.configMapName" -}}
+{{- printf "%s-collector-bootstrap" (include "duplo-ai-helpdesk.fullname" .) }}
 {{- end }}
 
 {{/*
