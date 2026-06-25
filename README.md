@@ -500,6 +500,11 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `teamsBackend.envFromSecret.data.MS_APP_ID` | `""` | Microsoft App ID from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Tenant ID (customer's Entra tenant) |
+| `duploAgent.dind.enabled` | `false` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run` |
+| `duploAgent.dind.image.tag` | `27-dind` | DinD daemon image tag |
+| `duploAgent.dind.port` | `2375` | TCP port dockerd listens on (pod-localhost only) |
+| `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
+| `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
 | `collector.enabled` | `false` | Enable analytics collector deployment + bootstrap ConfigMap |
 | `collector.controlPlaneUrl` | `https://controlplane.prod-apps.duplocloud.net/` | Control plane base URL used by collector |
 | `collector.product.name` | `AiHelpdeskV2` | Product identifier included in collector bootstrap |
@@ -511,6 +516,24 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
 | `nodeSelector` | `{}` | Global nodeSelector applied to all pods (per-component `nodeSelector` merges on top and wins) |
 | `tolerations` | `[dedicated=hd:NoSchedule]` | Global tolerations applied to all pods, including the mongodb and nfs-server sub-charts (see note below) |
+
+### Running docker commands from the agent
+
+Set `duploAgent.dind.enabled=true` to add a Docker-in-Docker sidecar to the agent pod. The chart
+then injects `DOCKER_HOST=tcp://127.0.0.1:2375` and `CCA_ENABLE_DOCKER=true` into the agent
+container, and the agent can run `docker run <image> …` for customer third-party tooling without
+installing it in the main image.
+
+Requirements and caveats:
+
+- **Privileged.** The `dind` sidecar runs `privileged: true`. The cluster's PodSecurity must permit
+  privileged containers in the agent's namespace (the `xterm` pod already runs privileged here).
+- **Agent image.** The `duplo-agent` image must ship the `docker` **client** for the agent to call
+  the daemon. `CCA_ENABLE_DOCKER` independently gates whether the agent treats `docker` as
+  available — set it to `"false"` via `duploAgent.extraEnv` to keep the sidecar but disable docker.
+- **Storage.** `/var/lib/docker` is a node-local `emptyDir` (overlay2 cannot run on the EFS PVC) and
+  is wiped on pod restart. Bind mounts (`docker run -v /data/tickets/…`) work because the sidecar
+  mounts the same `efs` volume at the same paths as the agent container.
 
 ## Pod Scheduling — nodeSelector & tolerations
 
