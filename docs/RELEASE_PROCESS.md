@@ -11,16 +11,20 @@ This repository uses two separate pipelines for chart publishing:
 
 ### How It Works
 
-Every commit to any branch automatically publishes a dev chart with version format:
+Every commit to any branch automatically publishes a dev chart versioned as a SemVer
+prerelease of the current `Chart.yaml` version:
 
 ```
-0.0.0-{branch-name}-{short-sha}
+{chart-version}-{branch-name}
 ```
 
-**Examples:**
-- Commit to `main`: `0.0.0-main-a1b2c3d`
-- Commit to `feature/auth`: `0.0.0-feature-auth-b2c3d4e`
-- Commit to `bugfix/fix-login`: `0.0.0-bugfix-fix-login-c3d4e5f`
+**Examples (with `Chart.yaml` version `0.2.18`):**
+- Commit to `main`: `0.2.18-main`
+- Commit to `feature/auth`: `0.2.18-feature-auth`
+- Commit to `bugfix/fix-login`: `0.2.18-bugfix-fix-login`
+
+Re-pushing the same branch republishes the same version (latest-on-branch), so the dev
+chart always tracks the branch tip.
 
 ### Using Dev Charts
 
@@ -28,7 +32,7 @@ Install a specific dev version:
 
 ```bash
 helm install my-dev-release oci://quay.io/duplocloud/helpdesk \
-  --version 0.0.0-feature-auth-a1b2c3d
+  --version 0.2.18-feature-auth
 ```
 
 List all available dev versions:
@@ -122,7 +126,7 @@ helm install my-release oci://quay.io/duplocloud/helpdesk --version 1.2.3
 Install a specific dev version:
 
 ```bash
-helm install my-dev oci://quay.io/duplocloud/helpdesk --version 0.0.0-feature-auth-a1b2c3d
+helm install my-dev oci://quay.io/duplocloud/helpdesk --version 0.2.18-feature-auth
 ```
 
 ## Troubleshooting

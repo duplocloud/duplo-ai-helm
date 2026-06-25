@@ -48,7 +48,12 @@ jobs:
           # Sanitize branch name (replace / with -)
           BRANCH_NAME=$(echo "${{ github.ref_name }}" | sed 's/\//-/g')
 
-          DEV_VERSION="0.0.0-${BRANCH_NAME}-${SHORT_SHA}"
+          # Dev charts are a SemVer prerelease of the current Chart.yaml version:
+          #   <chart-version>-<branch>  e.g. 0.2.18-feature-duplo-agent-dind-sidecar
+          # Re-pushing the same branch republishes the same version (latest-on-branch).
+          CHART_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
+
+          DEV_VERSION="${CHART_VERSION}-${BRANCH_NAME}"
           echo "dev_version=$DEV_VERSION" >> "$GITHUB_OUTPUT"
           echo "branch=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
           echo "sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
