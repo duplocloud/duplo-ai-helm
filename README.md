@@ -296,6 +296,134 @@ allowVolumeExpansion: true
 
 ---
 
+## Gateway API (GCP GKE)
+
+The chart supports the **Kubernetes Gateway API** (v1) for GCP GKE deployments. The GKE Gateway API controller is built into GKE — no additional controller installation needed.
+
+### Prerequisites (GCP GKE)
+
+#### 1 — Enable the Gateway API controller on the cluster
+
+```bash
+gcloud container clusters update <CLUSTER> --gateway-api=standard --region=<REGION>
+```
+
+#### 2 — Install Gateway API CRDs (if not already present)
+
+```bash
+kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.2.1/standard-install.yaml
+```
+
+Verify:
+```bash
+kubectl get crd gateways.gateway.networking.k8s.io
+```
+
+#### 3 — Provision a TLS certificate
+
+**Option A — cert-manager (recommended):**
+```bash
+# Install cert-manager
+kubectl apply -f https://github.com/cert-manager/cert-manager/releases/latest/download/cert-manager.yaml
+
+# Create a ClusterIssuer (Let's Encrypt example)
+kubectl apply -f - <<EOF
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: ops@example.com
+    privateKeySecretRef:
+      name: letsencrypt-prod
+    solvers:
+      - http01:
+          gatewayHTTPRoute:
+            parentRefs:
+              - name: <RELEASE_NAME>
+                namespace: <NAMESPACE>
+EOF
+
+# Create a Certificate — cert-manager writes the TLS Secret automatically
+kubectl apply -f - <<EOF
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ai-helpdesk-tls
+  namespace: <NAMESPACE>
+spec:
+  secretName: ai-helpdesk-tls          # <-- set as gateway.tls.secretName
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - ai-helpdesk.example.com
+EOF
+```
+
+**Option B — manual import:**
+```bash
+kubectl create secret tls ai-helpdesk-tls -n <NAMESPACE> \
+  --cert=tls.crt --key=tls.key
+```
+
+**Option C — GCP Certificate Manager:** set `gateway.tls.certificateGroup: networking.gke.io` and `gateway.tls.certificateKind: ManagedCertificate`.
+
+### Example values — GCP GKE with Gateway API
+
+```yaml
+config:
+  authFrontendBaseUrl: https://ai-helpdesk.example.com   # required — used as HTTPRoute hostname
+  cloudProvider: GCP                                     # seeds Vertex AI model IDs on first deploy
+  googleCloudProject: my-gcp-project-id                  # required when cloudProvider=GCP
+
+ingress:
+  enabled: false
+internalIngress:
+  enabled: false
+
+gateway:
+  enabled: true
+  # className defaults to gke-l7-global-external-managed — override for regional:
+  # className: gke-l7-regional-external-managed
+  # Optional: reserved static IP for the external Gateway.
+  # Create with: gcloud compute addresses create ai-helpdesk-ip --global
+  # staticIpName: ai-helpdesk-ip
+  # App traffic is served over HTTPS (443) only; port 80 always 301-redirects to
+  # HTTPS. A TLS certificate source is required — set exactly one of
+  # tls.certMap, tls.preSharedCerts, or tls.secretName:
+  tls:
+    secretName: ai-helpdesk-tls
+    # certMap: ai-helpdesk-cert-map        # alternative: GCP Certificate Manager
+  internal:
+    enabled: true
+    # className defaults to gke-l7-regional-internal-managed
+    # Optional: reserved internal static IP for the internal Gateway.
+    # Create with: gcloud compute addresses create ai-helpdesk-internal-ip \
+    #   --region=<REGION> --subnet=<SUBNET> --purpose=SHARED_LOADBALANCER_VIP
+    # staticIpName: ai-helpdesk-internal-ip
+```
+
+### Verify Gateway API resources
+
+```bash
+# Check Gateway status and assigned address
+kubectl get gateway -n <NAMESPACE>
+
+# Check HTTPRoute attachment and resolved hostnames
+kubectl get httproute -n <NAMESPACE>
+
+# Describe for detailed conditions (look for "Accepted" and "Programmed")
+kubectl describe gateway <RELEASE_NAME> -n <NAMESPACE>
+kubectl describe httproute <RELEASE_NAME> -n <NAMESPACE>
+```
+
+The Gateway is ready when its status shows `Programmed: True` and an external IP/hostname is assigned.
+
+---
+
 ## Verify
 
 ```bash
@@ -343,6 +471,20 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
 | `ingress.enabled` | `false` | Enable ingress |
 | `ingress.className` | `alb` | Ingress class (`alb` / `nginx` / `azure-application-gateway`) |
+| `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
+| `config.googleCloudProject` | `""` | GCP project ID for Vertex AI calls. Required when `config.cloudProvider=GCP` |
+| `gateway.enabled` | `false` | Enable Gateway API resources (Gateway + HTTPRoute) — GCP GKE only |
+| `gateway.className` | `gke-l7-global-external-managed` | GKE GatewayClass. Override for regional: `gke-l7-regional-external-managed` |
+| `gateway.staticIpName` | `""` | Reserved global static IP name for the external Gateway (`spec.addresses`, type `NamedAddress`) |
+| `gateway.annotations` | `{}` | Annotations on the external Gateway (e.g. `networking.gke.io/certmap`) |
+| `gateway.tls.certMap` | `""` | Certificate Manager cert map name (`networking.gke.io/certmap`) |
+| `gateway.tls.preSharedCerts` | `""` | Google-managed SSL certificate name(s) (`networking.gke.io/pre-shared-certs`) |
+| `gateway.tls.secretName` | `""` | Kubernetes TLS Secret name (required when no certMap/preSharedCerts) |
+| `gateway.tls.sslPolicy` | `""` | GCP SSL policy name (`networking.gke.io/ssl-policy`) |
+| `gateway.internal.enabled` | `true` | Create internal Gateway + HTTPRoute for internal services |
+| `gateway.internal.className` | `gke-l7-rilb` | GKE GatewayClass for the internal (VPC-internal) Gateway |
+| `gateway.internal.staticIpName` | `""` | Reserved regional internal static IP name for the internal Gateway |
+| `gateway.internal.hostname` | `""` | Optional hostname filter for the internal HTTPRoute |
 | `backend.persistence.enabled` | `true` | Mount shared file storage into the backend |
 | `backend.persistence.storageClass` | `""` | StorageClass for the backend PVC |
 | `backend.persistence.size` | `10Gi` | Backend PVC size |

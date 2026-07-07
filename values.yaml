@@ -219,6 +219,11 @@ config:
   duploMasterUrl: ""
   # -- AWS/infra region used for storage configuration (e.g. us-east-1)
   infraRegion: "us-east-1"
+  # -- Cloud provider for LLM model seeding. Leave empty for AWS Bedrock (default).
+  #    Set to GCP when deploying against Vertex AI to seed Vertex AI plain model IDs instead of Bedrock cross-region IDs.
+  cloudProvider: ""
+  # -- GCP project ID used for Vertex AI calls. Required when config.cloudProvider=GCP.
+  googleCloudProject: ""
   # -- Override the Agent base URL. If empty, defaults to the in-cluster duplo-agent service URL.
   agentBaseUrl: ""
   # -- Azure AI Foundry endpoint URL (for Claude API access via Azure). Example: https://<resource-name>.services.ai.azure.com/anthropic
@@ -523,6 +528,120 @@ internalIngress:
       service: duplo-agent
       port: 8000
   tls: []
+
+# -----------------------------------------------------------------------------
+# Gateway API  (GCP GKE only — alternative to Ingress)
+#
+# Set gateway.enabled=true and ingress.enabled=false on GCP GKE deployments.
+# The Gateway API controller is built into GKE; no additional installation needed.
+#
+# Prerequisites (GCP GKE)
+# -----------------------
+# 1. Enable Gateway API on the cluster (one-time):
+#      gcloud container clusters update <CLUSTER> --gateway-api=standard --region=<REGION>
+#
+# TLS certificate — choose exactly one of the three options below:
+#
+#   Option A — Certificate Manager (recommended for production):
+#     gcloud certificate-manager certificates create <CERT> --certificate-file=cert.pem --private-key-file=key.pem
+#     gcloud certificate-manager maps create <MAP>
+#     gcloud certificate-manager maps entries create <ENTRY> --map=<MAP> --hostname=<DOMAIN> --certificates=<CERT>
+#     Set gateway.tls.certMap=<MAP>
+#     → Injects networking.gke.io/certmap annotation; no tls block written to the listener.
+#
+#   Option B — Google-managed SSL certificate:
+#     gcloud compute ssl-certificates create <CERT> --domains=<DOMAIN> --global
+#     Set gateway.tls.preSharedCerts=<CERT>
+#     → Writes tls.options: networking.gke.io/pre-shared-certs in the listener.
+#
+#   Option C — Kubernetes TLS Secret (dev / cert-manager):
+#     kubectl create secret tls <NAME> -n <NS> --cert=tls.crt --key=tls.key
+#     Set gateway.tls.secretName=<NAME>
+#     → Writes tls.certificateRefs in the listener.
+#
+# SSL Policy (recommended for production):
+#     gcloud compute ssl-policies create <NAME> --profile=MODERN --min-tls-version=TLS_1_2
+#     Set gateway.tls.sslPolicy=<NAME>
+#     → Injects networking.gke.io/ssl-policy annotation automatically.
+# -----------------------------------------------------------------------------
+gateway:
+  # -- Enable Gateway API resources (Gateway + HTTPRoute). GCP GKE only.
+  #    Set to true when config.cloudProvider=GCP and ingress.enabled=false.
+  enabled: false
+
+  # -- GatewayClass name. Defaults to the GKE global external managed class.
+  #    Override only if using a different GKE gateway class (e.g. gke-l7-regional-external-managed).
+  className: "gke-l7-global-external-managed"
+
+  # -- Name of a reserved Compute Engine static IP for the external Gateway
+  #    (rendered as spec.addresses with type NamedAddress). Must be a global
+  #    address for gke-l7-global-external-managed, or a regional address for
+  #    regional classes. Create one with:
+  #      gcloud compute addresses create <NAME> --global
+  #    Leave empty for an ephemeral IP.
+  staticIpName: ""
+
+  # -- Extra annotations merged onto the external Gateway resource.
+  #    certMap, preSharedCerts, and sslPolicy annotations are injected automatically.
+  annotations: {}
+
+  # The external Gateway is HTTPS-only (port 443) — no plain-HTTP listener is
+  # exposed. A TLS certificate source is therefore always required.
+  tls:
+    # -- [Option A] Certificate Manager certificate map name (networking.gke.io/certmap).
+    #    When set, TLS is managed entirely via the annotation; the listener has no tls block.
+    #    Mutually exclusive with preSharedCerts and secretName.
+    certMap: ""
+
+    # -- [Option B] Comma-separated Google-managed SSL certificate name(s) (networking.gke.io/pre-shared-certs).
+    #    Written into tls.options on the HTTPS listener.
+    #    Mutually exclusive with certMap and secretName.
+    preSharedCerts: ""
+
+    # -- [Option C] Name of a Kubernetes TLS Secret (tls.certificateRefs).
+    #    REQUIRED when neither certMap nor preSharedCerts is set.
+    secretName: ""
+
+    # -- GCP SSL policy name (networking.gke.io/ssl-policy).
+    #    Create with: gcloud compute ssl-policies create <NAME> --profile=MODERN --min-tls-version=TLS_1_2
+    #    Leave empty to use GCP's default SSL policy.
+    sslPolicy: ""
+
+  # -- Internal Gateway: exposes duplo-agent (and other internal services) via a
+  #    VPC-internal load balancer with no public internet exposure.
+  #    Traffic from the backend pod → internal LB → duplo-agent pod.
+  internal:
+    # -- Enable the internal Gateway and HTTPRoute for internal services.
+    enabled: true
+
+    # -- GatewayClass for the internal Gateway.
+    #    GKE internal Application Load Balancer: "gke-l7-rilb"
+    className: "gke-l7-rilb"
+
+    # -- Name of a reserved internal Compute Engine static IP for the internal
+    #    Gateway (rendered as spec.addresses with type NamedAddress). Must be a
+    #    regional internal address in the cluster's region and VPC:
+    #      gcloud compute addresses create <NAME> --region=<REGION> --subnet=<SUBNET> --purpose=SHARED_LOADBALANCER_VIP
+    #    Leave empty for an ephemeral IP.
+    staticIpName: ""
+
+    # -- Annotations for the internal Gateway resource.
+    annotations: {}
+
+    # -- Optional hostname for host-based routing on the internal Gateway.
+    #    Leave empty to accept traffic for any host.
+    hostname: ""
+
+    tls:
+      # -- Add an HTTPS listener (port 443) to the internal Gateway.
+      #    Use when internal services communicate over TLS inside the VPC.
+      enabled: false
+
+      # -- Google-managed SSL certificate resource name(s) for the internal listener.
+      #    Written into tls.options: networking.gke.io/pre-shared-certs on the listener.
+      #    Create a Google-managed cert with:
+      #      gcloud compute ssl-certificates create <NAME> --domains=<DOMAIN> --global
+      preSharedCerts: ""
 
 # -----------------------------------------------------------------------------
 # Duplo-Agent (claude-code-generic-ai-agent)

@@ -160,6 +160,17 @@ Fails if nfs-server is enabled alongside an explicit storageClass (conflicting c
 {{- fail "collector.serviceAccount.irsaRoleArn is required when collector.enabled=true. Set the target IAM role ARN used by collector cloud identity." }}
 {{- end }}
 {{- end }}
+{{- if .Values.gateway.enabled }}
+{{- if empty .Values.gateway.className }}
+{{- fail "gateway.className is required when gateway.enabled=true. Default is \"gke-l7-global-external-managed\" for GCP GKE. Enable the Gateway API controller with: gcloud container clusters update <CLUSTER> --gateway-api=standard --region=<REGION>" }}
+{{- end }}
+{{- if and (empty .Values.gateway.tls.certMap) (empty .Values.gateway.tls.preSharedCerts) (empty .Values.gateway.tls.secretName) }}
+{{- fail "The external Gateway is HTTPS-only and requires a TLS certificate source. Set exactly one of: gateway.tls.certMap (Certificate Manager), gateway.tls.preSharedCerts (Google-managed SSL cert), or gateway.tls.secretName (Kubernetes TLS Secret)." }}
+{{- end }}
+{{- if empty .Values.config.authFrontendBaseUrl }}
+{{- fail "config.authFrontendBaseUrl is required when gateway.enabled=true. It is used as the primary HTTPRoute hostname." }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{/*
