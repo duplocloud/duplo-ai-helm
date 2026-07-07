@@ -377,6 +377,7 @@ kubectl create secret tls ai-helpdesk-tls -n <NAMESPACE> \
 config:
   authFrontendBaseUrl: https://ai-helpdesk.example.com   # required — used as HTTPRoute hostname
   cloudProvider: GCP                                     # seeds Vertex AI model IDs on first deploy
+  googleCloudProject: my-gcp-project-id                  # required when cloudProvider=GCP
 
 ingress:
   enabled: false
@@ -471,6 +472,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `ingress.enabled` | `false` | Enable ingress |
 | `ingress.className` | `alb` | Ingress class (`alb` / `nginx` / `azure-application-gateway`) |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
+| `config.googleCloudProject` | `""` | GCP project ID for Vertex AI calls. Required when `config.cloudProvider=GCP` |
 | `gateway.enabled` | `false` | Enable Gateway API resources (Gateway + HTTPRoute) — GCP GKE only |
 | `gateway.className` | `gke-l7-global-external-managed` | GKE GatewayClass. Override for regional: `gke-l7-regional-external-managed` |
 | `gateway.staticIpName` | `""` | Reserved global static IP name for the external Gateway (`spec.addresses`, type `NamedAddress`) |

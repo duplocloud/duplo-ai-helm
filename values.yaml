@@ -222,6 +222,8 @@ config:
   # -- Cloud provider for LLM model seeding. Leave empty for AWS Bedrock (default).
   #    Set to GCP when deploying against Vertex AI to seed Vertex AI plain model IDs instead of Bedrock cross-region IDs.
   cloudProvider: ""
+  # -- GCP project ID used for Vertex AI calls. Required when config.cloudProvider=GCP.
+  googleCloudProject: ""
   # -- Override the Agent base URL. If empty, defaults to the in-cluster duplo-agent service URL.
   agentBaseUrl: ""
   # -- Azure AI Foundry endpoint URL (for Claude API access via Azure). Example: https://<resource-name>.services.ai.azure.com/anthropic
