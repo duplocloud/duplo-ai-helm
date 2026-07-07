@@ -1,0 +1,71 @@
+{{- if .Values.gateway.enabled }}
+{{- /*
+  Build the annotation map by merging in order:
+    1. user-supplied gateway.annotations
+    2. tls.certMap  → networking.gke.io/certmap
+    3. tls.sslPolicy → networking.gke.io/ssl-policy
+*/ -}}
+{{- $annotations := dict }}
+{{- range $k, $v := .Values.gateway.annotations }}
+{{- $_ := set $annotations $k $v }}
+{{- end }}
+{{- if .Values.gateway.tls.certMap }}
+{{- $_ := set $annotations "networking.gke.io/certmap" .Values.gateway.tls.certMap }}
+{{- end }}
+{{- if .Values.gateway.tls.sslPolicy }}
+{{- $_ := set $annotations "networking.gke.io/ssl-policy" .Values.gateway.tls.sslPolicy }}
+{{- end }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-external
+  {{- if $annotations }}
+  annotations:
+    {{- toYaml $annotations | nindent 4 }}
+  {{- end }}
+spec:
+  gatewayClassName: {{ required "gateway.className is required when gateway.enabled=true. See values.yaml for cloud-specific class names." .Values.gateway.className | quote }}
+  {{- if .Values.gateway.staticIpName }}
+  # Static IP — references a reserved Compute Engine address by name.
+  # Must be global for gke-l7-global-external-managed, regional for regional classes.
+  addresses:
+    - type: NamedAddress
+      value: {{ .Values.gateway.staticIpName | quote }}
+  {{- end }}
+  listeners:
+    # HTTP listener — serves no traffic directly; the http-redirect HTTPRoute
+    # issues a 301 to HTTPS for anything that lands here.
+    - name: http
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: Same
+    # TLS mode determined by which option is set:
+    #   certMap:       annotation only, no tls block (GCP Certificate Manager)
+    #   preSharedCerts: tls.options with networking.gke.io/pre-shared-certs
+    #   secretName:    tls.certificateRefs (Kubernetes TLS Secret)
+    - name: https
+      port: 443
+      protocol: HTTPS
+      {{- if not .Values.gateway.tls.certMap }}
+      tls:
+        mode: Terminate
+        {{- if .Values.gateway.tls.preSharedCerts }}
+        options:
+          networking.gke.io/pre-shared-certs: {{ .Values.gateway.tls.preSharedCerts | quote }}
+        {{- else }}
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: {{ required "gateway.tls.secretName is required when neither gateway.tls.certMap nor gateway.tls.preSharedCerts is set." .Values.gateway.tls.secretName | quote }}
+        {{- end }}
+      {{- end }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+{{- end }}

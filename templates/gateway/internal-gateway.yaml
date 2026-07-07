@@ -1,0 +1,46 @@
+{{- if and .Values.gateway.enabled .Values.gateway.internal.enabled }}
+# Internal Gateway — routes traffic to internal services (duplo-agent, etc.)
+# within the cluster / VPC without public internet exposure.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-internal
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-internal
+  {{- with .Values.gateway.internal.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  gatewayClassName: {{ (.Values.gateway.internal.className | default .Values.gateway.className) | quote }}
+  {{- if .Values.gateway.internal.staticIpName }}
+  # Static IP — references a reserved internal Compute Engine address by name,
+  # in the same region and VPC subnet as the internal load balancer.
+  addresses:
+    - type: NamedAddress
+      value: {{ .Values.gateway.internal.staticIpName | quote }}
+  {{- end }}
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: Same
+    {{- if .Values.gateway.internal.tls.enabled }}
+    # HTTPS listener using Google-managed SSL certificate (pre-shared-certs).
+    # TLS is terminated at the internal load balancer; traffic inside the VPC is plaintext.
+    - name: https
+      port: 443
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        options:
+          networking.gke.io/pre-shared-certs: {{ required "gateway.internal.tls.preSharedCerts is required when gateway.internal.tls.enabled=true." .Values.gateway.internal.tls.preSharedCerts | quote }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    {{- end }}
+{{- end }}
