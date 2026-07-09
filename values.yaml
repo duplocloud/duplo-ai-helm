@@ -125,9 +125,21 @@ backend:
       - ReadWriteMany
     # -- Requested storage size.
     size: 10Gi
-    # -- Path inside the backend container where the volume is mounted.
+    # -- List of volume mounts for the backend container, all against the same PVC.
+    #    duploAgent mounts this same claim's "skills" sub-path at /data/skills (see duploAgent.persistence) —
+    #    mirroring that mount here lets the backend resolve skill symlinks written into ticket workspaces
+    #    (core/agent_setup/skills.py provisions Package/PrivateGitRepo skills as a symlink to /data/skills/{id};
+    #    without this mount that path doesn't exist in the backend container, so the ticket Files UI can't
+    #    expand or download the skill's files). When set, mountPath/subPath below are ignored.
+    volumeMounts:
+      - mountPath: /data/ai-helpdesk
+        subPath: ""
+      - mountPath: /data/skills
+        subPath: skills
+        readOnly: true
+    # -- Path inside the backend container where the volume is mounted (used when volumeMounts is not set).
     mountPath: /data/ai-helpdesk
-    # -- Optional sub-path within the volume to mount (useful to isolate tenants or environments).
+    # -- Optional sub-path within the volume to mount (used when volumeMounts is not set).
     subPath: ""
 
 # -----------------------------------------------------------------------------

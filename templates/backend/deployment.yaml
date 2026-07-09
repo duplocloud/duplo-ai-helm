@@ -73,11 +73,24 @@ spec:
             {{- toYaml .Values.backend.resources | nindent 12 }}
           {{- if .Values.backend.persistence.enabled }}
           volumeMounts:
+            {{- if .Values.backend.persistence.volumeMounts }}
+            {{- range .Values.backend.persistence.volumeMounts }}
+            - name: backend-storage
+              mountPath: {{ .mountPath }}
+              {{- if .subPath }}
+              subPath: {{ .subPath }}
+              {{- end }}
+              {{- if .readOnly }}
+              readOnly: {{ .readOnly }}
+              {{- end }}
+            {{- end }}
+            {{- else }}
             - name: backend-storage
               mountPath: {{ .Values.backend.persistence.mountPath }}
               {{- if .Values.backend.persistence.subPath }}
               subPath: {{ .Values.backend.persistence.subPath }}
               {{- end }}
+            {{- end }}
           {{- end }}
       {{- if .Values.backend.persistence.enabled }}
       volumes:
