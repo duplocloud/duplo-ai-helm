@@ -11,7 +11,11 @@ nodeSelector: {}
 
 # -- Global tolerations applied to all pods (including the mongodb and
 #    nfs-server-provisioner sub-charts). Per-component tolerations are appended on top.
-tolerations:
+#    This list is the SINGLE SOURCE OF TRUTH: it carries the YAML anchor `&hdTolerations`
+#    that mongodb.tolerations and nfs-server.tolerations alias below (sub-chart values are
+#    a separate namespace and are not inherited, so the alias keeps all three in sync).
+#    Edit the toleration here and every pod — including the sub-charts — follows.
+tolerations: &hdTolerations
   - key: "dedicated"
     operator: "Equal"
     value: "hd"
@@ -335,6 +339,10 @@ nfs-server:
   storageClass:
     # -- Name of the StorageClass the NFS provisioner creates and the backend PVC will use
     name: nfs
+  # -- Tolerations for the NFS server provisioner pod. Aliases the global `tolerations`
+  #    anchor so it stays in sync (sub-chart values are not inherited). Override with an
+  #    explicit list if this pod needs different tolerations.
+  tolerations: *hdTolerations
 
 # -----------------------------------------------------------------------------
 # Bitnami MongoDB sub-chart with Backups Enabled
@@ -344,13 +352,10 @@ mongodb:
   # -- Enable the Bitnami MongoDB sub-chart. Set to false to use an external MongoDB instance
   #    and provide secrets.mongoDbConnectionString instead.
   enabled: true
-  # -- Tolerations for the MongoDB pod. Kept in sync with the chart-wide global
-  #    tolerations (sub-chart values are a separate namespace and are not inherited).
-  tolerations:
-    - key: "dedicated"
-      operator: "Equal"
-      value: "hd"
-      effect: "NoSchedule"
+  # -- Tolerations for the MongoDB pod. Aliases the global `tolerations` anchor so it
+  #    stays in sync (sub-chart values are a separate namespace and are not inherited).
+  #    Override with an explicit list if this pod needs different tolerations.
+  tolerations: *hdTolerations
   # -- MongoDB container image. Pinned to a specific digest for reproducibility.
   image:
     registry: quay.io
@@ -436,19 +441,6 @@ mongodbBackup:
     subPath: ""
     # -- Set to "keep" to preserve the PVC when the release is deleted.
     resourcePolicy: ""
-
-# -----------------------------------------------------------------------------
-# nfs-server-provisioner sub-chart (aliased "nfs-server", disabled by default;
-# enabled via nfs-server.enabled when using the in-cluster "nfs" StorageClass)
-# -----------------------------------------------------------------------------
-nfs-server:
-  # -- Tolerations for the NFS server provisioner pod. Kept in sync with the
-  #    chart-wide global tolerations (sub-chart values are not inherited).
-  tolerations:
-    - key: "dedicated"
-      operator: "Equal"
-      value: "hd"
-      effect: "NoSchedule"
 
 # -----------------------------------------------------------------------------
 # xterm (terminal + SSO-proxy sidecar)

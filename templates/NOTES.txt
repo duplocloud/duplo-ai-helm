@@ -38,3 +38,23 @@
    'helm.sh/resource-policy: keep' and will NOT be deleted by 'helm uninstall'.
    To remove it manually:
    kubectl delete secret -n {{ .Release.Namespace }} {{ include "duplo-ai-helpdesk.fullname" . }}-secrets
+
+{{- $global := .Values.tolerations | default list }}
+{{- $nfs := index .Values "nfs-server" }}
+{{- $drift := list }}
+{{- if and .Values.mongodb.enabled (ne (toYaml $global) (toYaml (.Values.mongodb.tolerations | default list))) }}
+{{- $drift = append $drift "mongodb.tolerations" }}
+{{- end }}
+{{- if and $nfs.enabled (ne (toYaml $global) (toYaml ($nfs.tolerations | default list))) }}
+{{- $drift = append $drift "nfs-server.tolerations" }}
+{{- end }}
+{{- if $drift }}
+
+⚠️  WARNING: TOLERATION DRIFT DETECTED
+   The global `tolerations` do NOT match: {{ join ", " $drift }}
+   Because Helm sub-charts do not inherit parent values, mongodb and nfs-server carry
+   their own toleration lists. When you override the global `tolerations` in your own
+   values file, you MUST set the same list on the sub-chart(s) above, or their pods will
+   stay Pending on tainted nodes. The chart defaults keep these in sync via a YAML anchor
+   (`&hdTolerations`); this warning means an override has diverged from the global list.
+{{- end }}
