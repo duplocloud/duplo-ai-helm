@@ -370,60 +370,72 @@ mongodb:
     storageClass: ""
     existingClaim: ""
 
-  # Built-in backup CronJob (mongodump → PVC)
-  # Docs: https://github.com/bitnami/charts/tree/main/bitnami/mongodb#backup
+  # Backup is chart-managed — see the top-level `mongodbBackup` section below.
+  # The Bitnami sub-chart's own backup CronJob exposes no tolerations field, so we
+  # render our own instead. Keep the sub-chart backup disabled to avoid rendering it twice.
   backup:
-    # -- Enable the backup CronJob
-    enabled: true
-    cronjob:
-      # -- Cron schedule for the backup job (default: daily at 02:00)
-      schedule: "0 0 * * *"
-      # -- How many failed job records to keep
-      failedJobsHistoryLimit: 1
-      # -- How many successful job records to keep
-      successfulJobsHistoryLimit: 2
-      # -- Seconds to wait before declaring the job missed its schedule
-      startingDeadlineSeconds: ""
-      # -- TTL to auto-delete finished job pods (leave empty to disable)
-      ttlSecondsAfterFinished: ""
+    # -- Disabled on purpose. Use the chart-managed `mongodbBackup` section instead.
+    enabled: false
 
-      # -- Node selector for the backup CronJob pod. Use this to pin the pod to
-      #    nodes that can pull the MongoDB image (e.g. amd64-only nodes).
-      #    Example: { kubernetes.io/os: linux, tenantname: duploservices-<tenant> }
-      nodeSelector: {}
-
-      # NOTE: The Bitnami MongoDB backup CronJob (subchart 15.6.26) does NOT expose a
-      #       tolerations field — only nodeSelector. If your nodes carry the
-      #       dedicated=hd:NoSchedule taint, this backup pod cannot tolerate it and will
-      #       only schedule on untainted nodes. If all nodes are tainted, disable the
-      #       backup (backup.enabled=false) or bump the mongodb subchart to a version
-      #       that supports backup.cronjob.tolerations.
-
-      resources:
-        requests:
-          cpu: 100m
-          memory: 128Mi
-        limits:
-          cpu: 500m
-          memory: 256Mi
-
-      storage:
-        # -- Reference a pre-existing PVC instead of creating one (standalone arch only)
-        existingClaim: ""
-        # -- StorageClass for the backup PVC. Leave empty for cluster default.
-        #    Use "efs-sc", "filestore-rwx", etc. to match your environment.
-        storageClass: ""
-        # -- Access mode. ReadWriteOnce is fine for a standalone backup job.
-        accessModes:
-          - ReadWriteOnce
-        # -- How much disk space to reserve for backup dumps
-        size: 25Gi
-        # -- Mount path inside the backup container
-        mountPath: /backup/mongodb
-        # -- Optional sub-path within the volume
-        subPath: ""
-        # -- Set to "keep" to preserve the PVC when `helm delete` is run
-        resourcePolicy: ""
+# -----------------------------------------------------------------------------
+# mongodbBackup — chart-managed MongoDB backup CronJob (mongodump → PVC).
+# Replaces the Bitnami sub-chart's built-in backup so we control pod scheduling
+# (the sub-chart backup CronJob has no tolerations field). Only rendered when
+# mongodb.enabled=true. Reaches the sub-chart's MongoDB Service and root-password
+# Secret (both named "<release>-mongodb").
+#
+# UPGRADE NOTE: the backup PVC is named "<release>-mongodb-mongodump" — identical to
+# the sub-chart's former backup PVC — so `helm upgrade` adopts the existing volume in
+# place (no data loss). If you had customised the old backup storage size/class/
+# accessModes, set the matching values under `storage` below; PVC spec fields are
+# immutable and a mismatch will fail the upgrade patch.
+# -----------------------------------------------------------------------------
+mongodbBackup:
+  # -- Enable the chart-managed backup CronJob.
+  enabled: true
+  # -- Cron schedule for the backup job (default: daily at midnight).
+  schedule: "0 0 * * *"
+  # -- How many failed job records to keep.
+  failedJobsHistoryLimit: 1
+  # -- How many successful job records to keep.
+  successfulJobsHistoryLimit: 2
+  # -- Seconds to wait before declaring the job missed its schedule (empty = unset).
+  startingDeadlineSeconds: ""
+  # -- TTL to auto-delete finished job pods (empty = disabled).
+  ttlSecondsAfterFinished: ""
+  # -- Retries before the Job is marked failed.
+  backoffLimit: 6
+  # -- nodeSelector for the backup pod (merged with the global nodeSelector; this wins).
+  nodeSelector: {}
+  # -- Tolerations for the backup pod. The chart-wide global `tolerations` are
+  #    appended on top of whatever is set here.
+  tolerations: []
+  # -- Affinity rules for the backup pod.
+  affinity: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  storage:
+    # -- Reference a pre-existing PVC instead of creating one.
+    existingClaim: ""
+    # -- StorageClass for the backup PVC. Leave empty for the cluster default.
+    #    Use "efs-sc", "filestore-rwx", etc. to match your environment.
+    storageClass: ""
+    # -- Access mode. ReadWriteOnce is fine for a standalone backup job.
+    accessModes:
+      - ReadWriteOnce
+    # -- How much disk space to reserve for backup dumps.
+    size: 25Gi
+    # -- Mount path inside the backup container.
+    mountPath: /backup/mongodb
+    # -- Optional sub-path within the volume.
+    subPath: ""
+    # -- Set to "keep" to preserve the PVC when the release is deleted.
+    resourcePolicy: ""
 
 # -----------------------------------------------------------------------------
 # nfs-server-provisioner sub-chart (aliased "nfs-server", disabled by default;

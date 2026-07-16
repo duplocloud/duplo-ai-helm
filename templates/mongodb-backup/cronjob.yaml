@@ -1,0 +1,107 @@
+{{- if and .Values.mongodb.enabled .Values.mongodbBackup.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-mongodb-backup
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mongodb-backup
+spec:
+  schedule: {{ .Values.mongodbBackup.schedule | quote }}
+  concurrencyPolicy: Allow
+  failedJobsHistoryLimit: {{ .Values.mongodbBackup.failedJobsHistoryLimit }}
+  successfulJobsHistoryLimit: {{ .Values.mongodbBackup.successfulJobsHistoryLimit }}
+  {{- with .Values.mongodbBackup.startingDeadlineSeconds }}
+  startingDeadlineSeconds: {{ . }}
+  {{- end }}
+  jobTemplate:
+    spec:
+      {{- with .Values.mongodbBackup.backoffLimit }}
+      backoffLimit: {{ . }}
+      {{- end }}
+      {{- with .Values.mongodbBackup.ttlSecondsAfterFinished }}
+      ttlSecondsAfterFinished: {{ . }}
+      {{- end }}
+      template:
+        metadata:
+          labels:
+            {{- include "duplo-ai-helpdesk.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: mongodb-backup
+        spec:
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          restartPolicy: OnFailure
+          securityContext:
+            fsGroup: 1001
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
+          {{- $nodeSelector := merge (deepCopy .Values.mongodbBackup.nodeSelector) .Values.nodeSelector }}
+          {{- with $nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.mongodbBackup.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- $tolerations := concat (default (list) .Values.mongodbBackup.tolerations) (default (list) .Values.tolerations) }}
+          {{- with $tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: mongodump
+              image: {{ printf "%s/%s:%s" .Values.mongodb.image.registry .Values.mongodb.image.repository .Values.mongodb.image.tag | quote }}
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: MONGODB_ROOT_USER
+                  value: {{ .Values.mongodb.auth.rootUser | quote }}
+                - name: MONGODB_ROOT_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "duplo-ai-helpdesk.mongodb.fullname" . }}
+                      key: mongodb-root-password
+                - name: MONGODB_SERVICE_NAME
+                  value: {{ include "duplo-ai-helpdesk.mongodb.fullname" . }}
+                - name: MONGODB_PORT_NUMBER
+                  value: "27017"
+                - name: MONGODUMP_DIR
+                  value: {{ .Values.mongodbBackup.storage.mountPath | quote }}
+              command:
+                - /bin/sh
+                - -c
+                - >-
+                  mongodump --username=${MONGODB_ROOT_USER} --password=${MONGODB_ROOT_PASSWORD}
+                  --authenticationDatabase=admin --host=${MONGODB_SERVICE_NAME} --port=${MONGODB_PORT_NUMBER}
+                  --gzip --archive=${MONGODUMP_DIR}/mongodump-$(date '+%Y-%m-%d-%H-%M').gz
+              volumeMounts:
+                - name: datadir
+                  mountPath: {{ .Values.mongodbBackup.storage.mountPath | quote }}
+                  {{- with .Values.mongodbBackup.storage.subPath }}
+                  subPath: {{ . | quote }}
+                  {{- end }}
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                {{- toYaml .Values.mongodbBackup.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 1001
+                capabilities:
+                  drop:
+                    - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+          volumes:
+            - name: datadir
+              persistentVolumeClaim:
+                claimName: {{ .Values.mongodbBackup.storage.existingClaim | default (printf "%s-mongodump" (include "duplo-ai-helpdesk.mongodb.fullname" .)) }}
+            - name: tmp
+              emptyDir: {}
+{{- end }}

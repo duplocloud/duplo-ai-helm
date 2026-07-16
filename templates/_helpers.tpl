@@ -96,6 +96,15 @@ Name of the ConfigMap
 {{- end }}
 
 {{/*
+Fully-qualified name of the in-cluster MongoDB sub-chart release. Matches the
+Bitnami mongodb.fullname in the common case (<release>-mongodb) and is the name of
+both the MongoDB Service and the root-password Secret it creates.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.fullname" -}}
+{{- printf "%s-mongodb" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
 MongoDB connection string.
 When mongodb.enabled=true, constructs the URI from sub-chart auth values.
 Otherwise, falls back to secrets.mongoDbConnectionString.
