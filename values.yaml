@@ -9,6 +9,14 @@ imagePullSecrets: []
 # -- Global nodeSelector applied to all pods. Per-component nodeSelector is merged on top (component wins).
 nodeSelector: {}
 
+# -- Global tolerations applied to all pods (including the mongodb and
+#    nfs-server-provisioner sub-charts). Per-component tolerations are appended on top.
+tolerations:
+  - key: "dedicated"
+    operator: "Equal"
+    value: "hd"
+    effect: "NoSchedule"
+
 # -- Build provenance metadata annotated on pods
 build:
   ref: ""
@@ -336,6 +344,13 @@ mongodb:
   # -- Enable the Bitnami MongoDB sub-chart. Set to false to use an external MongoDB instance
   #    and provide secrets.mongoDbConnectionString instead.
   enabled: true
+  # -- Tolerations for the MongoDB pod. Kept in sync with the chart-wide global
+  #    tolerations (sub-chart values are a separate namespace and are not inherited).
+  tolerations:
+    - key: "dedicated"
+      operator: "Equal"
+      value: "hd"
+      effect: "NoSchedule"
   # -- MongoDB container image. Pinned to a specific digest for reproducibility.
   image:
     registry: quay.io
@@ -377,6 +392,13 @@ mongodb:
       #    Example: { kubernetes.io/os: linux, tenantname: duploservices-<tenant> }
       nodeSelector: {}
 
+      # NOTE: The Bitnami MongoDB backup CronJob (subchart 15.6.26) does NOT expose a
+      #       tolerations field — only nodeSelector. If your nodes carry the
+      #       dedicated=hd:NoSchedule taint, this backup pod cannot tolerate it and will
+      #       only schedule on untainted nodes. If all nodes are tainted, disable the
+      #       backup (backup.enabled=false) or bump the mongodb subchart to a version
+      #       that supports backup.cronjob.tolerations.
+
       resources:
         requests:
           cpu: 100m
@@ -402,6 +424,19 @@ mongodb:
         subPath: ""
         # -- Set to "keep" to preserve the PVC when `helm delete` is run
         resourcePolicy: ""
+
+# -----------------------------------------------------------------------------
+# nfs-server-provisioner sub-chart (aliased "nfs-server", disabled by default;
+# enabled via nfs-server.enabled when using the in-cluster "nfs" StorageClass)
+# -----------------------------------------------------------------------------
+nfs-server:
+  # -- Tolerations for the NFS server provisioner pod. Kept in sync with the
+  #    chart-wide global tolerations (sub-chart values are not inherited).
+  tolerations:
+    - key: "dedicated"
+      operator: "Equal"
+      value: "hd"
+      effect: "NoSchedule"
 
 # -----------------------------------------------------------------------------
 # xterm (terminal + SSO-proxy sidecar)

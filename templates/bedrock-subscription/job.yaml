@@ -28,7 +28,8 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.bedrockSubscription.tolerations }}
+      {{- $tolerations := concat (default (list) .Values.bedrockSubscription.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}

@@ -118,7 +118,8 @@ spec:
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.collector.tolerations }}
+      {{- $tolerations := concat (default (list) .Values.collector.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
