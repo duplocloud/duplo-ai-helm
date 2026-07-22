@@ -812,7 +812,7 @@ duploAgent:
           name: efs
           subPath: skills
           readOnly: true
-        - mountPath: /root/.claude/projects
+        - mountPath: /home/appuser/.claude/projects
           name: efs
           subPath: agents
         - mountPath: /data/workspaces
