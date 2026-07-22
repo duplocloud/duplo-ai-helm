@@ -63,7 +63,8 @@ spec:
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.helpdeskMcp.tolerations }}
+      {{- $tolerations := concat (default (list) .Values.helpdeskMcp.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}

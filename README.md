@@ -509,3 +509,37 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `collector.image.tag` | `dev-2083b562fab2ec155667eb03435359bd9d067cf2` | Collector image tag |
 | `collector.serviceAccount.create` | `true` | Create dedicated ServiceAccount for collector |
 | `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
+| `nodeSelector` | `{}` | Global nodeSelector applied to all pods (per-component `nodeSelector` merges on top and wins) |
+| `tolerations` | `[dedicated=hd:NoSchedule]` | Global tolerations applied to all pods, including the mongodb and nfs-server sub-charts (see note below) |
+
+## Pod Scheduling — nodeSelector & tolerations
+
+Every component exposes `nodeSelector`, `tolerations`, and `affinity`. The top-level
+`nodeSelector` and `tolerations` are applied to **all** pods; per-component values are
+merged/appended on top.
+
+> ⚠️ **Tolerations are duplicated across sub-charts — keep them in sync.**
+> Helm sub-charts do **not** inherit parent values, so `mongodb.tolerations` and
+> `nfs-server.tolerations` are separate lists from the top-level `tolerations`. The chart
+> defaults keep all three identical via a YAML anchor (`tolerations: &hdTolerations` at the
+> top of `values.yaml`, aliased with `*hdTolerations` on the sub-charts), so editing the
+> default in one place updates everything.
+>
+> **If you override `tolerations` in your own values file**, the anchor does not span files
+> — you must set the same list on `mongodb.tolerations` and `nfs-server.tolerations` too, or
+> those pods will stay `Pending` on tainted nodes. A `helm install/upgrade` prints a loud
+> **TOLERATION DRIFT DETECTED** warning (see `NOTES.txt`) whenever an override has diverged.
+
+Example — retaint your nodes with a different key and keep the sub-charts aligned:
+
+```yaml
+tolerations: &hdTolerations
+  - key: "workload"
+    operator: "Equal"
+    value: "helpdesk"
+    effect: "NoSchedule"
+mongodb:
+  tolerations: *hdTolerations
+nfs-server:
+  tolerations: *hdTolerations
+```
