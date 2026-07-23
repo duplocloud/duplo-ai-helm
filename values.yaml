@@ -1536,7 +1536,7 @@ bedrockSubscription:
     # -- Create a dedicated ServiceAccount for the subscription Job
     create: true
     # -- Override the auto-generated ServiceAccount name
-    name: ""
+    name: "helpdesk-bedrock-subscription"
     # -- IRSA role ARN. In INTEGRATED mode set this to the tenant role ARN from
     #    Step 5a-policy: arn:aws:iam::<ACCOUNT_ID>:role/duploservices-<tenantName>
     #    Leave empty to fall back to the node instance profile.
