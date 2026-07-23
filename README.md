@@ -168,7 +168,7 @@ ingress:
   className: nginx
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-body-size: "1g"   # allow large extension-bundle uploads
     cert-manager.io/cluster-issuer: letsencrypt-prod   # requires cert-manager
   tls:
     - secretName: ai-helpdesk-tls
@@ -239,7 +239,7 @@ ingress:
   className: nginx
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-body-size: "1g"   # allow large extension-bundle uploads
     cert-manager.io/cluster-issuer: letsencrypt-prod   # requires cert-manager
   tls:
     - secretName: ai-helpdesk-tls
