@@ -455,6 +455,12 @@ xterm:
   # -- Number of xterm pod replicas
   replicaCount: 1
 
+  service:
+    # -- Kubernetes Service type for xterm
+    type: ClusterIP
+    # -- Service port exposed to other cluster services
+    port: 80
+
   image:
     # -- XTerm container image repository
     repository: quay.io/duplocloud/duplo-xterm
@@ -706,7 +712,7 @@ duploAgent:
     # -- DuploAgent container image repository
     repository: quay.io/duplocloud/duplo-agent
     # -- Image tag
-    tag: branch-feature-plugin-34a0f62
+    tag: branch-feature-plugin-8b7fe8c
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
