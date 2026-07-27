@@ -1248,7 +1248,7 @@ collector:
     # -- Collector container image repository
     repository: quay.io/duplocloud/duplo-analytics-collector
     # -- Image tag
-    tag: dev-2083b562fab2ec155667eb03435359bd9d067cf2
+    tag: v0.1.0
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
