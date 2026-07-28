@@ -334,6 +334,15 @@ secrets:
   #    To manually generate: openssl rand -base64 96
   encryptionMasterKey: ""
 
+  # -- Shared bearer token for backend<->agent auth (DUPLOAI-2419). Only emitted
+  #    into the Secret when duploAgent.apiAuth.enabled=true. Leave empty to
+  #    auto-generate on first mint and reuse on upgrades (like encryptionMasterKey);
+  #    set explicitly to bring your own value or to rotate.
+  #    NOTE: when secrets.existingSecret is set the chart Secret is skipped entirely,
+  #    so you must add Agent__ApiAuthToken AND CCA_API_AUTH_TOKEN to that secret
+  #    yourself (same value for both keys).
+  agentApiAuthToken: ""
+
   # -- Google OAuth
   googleClientId: ""
   googleClientSecret: ""
@@ -1542,6 +1551,30 @@ duploAgent:
       sizeLimit: 20Gi
     # -- Extra flags appended to dockerd
     extraArgs: []
+
+  # -- Shared-secret bearer auth between the backend and the agent (DUPLOAI-2419).
+  #    The agent's ApiAuthMiddleware requires `Authorization: Bearer <token>` on
+  #    every non-health request; the backend sends it on every outbound agent
+  #    call. Both read one token from the chart Secret:
+  #      backend -> Agent__ApiAuthToken   (via its secret envFrom, no chart change)
+  #      agent   -> CCA_API_AUTH_TOKEN    (injected below when `enforce` is true)
+  #    The token is provisioned by the Secret template (secrets.agentApiAuthToken,
+  #    or auto-generated + persisted across upgrades).
+  #
+  #    Two flags stage the rollout so enforcement never precedes the sender:
+  #      1. enabled=true, enforce=false -> token minted, backend sends, agent no-op.
+  #         Verify a real request returns 200 (not 401).
+  #      2. enforce=true               -> agent enforces; backend already sending.
+  #    Setting both true in one release works but risks a brief 401 window while
+  #    pods roll (agent may enforce before the backend pod restarts sending).
+  #    Both default false: merging/deploying the PRs is a safe no-op until opted in.
+  apiAuth:
+    # -- Mint the shared token into the Secret (Agent__ApiAuthToken + CCA_API_AUTH_TOKEN)
+    #    so the backend begins sending the bearer header. Agent stays no-op.
+    enabled: false
+    # -- Inject CCA_API_AUTH_TOKEN into the agent so it enforces the bearer header.
+    #    Only flip true after `enabled` is live and the backend is confirmed sending.
+    enforce: false
 
   # -- Additional raw environment variables injected into the DuploAgent container
   extraEnv: []

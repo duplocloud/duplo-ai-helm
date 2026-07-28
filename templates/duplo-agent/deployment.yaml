@@ -90,6 +90,13 @@ spec:
                   name: langfuse-secrets
                   key: agentApiKeySecret
             {{- end }}
+            {{- if .Values.duploAgent.apiAuth.enforce }}
+            - name: CCA_API_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret | default (printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .)) }}
+                  key: CCA_API_AUTH_TOKEN
+            {{- end }}
             {{- with .Values.duploAgent.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

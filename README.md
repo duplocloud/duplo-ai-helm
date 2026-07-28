@@ -602,6 +602,9 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
 | `frontend.customConfig.enabled` | `false` | Serve custom UI branding config at `/custom-config/config.json` |
 | `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |
+| `duploAgent.apiAuth.enabled` | `false` | Mint the shared bearer token into the Secret so the backend starts sending `Authorization: Bearer` to the agent (DUPLOAI-2419). Agent stays no-op until `enforce`. See [Agent API Authentication](#agent-api-authentication-duploai-2419). |
+| `duploAgent.apiAuth.enforce` | `false` | Inject `CCA_API_AUTH_TOKEN` into the agent so it **enforces** the bearer header (401 without it). Flip true only after `enabled` is live and the backend is confirmed sending. |
+| `secrets.agentApiAuthToken` | `""` | Explicit shared bearer token. Empty = auto-generate on first mint and reuse across upgrades. Ignored unless `duploAgent.apiAuth.enabled=true`. |
 | `nodeSelector` | `{}` | Global nodeSelector applied to all pods (per-component `nodeSelector` merges on top and wins) |
 | `tolerations` | `[dedicated=hd:NoSchedule]` | Global tolerations applied to all pods, including the mongodb and nfs-server sub-charts (see note below) |
 
@@ -622,6 +625,41 @@ Requirements and caveats:
 - **Storage.** `/var/lib/docker` is a node-local `emptyDir` (overlay2 cannot run on the EFS PVC) and
   is wiped on pod restart. Bind mounts (`docker run -v /data/tickets/…`) work because the sidecar
   mounts the same `efs` volume at the same paths as the agent container.
+
+## Agent API Authentication (DUPLOAI-2419)
+
+The agent runs a shell with live tenant credentials and previously had no app-level
+auth — only network scoping. A shared-secret bearer gate closes that: the agent's
+`ApiAuthMiddleware` requires `Authorization: Bearer <token>` on every non-health
+request, and the backend sends that header on every outbound agent call. Both read
+**one token** from the chart Secret:
+
+- backend → `Agent__ApiAuthToken` (via its existing secret `envFrom` — no wiring change)
+- agent → `CCA_API_AUTH_TOKEN` (injected only when `enforce` is true)
+
+The token is minted by the Secret template: set `secrets.agentApiAuthToken` explicitly,
+or leave it empty to auto-generate a 48-char token that persists across upgrades (the
+Secret carries `helm.sh/resource-policy: keep`, so the `lookup` reuses the stored value).
+
+### Two-flag staged rollout
+
+Enforcement must never precede the sender, or every call 401s. Two flags stage it:
+
+1. **`enabled: true`, `enforce: false`** — token minted, backend sends the header, agent
+   still no-op. Verify a real request returns `200` (not `401`).
+2. **`enforce: true`** — agent enforces; the backend is already sending. Zero-downtime.
+
+Setting both true in one release also works, but risks a brief `401` window while pods
+roll (the agent may enforce before the backend pod restarts sending). Both default
+`false`, so deploying the chart is a safe no-op until you opt in.
+
+> ⚠️ **`secrets.existingSecret`:** when set, the chart Secret is not rendered, so the
+> token keys are not injected. Add both `Agent__ApiAuthToken` and `CCA_API_AUTH_TOKEN`
+> (same value) to your external secret yourself.
+>
+> ⚠️ **Non-backend callers:** the backend change wires only the backend's outbound
+> calls. If other services (Slack / Teams / MCP) call the agent directly, audit and wire
+> them before flipping `enforce`, or they will 401.
 
 ## Pod Scheduling — nodeSelector & tolerations
 
