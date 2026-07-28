@@ -334,7 +334,7 @@ secrets:
   #    To manually generate: openssl rand -base64 96
   encryptionMasterKey: ""
 
-  # -- Shared bearer token for backend<->agent auth (DUPLOAI-2419). Only emitted
+  # -- Shared bearer token for backend<->agent auth. Only emitted
   #    into the Secret when duploAgent.apiAuth.enabled=true. Leave empty to
   #    auto-generate on first mint and reuse on upgrades (like encryptionMasterKey);
   #    set explicitly to bring your own value or to rotate.
@@ -1552,7 +1552,7 @@ duploAgent:
     # -- Extra flags appended to dockerd
     extraArgs: []
 
-  # -- Shared-secret bearer auth between the backend and the agent (DUPLOAI-2419).
+  # -- Shared-secret bearer auth between the backend and the agent.
   #    The agent's ApiAuthMiddleware requires `Authorization: Bearer <token>` on
   #    every non-health request; the backend sends it on every outbound agent
   #    call. Both read one token from the chart Secret:
