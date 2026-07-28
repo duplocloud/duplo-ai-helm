@@ -1,0 +1,18 @@
+# Patterns to ignore when building Helm packages.
+# Version-control and editor metadata
+.git
+.git/
+.gitignore
+.github/
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.bak
+*.tmp
+*.orig
+*~
+
+# Repository-only documentation
+scripts/
+docs/
