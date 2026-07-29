@@ -1,10 +1,12 @@
-# Patterns to ignore when building Helm packages.
+# Patterns to ignore when building Helm packages. Everything packaged is embedded in every helm release Secret,
+# which Kubernetes caps at 1 MiB, so anything not needed to render the chart stays out.
+
 # Version-control and editor metadata
 .git
-.git/
 .gitignore
 .github/
 .DS_Store
+._*
 .idea/
 .vscode/
 *.swp
@@ -14,5 +16,8 @@
 *~
 
 # Repository-only documentation
-scripts/
 docs/
+*.md
+
+# Local build output. A packaged chart left in the repo root otherwise lands back inside the next one.
+helpdesk-*.tgz

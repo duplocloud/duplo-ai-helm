@@ -128,6 +128,26 @@ jobs:
           helm package .
           ls -lh helpdesk-${VERSION}.tgz
 
+      - name: Guard helm release Secret size
+        run: |
+          VERSION="${{ needs.validate-version.outputs.version }}"
+          # helm embeds every packaged file in each release Secret as base64(gzip(json)); k8s rejects data over 1 MiB.
+          # Packed bytes recompress to roughly the tgz size, so the stored value lands near tgz * 4/3.
+          PACKED=$(wc -c < "helpdesk-${VERSION}.tgz")
+          ESTIMATE=$((PACKED * 4 / 3))
+          BUDGET=838860  # 80% of the 1048576-byte cap, leaving room for rendered manifests and user values
+
+          echo "packaged chart: ${PACKED} bytes; estimated release Secret: ${ESTIMATE} bytes; budget: ${BUDGET} bytes"
+
+          if [ "$ESTIMATE" -gt "$BUDGET" ]; then
+            echo "Error: chart is too large - helm upgrades will fail with 'Secret ... is invalid: data: Too long'"
+            echo "Largest packaged files:"
+            tar tzvf "helpdesk-${VERSION}.tgz" | sort -k5 -rn | head -20
+            exit 1
+          fi
+
+          echo "✓ release Secret size within budget"
+
       - name: Login to OCI registry
         run: |
           echo "${{ secrets.QUAY_PASSWORD }}" | helm registry login quay.io \
