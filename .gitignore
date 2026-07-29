@@ -1,0 +1,22 @@
+# Local `helm package` output. Releases package from a clean checkout, so a stray archive here is only ever scratch.
+# Anchored to the root so a future charts/helpdesk-*.tgz dependency stays trackable.
+/helpdesk-*.tgz
+
+# Expanded dependencies. `helm dependency build` deletes and re-downloads charts/*.tgz, so anything here is transient.
+charts/*/
+
+# Local values experiments. Real chart values belong in values.yaml.
+*-values.local.yaml
+values.local.yaml
+
+# Local agent state. .claude/, CLAUDE.md and .mcp.json stay trackable here, matching the other repos.
+.cursor/
+
+# OS and editor noise. AppleDouble files also break `helm dependency build`:
+# "chart illegally contains content outside the base directory".
+.DS_Store
+._*
+*.swp
+*.bak
+*.orig
+*~
