@@ -64,17 +64,17 @@ jobs:
             --set backend.persistence.storageClass=standard \
             > /dev/null
 
-      # Packaged here purely to measure it. The release and dev-publish jobs package their own
-      # artifact from a fresh checkout; this copy is discarded with the runner.
+      # Packaged here purely to measure it. The release and dev-publish jobs package their own artifact from a fresh
+      # checkout, so this copy is discarded with the runner.
       - name: Package Helm chart (for size check)
         run: |
           set -euo pipefail
           helm package . -d /tmp/size-check
 
-      # dev-publish.yml calls this workflow on every branch push, so a size regression surfaces while
-      # the branch is still in review. In the release flow it is a hard gate: create-tag declares
-      # `needs: build`, so a chart that could not be published never gets tagged.
-      # Caveat: main has no required status checks, so a red run here does not by itself block a merge.
+      # dev-publish.yml calls this workflow on every branch push, so a size regression surfaces while the branch is
+      # still in review. In the release flow it is a hard gate: create-tag declares `needs: build`, so a chart that
+      # could not be published never gets tagged. main has no required status checks, so a red run here does not by
+      # itself block a merge.
       - name: Guard helm release Secret size
         env:
           CHART_NAME: ${{ steps.chart.outputs.name }}

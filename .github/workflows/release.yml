@@ -128,9 +128,8 @@ jobs:
           helm package .
           ls -lh helpdesk-${VERSION}.tgz
 
-      # Belt-and-braces: the build job gated the dispatched ref before create-tag ran, but this job
-      # checks out main (see the checkout step above), which is not necessarily that ref - so re-check
-      # the bytes actually leaving the runner.
+      # The build job gated the dispatched ref before create-tag ran, but this job checks out main, which is not
+      # necessarily that ref - so re-check the bytes actually leaving the runner.
       - name: Guard helm release Secret size
         env:
           VERSION: ${{ needs.validate-version.outputs.version }}
