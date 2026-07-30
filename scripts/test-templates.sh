@@ -20,50 +20,92 @@ BACKUP_IMAGE_DEFAULT="quay.io/duplocloud/mongodb:7.0.14"
 # The image the mongodb sub-chart itself is pinned to. The backup fix must not move this.
 MONGODB_IMAGE_PINNED="quay.io/duplocloud/mongodb:7.0.14-debian-12-r3"
 
+BACKUP_CRONJOB=templates/mongodb-backup/cronjob.yaml
+MONGODB_WORKLOAD=charts/mongodb/templates/standalone/dep-sts.yaml
+
+RENDER_DIR="$(mktemp -d)"
+trap 'rm -rf "$RENDER_DIR"' EXIT
+
 failures=0
 
-# images_in <template-path> [extra helm --set args...] — unique `image:` values in one template
-images_in() {
-  local template="$1"
-  shift
+# render <name> <template> [extra helm --set args...] — writes $RENDER_DIR/<name>.yaml.
+# Called as its own command so `set -e` aborts on a render failure; inside a $(...) the
+# non-zero exit would be swallowed and show up as a confusing empty assertion instead.
+render() {
+  local name="$1" template="$2"
+  shift 2
   helm template test "$CHART_DIR" "${BASE_ARGS[@]}" --show-only "$template" "$@" \
-    | sed -n 's/^[[:space:]]*image:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' \
-    | sort -u \
-    | paste -sd, -
+    > "$RENDER_DIR/$name.yaml"
 }
 
-# expect <label> <expected> <actual>
-expect() {
-  local label="$1" expected="$2" actual="$3"
+# unique_images <name> — comma-joined set of distinct `image:` values in a render
+unique_images() {
+  sed -n 's/^[[:space:]]*image:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' \
+    "$RENDER_DIR/$1.yaml" | sort -u | paste -sd, -
+}
+
+pass() { printf '  ok    %s\n' "$1"; }
+fail() {
+  printf '  FAIL  %s\n' "$1"
+  shift
+  printf '        %s\n' "$@"
+  failures=$((failures + 1))
+}
+
+# assert_images <label> <expected> <name> — the render's only image is <expected>
+assert_images() {
+  local label="$1" expected="$2" actual
+  actual="$(unique_images "$3")"
   if [ "$actual" = "$expected" ]; then
-    printf '  ok    %s\n' "$label"
+    pass "$label"
   else
-    printf '  FAIL  %s\n        expected: %s\n        actual:   %s\n' "$label" "$expected" "$actual"
-    failures=$((failures + 1))
+    fail "$label" "expected: $expected" "actual:   $actual"
   fi
+}
+
+# assert_uses <label> <image> <name> — <image> appears among the render's images.
+# Deliberately not exact equality: the sub-chart may legitimately add an init container
+# with a different image, and that shouldn't fail an assertion about mongod's own image.
+assert_uses() {
+  local label="$1" image="$2" actual
+  actual="$(unique_images "$3")"
+  case ",$actual," in
+    *",$image,"*) pass "$label" ;;
+    *) fail "$label" "expected to include: $image" "images found:        $actual" ;;
+  esac
+}
+
+# assert_not_uses <label> <image> <name> — <image> appears nowhere in the render's images
+assert_not_uses() {
+  local label="$1" image="$2" actual
+  actual="$(unique_images "$3")"
+  case ",$actual," in
+    *",$image,"*) fail "$label" "must not include: $image" "images found:     $actual" ;;
+    *) pass "$label" ;;
+  esac
 }
 
 echo "mongodump backup image"
 
-expect "defaults to the multi-arch image" \
-  "$BACKUP_IMAGE_DEFAULT" \
-  "$(images_in templates/mongodb-backup/cronjob.yaml)"
+render backup-default "$BACKUP_CRONJOB"
+assert_images "defaults to the multi-arch image" "$BACKUP_IMAGE_DEFAULT" backup-default
 
-expect "honours a mongodbBackup.image override" \
-  "quay.io/duplocloud/mongodb:7.0.20" \
-  "$(images_in templates/mongodb-backup/cronjob.yaml --set mongodbBackup.image.tag=7.0.20)"
+render backup-override "$BACKUP_CRONJOB" --set mongodbBackup.image.tag=7.0.20
+assert_images "honours a mongodbBackup.image override" \
+  "quay.io/duplocloud/mongodb:7.0.20" backup-override
 
-expect "falls back to mongodb.image when mongodbBackup.image is unset" \
-  "example.test/custom/mongodb:1.2.3" \
-  "$(images_in templates/mongodb-backup/cronjob.yaml \
-      --set mongodbBackup.image=null \
-      --set mongodb.image.registry=example.test \
-      --set mongodb.image.repository=custom/mongodb \
-      --set mongodb.image.tag=1.2.3)"
+render backup-inherit "$BACKUP_CRONJOB" \
+  --set mongodbBackup.image=null \
+  --set mongodb.image.registry=example.test \
+  --set mongodb.image.repository=custom/mongodb \
+  --set mongodb.image.tag=1.2.3
+assert_images "falls back to mongodb.image when mongodbBackup.image is unset" \
+  "example.test/custom/mongodb:1.2.3" backup-inherit
 
-expect "leaves the mongodb sub-chart image alone" \
-  "$MONGODB_IMAGE_PINNED" \
-  "$(images_in charts/mongodb/templates/standalone/dep-sts.yaml)"
+render mongodb-default "$MONGODB_WORKLOAD"
+assert_uses "leaves the mongodb sub-chart image alone" "$MONGODB_IMAGE_PINNED" mongodb-default
+assert_not_uses "does not leak the backup image into mongod" \
+  "$BACKUP_IMAGE_DEFAULT" mongodb-default
 
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
