@@ -641,25 +641,78 @@ The token is minted by the Secret template: set `secrets.agentApiAuthToken` expl
 or leave it empty to auto-generate a 48-char token that persists across upgrades (the
 Secret carries `helm.sh/resource-policy: keep`, so the `lookup` reuses the stored value).
 
+### Minimum image versions
+
+Both flags are chart plumbing only — they move a token, they do not implement auth.
+Enforcement lives in the images. Flipping the flags on older images renders green while
+the agent stays wide open, which is worse than not enabling it, because the deploy
+reports success.
+
+| Component | Minimum tag | Provides |
+| --- | --- | --- |
+| `duploAgent.image.tag` | _TBD — must contain `ApiAuthMiddleware`_ | Reads `CCA_API_AUTH_TOKEN`, enforces the bearer header |
+| `backend.image.tag` | _TBD — backend PR #380 or later_ | Reads `Agent__ApiAuthToken`, sends the header on outbound agent calls |
+
+Confirm both before flipping either flag. `enforce: true` on an agent image without
+`ApiAuthMiddleware` gives you no protection and no error.
+
 ### Two-flag staged rollout
 
 Enforcement must never precede the sender, or every call 401s. Two flags stage it:
 
 1. **`enabled: true`, `enforce: false`** — token minted, backend sends the header, agent
-   still no-op. Verify a real request returns `200` (not `401`).
+   still no-op.
+
+   Do **not** verify this step with a plain request. The agent does not enforce yet, so
+   *any* request returns `200` — including the failure case where the backend image
+   predates PR #380 and sends no header at all. A `200` here proves nothing, and the
+   next step would then 401 every call. Verify the header is actually flowing:
+
+   ```bash
+   # 1. Backend has the token in its environment
+   kubectl exec -n <NAMESPACE> deploy/<RELEASE>-backend -- printenv Agent__ApiAuthToken
+
+   # 2. Agent is actually receiving Authorization: Bearer on inbound requests
+   kubectl logs -n <NAMESPACE> deploy/<RELEASE>-duplo-agent | grep -i "authorization: bearer"
+   ```
+
+   Both must be non-empty. Only then proceed.
+
 2. **`enforce: true`** — agent enforces; the backend is already sending. Zero-downtime.
 
 Setting both true in one release also works, but risks a brief `401` window while pods
 roll (the agent may enforce before the backend pod restarts sending). Both default
 `false`, so deploying the chart is a safe no-op until you opt in.
 
+### Backing the feature out
+
+**Order matters, and the intuitive order is the broken one.** Setting `enabled: false`
+while `enforce` is still `true` stops minting the token but leaves the agent demanding
+it — the agent's `secretKeyRef` cannot resolve and every agent pod lands in
+`CreateContainerConfigError`. The chart now fails the render rather than let this
+through, but the safe sequence is:
+
+1. Set `enforce: false`, deploy, confirm agent pods are `Ready`.
+2. Then set `enabled: false`.
+
 > ⚠️ **`secrets.existingSecret`:** when set, the chart Secret is not rendered, so the
 > token keys are not injected. Add both `Agent__ApiAuthToken` and `CCA_API_AUTH_TOKEN`
-> (same value) to your external secret yourself.
+> (same value) to your external secret yourself. The chart cannot validate this — an
+> `existingSecret` missing `CCA_API_AUTH_TOKEN` renders cleanly and the agent pods fail
+> to start.
 >
 > ⚠️ **Non-backend callers:** the backend change wires only the backend's outbound
-> calls. If other services (Slack / Teams / MCP) call the agent directly, audit and wire
-> them before flipping `enforce`, or they will 401.
+> calls. **Every** other caller 401s the moment `enforce` is true. Audit and wire them
+> first — including the two exposed by default:
+>
+> - **`internalIngress`** — enabled by default with `path: /` → `duplo-agent:8000`.
+>   Anything reaching the agent through that internal ALB (portal, terminal sessions,
+>   operator `curl`s, health checkers) breaks.
+> - **`gateway.enabled`** — `templates/gateway/internal-httproute.yaml`, the GKE
+>   equivalent of the above.
+> - Slack / Teams / MCP, if they call the agent directly.
+>
+> An audit scoped to only Slack / Teams / MCP misses the two default surfaces.
 
 ## Pod Scheduling — nodeSelector & tolerations
 

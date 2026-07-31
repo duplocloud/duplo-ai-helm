@@ -1563,11 +1563,22 @@ duploAgent:
   #
   #    Two flags stage the rollout so enforcement never precedes the sender:
   #      1. enabled=true, enforce=false -> token minted, backend sends, agent no-op.
-  #         Verify a real request returns 200 (not 401).
+  #         Do NOT verify with a plain request: the agent does not enforce yet, so
+  #         any request returns 200 even if the backend is sending no header at all.
+  #         Confirm Agent__ApiAuthToken in the backend env AND an inbound
+  #         "Authorization: Bearer" in the agent logs. See README.
   #      2. enforce=true               -> agent enforces; backend already sending.
   #    Setting both true in one release works but risks a brief 401 window while
   #    pods roll (agent may enforce before the backend pod restarts sending).
   #    Both default false: merging/deploying the PRs is a safe no-op until opted in.
+  #
+  #    Enforcement lives in the images, not this chart. Verify the agent image
+  #    contains ApiAuthMiddleware and the backend image is PR #380 or later before
+  #    flipping either flag, or the deploy is green with no protection.
+  #
+  #    Backing out: set enforce=false and roll it out FIRST, then enabled=false.
+  #    The reverse order strands the agent's secretKeyRef (CreateContainerConfigError);
+  #    the chart now fails the render rather than allow it.
   apiAuth:
     # -- Mint the shared token into the Secret (Agent__ApiAuthToken + CCA_API_AUTH_TOKEN)
     #    so the backend begins sending the bearer header. Agent stays no-op.

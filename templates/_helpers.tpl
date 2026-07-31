@@ -190,6 +190,9 @@ Fails if nfs-server is enabled alongside an explicit storageClass (conflicting c
 {{- if and .Values.backend.persistence.enabled (not $nfsServer.enabled) (not .Values.backend.persistence.storageClass) (not .Values.backend.persistence.existingClaim) }}
 {{- fail "backend.persistence is enabled but no storage is configured. Either set nfs-server.enabled=true for in-cluster NFS, set backend.persistence.storageClass to an external StorageClass (e.g. efs-sc), or set backend.persistence.existingClaim to use a pre-existing PVC." }}
 {{- end }}
+{{- if and .Values.duploAgent.apiAuth.enforce (not .Values.duploAgent.apiAuth.enabled) (not .Values.secrets.existingSecret) }}
+{{- fail "duploAgent.apiAuth.enforce=true requires duploAgent.apiAuth.enabled=true (or secrets.existingSecret containing CCA_API_AUTH_TOKEN). Without it no token is minted, the agent cannot resolve its secretKeyRef, and every agent pod stays in CreateContainerConfigError. To back the feature out, set enforce=false first and roll it out, THEN set enabled=false." }}
+{{- end }}
 {{- if .Values.internalIngress.enabled }}
 {{- range .Values.internalIngress.paths }}
 {{- if and (eq .service "duplo-agent") (not $.Values.duploAgent.enabled) }}

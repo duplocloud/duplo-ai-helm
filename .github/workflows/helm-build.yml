@@ -151,6 +151,69 @@ jobs:
           fi
           grep -q 'clickhouse.nodeSelector must be set' <<<"$out" || { echo "wrong failure: $out" >&2; exit 1; }
 
+      # The default CI render sets secrets.existingSecret, which skips secret.yaml
+      # entirely. These steps exercise the chart-managed Secret path instead.
+      - name: Helm template (agent API auth enabled)
+        run: |
+          set -euo pipefail
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.jwtSharedSecret="ci-placeholder-jwt" \
+            --set backend.persistence.storageClass=standard \
+            --set duploAgent.apiAuth.enabled=true \
+            --set duploAgent.apiAuth.enforce=true \
+            > "$RUNNER_TEMP/rendered.yaml"
+
+          BACKEND_TOKEN=$(yq eval-all \
+            'select(.kind == "Secret" and .metadata.name == "test-helpdesk-secrets") | .data.Agent__ApiAuthToken' \
+            "$RUNNER_TEMP/rendered.yaml" | grep -v '^null$' | head -1)
+          AGENT_TOKEN=$(yq eval-all \
+            'select(.kind == "Secret" and .metadata.name == "test-helpdesk-secrets") | .data.CCA_API_AUTH_TOKEN' \
+            "$RUNNER_TEMP/rendered.yaml" | grep -v '^null$' | head -1)
+
+          if [ -z "$BACKEND_TOKEN" ] || [ "$BACKEND_TOKEN" = "null" ]; then
+            echo "Error: Agent__ApiAuthToken missing from Secret when duploAgent.apiAuth.enabled=true"
+            exit 1
+          fi
+          if [ -z "$AGENT_TOKEN" ] || [ "$AGENT_TOKEN" = "null" ]; then
+            echo "Error: CCA_API_AUTH_TOKEN missing from Secret when duploAgent.apiAuth.enabled=true"
+            exit 1
+          fi
+          if [ "$BACKEND_TOKEN" != "$AGENT_TOKEN" ]; then
+            echo "Error: Agent__ApiAuthToken and CCA_API_AUTH_TOKEN differ; backend and agent would never authenticate"
+            exit 1
+          fi
+          echo "✓ Both token keys present and identical"
+
+      - name: Helm template (agent API auth defaults to no-op)
+        run: |
+          set -euo pipefail
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.jwtSharedSecret="ci-placeholder-jwt" \
+            --set backend.persistence.storageClass=standard \
+            > "$RUNNER_TEMP/rendered-default.yaml"
+
+          if grep -q 'CCA_API_AUTH_TOKEN\|Agent__ApiAuthToken' "$RUNNER_TEMP/rendered-default.yaml"; then
+            echo "Error: agent API auth keys rendered while both flags default to false"
+            exit 1
+          fi
+          echo "✓ Defaults render no agent API auth wiring"
+
+      - name: Helm template (enforce without enabled must fail)
+        run: |
+          set -euo pipefail
+          if helm template test . \
+            -f ./values.yaml \
+            --set secrets.jwtSharedSecret="ci-placeholder-jwt" \
+            --set backend.persistence.storageClass=standard \
+            --set duploAgent.apiAuth.enforce=true \
+            > /dev/null 2>&1; then
+            echo "Error: enforce=true without enabled=true rendered successfully; the guard is missing"
+            exit 1
+          fi
+          echo "✓ Guard rejects enforce=true without enabled=true"
+
       # Packaged here purely to measure it. The release and dev-publish jobs package their own artifact from a fresh
       # checkout, so this copy is discarded with the runner.
       - name: Package Helm chart (for size check)
@@ -169,3 +232,4 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/guard-release-size.sh "/tmp/size-check/${CHART_NAME}-${CHART_VERSION}.tgz"
+
