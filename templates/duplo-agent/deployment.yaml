@@ -51,6 +51,8 @@ spec:
           resources:
             {{- toYaml .Values.duploAgent.resources | nindent 12 }}
           env:
+            - name: AGENT_CALLBACK_BASE_URL
+              value: {{ if not .Values.config.aiStudioIsMasterDisabled }}{{ .Values.config.duploMasterUrl | quote }}{{ else }}{{ .Values.config.authFrontendBaseUrl | quote }}{{ end }}
             {{- if .Values.config.azureBaseUrl }}
             - name: AZURE_BASE_URL
               value: {{ .Values.config.azureBaseUrl | quote }}
