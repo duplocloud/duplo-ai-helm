@@ -12,7 +12,7 @@ spec:
     config:
       type: HTTP
       httpHealthCheck:
-        port: {{ .Values.teamsBackend.service.port }}
+        port: {{ .Values.teamsBackend.service.targetPort }}
         requestPath: /teams/health
     checkIntervalSec: 10
     timeoutSec: 5
