@@ -134,13 +134,14 @@ duplo.io/build-tag: {{ .Values.build.tag | quote }}
 
 {{/*
 Validate required values.
-Fails if jwtSharedSecret is empty and no existingSecret is provided.
+jwtSharedSecret is no longer required when secrets.existingSecret is not set — secret.yaml
+auto-generates and persists it (same lookup-and-reuse pattern as encryptionMasterKey) so it
+survives helm upgrade without invalidating already-issued tokens. existingSecret consumers are
+still responsible for setting Authentication__JwtSharedSecret themselves, since the chart never
+manages that Secret's contents.
 Fails if nfs-server is enabled alongside an explicit storageClass (conflicting config).
 */}}
 {{- define "duplo-ai-helpdesk.validateRequired" -}}
-{{- if and (not .Values.secrets.existingSecret) (not .Values.secrets.jwtSharedSecret) }}
-{{- fail "secrets.jwtSharedSecret is required when secrets.existingSecret is not set. Set --set secrets.jwtSharedSecret=<value> or provide secrets.existingSecret." }}
-{{- end }}
 {{- $nfsServer := index .Values "nfs-server" }}
 {{- if and $nfsServer.enabled .Values.backend.persistence.storageClass }}
 {{- fail "nfs-server.enabled=true conflicts with backend.persistence.storageClass being set. Use an external StorageClass OR the in-cluster NFS server, not both. Set nfs-server.enabled=false to use the external StorageClass." }}

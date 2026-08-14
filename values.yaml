@@ -281,7 +281,10 @@ secrets:
   # -- MongoDB connection string (only used when mongodb.enabled=false)
   mongoDbConnectionString: ""
 
-  # -- Required: random secret for internal JWT signing
+  # -- Random secret for internal JWT signing (background job callbacks, local login).
+  #    Leave empty to auto-generate on first install and reuse on upgrades.
+  #    Not applicable when secrets.existingSecret is set — you must provide this key yourself
+  #    in that Secret, since the chart never manages its contents.
   jwtSharedSecret: ""
 
   # -- 96-byte base64-encoded master key for secrets encryption (CSFLE).
