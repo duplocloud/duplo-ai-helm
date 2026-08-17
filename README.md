@@ -126,7 +126,7 @@ nodeSelector:
   tenantname: <NAMESPACE>
 
 secrets:
-  jwtSharedSecret: <RANDOM_SECRET>
+  # jwtSharedSecret: <RANDOM_SECRET>  # optional — auto-generated and persisted across upgrades if omitted
   googleClientId: <GOOGLE_CLIENT_ID>
   googleClientSecret: <GOOGLE_CLIENT_SECRET>
 ```
@@ -196,7 +196,7 @@ nodeSelector:
   kubernetes.io/os: linux
 
 secrets:
-  jwtSharedSecret: <RANDOM_SECRET>
+  # jwtSharedSecret: <RANDOM_SECRET>  # optional — auto-generated and persisted across upgrades if omitted
   googleClientId: <GOOGLE_CLIENT_ID>
   googleClientSecret: <GOOGLE_CLIENT_SECRET>
 ```
@@ -273,7 +273,7 @@ nodeSelector:
   kubernetes.io/os: linux
 
 secrets:
-  jwtSharedSecret: <RANDOM_SECRET>
+  # jwtSharedSecret: <RANDOM_SECRET>  # optional — auto-generated and persisted across upgrades if omitted
   googleClientId: <GOOGLE_CLIENT_ID>
   googleClientSecret: <GOOGLE_CLIENT_SECRET>
 ```
@@ -465,7 +465,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `config.infraRegion` | `us-east-1` | Cloud region |
 | `config.storageProvider` | `"0"` | `0` = S3/GCS, `1` = Azure Blob |
 | `config.storageLocation` | `""` | Bucket / container name for object storage |
-| `secrets.jwtSharedSecret` | `""` | **Required.** JWT signing secret |
+| `secrets.jwtSharedSecret` | `""` | JWT signing secret. Auto-generated and persisted across upgrades if left empty (not applicable with `secrets.existingSecret`) |
 | `mongodb.auth.rootPassword` | `""` | **Required.** MongoDB root password |
 | `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
