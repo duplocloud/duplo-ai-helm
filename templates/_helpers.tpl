@@ -302,6 +302,13 @@ Name of the collector bootstrap ConfigMap
 {{- end }}
 
 {{/*
+Name of the frontend custom branding ConfigMap
+*/}}
+{{- define "duplo-ai-helpdesk.frontend.customConfigMapName" -}}
+{{- printf "%s-frontend-custom-config" (include "duplo-ai-helpdesk.fullname" .) }}
+{{- end }}
+
+{{/*
 Ingress rule block shared across hosts.
 Usage: include "duplo-ai-helpdesk.ingressRule" (dict "host" "hostname" "root" .)
 */}}

@@ -221,6 +221,16 @@ frontend:
   # -- Affinity rules for frontend pods
   affinity: {}
 
+  # Custom UI branding served at /custom-config/config.json. Binary assets
+  # (logos, favicons, CSS) belong in external HTTPS storage (e.g. public S3)
+  # and are referenced by absolute URL from `config`.
+  customConfig:
+    # -- Mount a ConfigMap with config.json at /usr/share/nginx/html/custom-config.
+    # When false the UI falls back to its built-in default branding.
+    enabled: false
+    # -- Rendered verbatim as config.json (keys: images, text, elements, colors, styleUrls)
+    config: {}
+
 # -----------------------------------------------------------------------------
 # Non-sensitive application configuration (ConfigMap)
 # -----------------------------------------------------------------------------

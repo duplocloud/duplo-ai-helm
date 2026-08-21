@@ -1,0 +1,13 @@
+{{- if .Values.frontend.customConfig.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "duplo-ai-helpdesk.frontend.customConfigMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: frontend
+data:
+  config.json: |
+    {{- .Values.frontend.customConfig.config | toPrettyJson | nindent 4 }}
+{{- end }}
