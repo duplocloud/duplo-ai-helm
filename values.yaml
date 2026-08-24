@@ -404,6 +404,17 @@ mongodb:
     # -- MongoDB root username
     rootUser: authuser
     # -- MongoDB root password. Required when mongodb.enabled=true.
+    #
+    # NOTE (selfHosted mode only): mongodb.auth.* is effectively **write-once**.
+    # The upstream MongoDB Inc image only honours MONGO_INITDB_ROOT_* when
+    # /data/db is empty (i.e. on the first boot of a fresh PVC). Rewriting
+    # this value on an existing release rotates the Kubernetes Secret (and the
+    # backend's MongoDB__ConnectionString) but does NOT rotate the credential
+    # inside mongod, and the backend will start failing auth. To rotate:
+    #   1. `kubectl exec` into the mongod pod and run `db.changeUserPassword()`
+    #      or `db.updateUser()` on the server first.
+    #   2. Then update mongodb.auth.rootPassword and `helm upgrade` — the
+    #      backend picks up the new password via its checksum/secret roll.
     rootPassword: ""
   persistence:
     # -- Enable persistent storage for MongoDB data
@@ -413,6 +424,83 @@ mongodb:
     # -- StorageClass for the MongoDB PVC. Leave empty to use the cluster default.
     storageClass: ""
     existingClaim: ""
+    # -- Retention policy for the MongoDB data PVC. "keep" annotates the PVC
+    #    with helm.sh/resource-policy: keep so the volume survives helm uninstall
+    #    OR a switch to mongodb.selfHosted mode (in which case the Bitnami PVC
+    #    leaves the manifest but the underlying volume + data are preserved for
+    #    manual reclamation or a dump/restore migration). Set to "" if you want
+    #    the PVC deleted with the release.
+    resourcePolicy: "keep"
+
+  # ---------------------------------------------------------------------------
+  # Self-hosted MongoDB (opt-in, for Graviton/arm64 environments)
+  # ---------------------------------------------------------------------------
+  # The Bitnami MongoDB image above is amd64-only. On Graviton/arm64 clusters,
+  # enable this block instead and set mongodb.enabled=false to turn off the
+  # Bitnami sub-chart. This renders a hand-rolled StatefulSet using the
+  # upstream MongoDB Inc image (multi-arch: linux/amd64 + linux/arm64).
+  #
+  # Auth (mongodb.auth.*) and persistence (mongodb.persistence.*) values above
+  # are shared — set them once, whichever provider is enabled consumes them.
+  # mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive; a
+  # validation guard in templates/validate.yaml fails the render if both are set.
+  #
+  # Resource names: the self-hosted StatefulSet, headless Service, and root-
+  # credentials Secret are all named <release>-mongodb-SELFHOSTED (distinct from
+  # Bitnami's <release>-mongodb). This prevents collisions with Bitnami PVC/
+  # Deployment/StatefulSet names during a migration and makes it possible to run
+  # both providers side-by-side long enough to mongodump from Bitnami and
+  # mongorestore into the self-hosted instance.
+  #
+  # Migration path (Bitnami → self-hosted, arm64 or otherwise):
+  #   1. Start with mongodb.enabled=true (Bitnami running).
+  #   2. Enable self-hosted alongside: this violates the mutual-exclusion guard
+  #      — instead, apply the following staged transition:
+  #        a. Take a mongodump from the Bitnami Service (<release>-mongodb).
+  #        b. helm upgrade with mongodb.enabled=false and
+  #           mongodb.selfHosted.enabled=true. The self-hosted StatefulSet
+  #           comes up empty on its own <release>-mongodb-selfhosted PVC; the
+  #           Bitnami PVC (<release>-mongodb) is retained by Bitnami's
+  #           helm.sh/resource-policy: keep annotation and stays intact so a
+  #           second helm upgrade back to Bitnami is possible if needed.
+  #        c. mongorestore the dump into the new Service
+  #           (<release>-mongodb-selfhosted).
+  #   3. Once verified, the Bitnami PVC can be manually deleted to reclaim disk.
+  #
+  # Backups: the chart-managed mongodbBackup CronJob (below) works in both
+  # modes now — it swaps to the multi-arch upstream image + the self-hosted
+  # secret key when selfHosted.enabled=true. The backup PVC name is stable
+  # (<release>-mongodb-mongodump) and defaults to helm.sh/resource-policy: keep
+  # so historical dumps survive a provider switch.
+  selfHosted:
+    # -- Enable the self-hosted (non-Bitnami) MongoDB StatefulSet.
+    #    Requires mongodb.enabled=false to avoid double-provisioning.
+    enabled: false
+    image:
+      # -- Multi-arch MongoDB Inc image (linux/amd64 + linux/arm64)
+      repository: quay.io/duplocloud/mongodb
+      # -- Image tag
+      tag: "7.0.14"
+      # -- Image pull policy
+      pullPolicy: IfNotPresent
+    # -- Resource requests/limits for the self-hosted mongod container.
+    #    Defaults match Bitnami's 'small' preset so existing customers don't see
+    #    a resource regression when switching to selfHosted mode.
+    resources:
+      requests:
+        cpu: 500m
+        memory: 512Mi
+      limits:
+        cpu: 750m
+        memory: 768Mi
+    # -- Node selector for the self-hosted mongod pod
+    nodeSelector: {}
+    # -- Tolerations for the self-hosted mongod pod. Empty by default; the
+    #    template concatenates these with the global `tolerations` anchor,
+    #    matching how backend/frontend/xterm consume tolerations.
+    tolerations: []
+    # -- Affinity rules for the self-hosted mongod pod
+    affinity: {}
 
   # Backup is chart-managed — see the top-level `mongodbBackup` section below.
   # The Bitnami sub-chart's own backup CronJob exposes no tolerations field, so we
@@ -478,8 +566,11 @@ mongodbBackup:
     mountPath: /backup/mongodb
     # -- Optional sub-path within the volume.
     subPath: ""
-    # -- Set to "keep" to preserve the PVC when the release is deleted.
-    resourcePolicy: ""
+    # -- Set to "keep" to preserve the PVC when the release is deleted OR
+    #    when switching mongo providers (bitnami ↔ selfHosted). The default is
+    #    "keep" so historical mongodump archives are never destroyed by a
+    #    `helm upgrade` — set to "" if you want the PVC deleted with the release.
+    resourcePolicy: "keep"
 
 # -----------------------------------------------------------------------------
 # Bitnami ClickHouse sub-chart — indexed store backing the self-service Audit
@@ -645,8 +736,8 @@ xterm:
     image:
       # -- SSO proxy container image repository
       repository: quay.io/duplocloud/duplo-ai-sso-proxy
-      # -- SSO proxy image tag
-      tag: v0.0.16
+      # -- SSO proxy image tag (multi-arch: linux/amd64 + linux/arm64)
+      tag: v0.0.17
       # -- Image pull policy
       pullPolicy: IfNotPresent
 

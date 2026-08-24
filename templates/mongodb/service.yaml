@@ -1,0 +1,22 @@
+{{- include "duplo-ai-helpdesk.mongodb.validate" . }}
+{{- if .Values.mongodb.selfHosted.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "duplo-ai-helpdesk.mongodb.selfHostedFullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mongodb-selfhosted
+spec:
+  type: ClusterIP
+  ports:
+    - name: mongodb
+      port: 27017
+      targetPort: 27017
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: {{ include "duplo-ai-helpdesk.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: mongodb-selfhosted
+{{- end }}

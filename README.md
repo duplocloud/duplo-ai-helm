@@ -6,7 +6,7 @@ This chart deploys the **duplo-ai-helpdesk** application stack:
 
 - **Backend** — ASP.NET Core API server
 - **Frontend** — nginx-served React SPA
-- **MongoDB** — Bitnami subchart (StatefulSet or Deployment)
+- **MongoDB** — Bitnami subchart (StatefulSet or Deployment, amd64-only); opt-in self-hosted StatefulSet using the upstream multi-arch image for Graviton/arm64 (see [Self-hosted MongoDB (Graviton/arm64)](#self-hosted-mongodb-gravitonarm64))
 - **ClickHouse** — Bitnami subchart; single-node, indexed store shared by the self-service Audit Logs search screen and (when enabled) Langfuse's trace storage — one instance, not one per feature
 - **Langfuse** — optional LLM observability platform, fronted by an SSO auth proxy; uses the shared ClickHouse above rather than bundling its own
 - **XTerm terminal** — optional web-based terminal integration
@@ -538,6 +538,10 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodb.auth.rootPassword` | `""` | **Required.** MongoDB root password |
 | `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
+| `mongodb.persistence.resourcePolicy` | `"keep"` | PVC retention — `"keep"` preserves the volume on uninstall or provider switch; `""` deletes with the release |
+| `mongodb.selfHosted.enabled` | `false` | Opt-in self-hosted mongod StatefulSet for Graviton/arm64 (multi-arch upstream image). Mutually exclusive with `mongodb.enabled=true` |
+| `mongodb.selfHosted.image.repository` | `quay.io/duplocloud/mongodb` | Self-hosted image (multi-arch mirror of `docker.io/library/mongo`) |
+| `mongodb.selfHosted.image.tag` | `"7.0.14"` | Self-hosted image tag |
 | `clickhouse.enabled` | `false` | Deploy the shared ClickHouse instance. **Required** (along with `clickhouse.auth.password`) when Audit Logs is used, and always when `langfuse-stack.enabled=true` — Langfuse stores its traces in this same instance rather than bundling its own (enforced at render time) |
 | `clickhouse.auth.password` | `""` | **Required** when `clickhouse.enabled=true`. ClickHouse admin password |
 | `clickhouse.image.repository` | `duplocloud/langfuse-clickhouse` | Mirrored to `quay.io/duplocloud/` (`clickhouse.image.registry`), same pattern as MongoDB — the sub-chart's own default `bitnami/clickhouse` repository on Docker Hub is empty (Bitnami moved free-tier images to the archived, no-longer-updated `bitnamilegacy/` in 2025) |
@@ -622,6 +626,56 @@ Requirements and caveats:
 - **Storage.** `/var/lib/docker` is a node-local `emptyDir` (overlay2 cannot run on the EFS PVC) and
   is wiped on pod restart. Bind mounts (`docker run -v /data/tickets/…`) work because the sidecar
   mounts the same `efs` volume at the same paths as the agent container.
+
+## Self-hosted MongoDB (Graviton/arm64)
+
+The Bitnami MongoDB sub-chart image is amd64-only. On Graviton/arm64 clusters,
+opt out of Bitnami and enable the chart-managed self-hosted StatefulSet, which
+uses the upstream MongoDB Inc image (multi-arch, mirrored to
+`quay.io/duplocloud/mongodb:7.0.14`):
+
+```yaml
+mongodb:
+  enabled: false                       # turn off the Bitnami sub-chart
+  selfHosted:
+    enabled: true                      # turn on the self-hosted StatefulSet
+  auth:
+    rootUser: authuser
+    rootPassword: <secret>
+  persistence:
+    storageClass: <cluster-storage-class>
+    size: 20Gi
+```
+
+`mongodb.enabled` and `mongodb.selfHosted.enabled` are mutually exclusive — the
+render fails clearly if both are true.
+
+The self-hosted StatefulSet, headless Service, and root-credentials Secret are
+named `<release>-mongodb-selfhosted` (distinct from Bitnami's `<release>-mongodb`)
+so the two providers never collide on PVC, Service, or workload names — both can
+co-exist during a migration.
+
+**Backup**: the chart-managed `mongodbBackup` CronJob works in both modes and
+transparently swaps to the upstream image + secret-key when self-hosted is on.
+The backup PVC (`<release>-mongodb-mongodump`) name is stable across a provider
+switch and defaults to `helm.sh/resource-policy: keep`.
+
+**Bitnami → self-hosted migration** (safe, non-destructive):
+
+1. `mongodump` from the Bitnami Service (`<release>-mongodb`) — the built-in
+   backup CronJob's most recent dump on the retained backup PVC is a good source.
+2. `helm upgrade` with `mongodb.enabled=false` and `mongodb.selfHosted.enabled=true`.
+   The self-hosted StatefulSet comes up empty on its own
+   `<release>-mongodb-selfhosted` PVC; the Bitnami data PVC is retained (chart
+   default `mongodb.persistence.resourcePolicy: keep` propagates through to the
+   Bitnami sub-chart) so a rollback is still possible.
+3. `mongorestore` the dump into the new Service (`<release>-mongodb-selfhosted`).
+4. Once verified, the Bitnami data PVC can be deleted manually to reclaim disk.
+
+**Credential rotation caveat** (self-hosted mode): `mongodb.auth.*` is
+effectively write-once — the upstream image only honours `MONGO_INITDB_ROOT_*`
+when `/data/db` is empty. Rotate by running `db.changeUserPassword()` on the
+server first, then `helm upgrade` with the new value.
 
 ## Pod Scheduling — nodeSelector & tolerations
 

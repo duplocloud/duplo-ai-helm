@@ -1,4 +1,4 @@
-{{- if and .Values.mongodb.enabled .Values.mongodbBackup.enabled (not .Values.mongodbBackup.storage.existingClaim) }}
+{{- if and (include "duplo-ai-helpdesk.mongoInCluster" .) .Values.mongodbBackup.enabled (not .Values.mongodbBackup.storage.existingClaim) }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
