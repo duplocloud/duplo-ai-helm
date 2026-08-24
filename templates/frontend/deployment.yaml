@@ -45,8 +45,8 @@ spec:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
           {{- if .Values.frontend.customConfig.enabled }}
           volumeMounts:
-            # Directory mount (no subPath) so ConfigMap edits propagate via
-            # kubelet sync without a pod restart.
+            # Directory mount (no subPath): kubelet sync updates branding without a restart.
+            # Intentionally no checksum annotation — it would force a rollout on every edit.
             - name: custom-config
               mountPath: /usr/share/nginx/html/custom-config
               readOnly: true

@@ -424,6 +424,43 @@ The Gateway is ready when its status shows `Programmed: True` and an external IP
 
 ---
 
+## Custom UI Branding
+
+Optionally serve a branding `config.json` to the frontend at `/custom-config/config.json`.
+Host binary assets (logos, favicons, CSS) on external HTTPS storage (e.g. S3 + CloudFront) and
+reference them by absolute URL. Disabled by default — the UI uses its built-in branding.
+
+```yaml
+frontend:
+  customConfig:
+    enabled: true
+    config:
+      images:
+        splashLogoImage: https://d1234abcd.cloudfront.net/splash-logo.png
+        loginBackgroundImage: https://d1234abcd.cloudfront.net/login-background.jpg
+        headerLogoImage: https://d1234abcd.cloudfront.net/header-logo.svg
+        iconLogoImage: https://d1234abcd.cloudfront.net/icon-logo.png
+        favicons:
+          mainIcon: https://d1234abcd.cloudfront.net/favicon.ico
+      text:
+        brandtitle: AcmeAI
+      elements:
+        showCopyRight: true
+      styleUrls:
+        - https://d1234abcd.cloudfront.net/theme-custom.css
+```
+
+Notes:
+
+- Keys deep-merge over the UI defaults; unset keys keep default branding. `enabled: true` with an
+  empty `config` deploys successfully and shows default branding.
+- ConfigMap edits go live without a pod restart via kubelet sync — allow up to ~2 minutes.
+  Toggling `enabled` changes the pod spec and performs a rolling restart.
+- CDN-hosted assets are cached by the browser/CDN; use versioned filenames or invalidate the CDN
+  when replacing them.
+
+---
+
 ## Verify
 
 ```bash
@@ -509,6 +546,8 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `collector.image.tag` | `dev-2083b562fab2ec155667eb03435359bd9d067cf2` | Collector image tag |
 | `collector.serviceAccount.create` | `true` | Create dedicated ServiceAccount for collector |
 | `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
+| `frontend.customConfig.enabled` | `false` | Serve custom UI branding config at `/custom-config/config.json` |
+| `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |
 | `nodeSelector` | `{}` | Global nodeSelector applied to all pods (per-component `nodeSelector` merges on top and wins) |
 | `tolerations` | `[dedicated=hd:NoSchedule]` | Global tolerations applied to all pods, including the mongodb and nfs-server sub-charts (see note below) |
 

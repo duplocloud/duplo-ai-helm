@@ -228,7 +228,16 @@ frontend:
     # -- Mount a ConfigMap with config.json at /usr/share/nginx/html/custom-config.
     # When false the UI falls back to its built-in default branding.
     enabled: false
-    # -- Rendered verbatim as config.json (keys: images, text, elements, colors, styleUrls)
+    # -- Rendered verbatim as config.json. See "Custom UI Branding" in the README. Example:
+    # config:
+    #   images:
+    #     headerLogoImage: https://d1234abcd.cloudfront.net/header-logo.svg
+    #     favicons:
+    #       mainIcon: https://d1234abcd.cloudfront.net/favicon.ico
+    #   text:
+    #     brandtitle: AcmeAI
+    #   styleUrls:
+    #     - https://d1234abcd.cloudfront.net/custom.css
     config: {}
 
 # -----------------------------------------------------------------------------
