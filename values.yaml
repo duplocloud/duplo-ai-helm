@@ -35,7 +35,7 @@ backend:
     # -- Backend container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk
     # -- Image tag; defaults to chart appVersion when set to "latest"
-    tag: main-1878ecd5
+    tag: main-f0a203fe
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -162,7 +162,7 @@ frontend:
     # -- Frontend container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
     # -- Image tag
-    tag: acc093f0dfbf81867085b3d115f14865ec6bf8ef-linux-amd64
+    tag: master-f607412b
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -281,7 +281,10 @@ secrets:
   # -- MongoDB connection string (only used when mongodb.enabled=false)
   mongoDbConnectionString: ""
 
-  # -- Required: random secret for internal JWT signing
+  # -- Random secret for internal JWT signing (background job callbacks, local login).
+  #    Leave empty to auto-generate on first install and reuse on upgrades.
+  #    Not applicable when secrets.existingSecret is set — you must provide this key yourself
+  #    in that Secret, since the chart never manages its contents.
   jwtSharedSecret: ""
 
   # -- 96-byte base64-encoded master key for secrets encryption (CSFLE).
@@ -712,7 +715,7 @@ duploAgent:
     # -- DuploAgent container image repository
     repository: quay.io/duplocloud/duplo-agent
     # -- Image tag
-    tag: main-dedc4e3
+    tag: main-01e5778
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
