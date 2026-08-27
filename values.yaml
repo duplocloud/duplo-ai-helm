@@ -1570,6 +1570,15 @@ bedrockSubscription:
     # -- Additional annotations merged onto the ServiceAccount
     annotations: {}
 
+  # -- Hard ceiling on the Job. Must stay below the Helm timeout used to install/upgrade the
+  #    release, so a stuck hook fails the Job instead of consuming Helm's whole deadline.
+  activeDeadlineSeconds: 300
+
+  # -- Per-call AWS CLI timeouts. Without these a single unresponsive Bedrock call hangs the
+  #    loop forever, and the `|| continue` fallbacks below never get a chance to run.
+  awsConnectTimeoutSeconds: 10
+  awsReadTimeoutSeconds: 30
+
   # -- CPU/memory resource requests and limits for the subscription container
   resources:
     requests:
