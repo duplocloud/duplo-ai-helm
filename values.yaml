@@ -518,11 +518,27 @@ clickhouse:
     # -- ClickHouse admin password. Required when clickhouse.enabled=true.
     password: ""
   # Unlike the MongoDB sub-chart, this chart has no auth.database equivalent to
-  # pre-create the database — do it via an initdb script instead. Runs once, on
-  # first boot of an empty data volume.
-  initdbScripts:
-    01-create-audit-database.sql: |
-      CREATE DATABASE IF NOT EXISTS audit;
+  # pre-create the database — do it via a startdb script instead.
+  #
+  # Two things that don't work here, confirmed against a live cluster:
+  # - A plain .sql file under initdbScripts is never executed. Unlike Bitnami's
+  #   MySQL/Postgres images, this ClickHouse image's entrypoint only runs .sh
+  #   scripts from /docker-entrypoint-initdb.d — it does not auto-run raw SQL.
+  # - Even a correctly-formatted .sh script under initdbScripts is unreliable:
+  #   it's only run on a genuine first boot, and Bitnami's first-boot detection
+  #   is based on the server's own data-directory state, not on whether this
+  #   script actually succeeded. A first attempt that silently no-ops (as above)
+  #   permanently looks like "already initialized" to every later restart, even
+  #   after fixing the script.
+  #
+  # startdbScripts avoids both: it's an actual shell script, and it runs on
+  # every container start rather than depending on first-boot detection. Since
+  # the SQL itself is idempotent (CREATE DATABASE IF NOT EXISTS), running it
+  # every start is harmless and self-healing rather than a fragile one-shot.
+  startdbScripts:
+    01-create-audit-database.sh: |
+      #!/bin/bash
+      clickhouse-client --user "$CLICKHOUSE_ADMIN_USER" --password "$CLICKHOUSE_ADMIN_PASSWORD" --query "CREATE DATABASE IF NOT EXISTS audit"
   persistence:
     # -- Enable persistent storage for ClickHouse data
     enabled: true
