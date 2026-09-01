@@ -118,6 +118,20 @@ Otherwise, falls back to secrets.mongoDbConnectionString.
 {{- end }}
 
 {{/*
+ClickHouse connection string (ADO.NET style, consumed by Duplo.Ai.Common's
+ClickHouseAuditOptions). When clickhouse.enabled=true, constructs it from the
+sub-chart's own auth values and Service name (Bitnami's default HTTP port is
+8123). Otherwise, falls back to secrets.clickHouseConnectionString.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseConnectionString" -}}
+{{- if .Values.clickhouse.enabled }}
+{{- printf "Host=%s-clickhouse;Port=8123;Database=audit;Username=%s;Password=%s" .Release.Name .Values.clickhouse.auth.username .Values.clickhouse.auth.password }}
+{{- else }}
+{{- .Values.secrets.clickHouseConnectionString }}
+{{- end }}
+{{- end }}
+
+{{/*
 Build provenance annotations (omitted when values are empty)
 */}}
 {{- define "duplo-ai-helpdesk.buildAnnotations" -}}
