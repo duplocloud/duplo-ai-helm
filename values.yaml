@@ -35,7 +35,7 @@ backend:
     # -- Backend container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk
     # -- Image tag; defaults to chart appVersion when set to "latest"
-    tag: main-f0a203fe
+    tag: backend-v0.2.21
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -162,7 +162,7 @@ frontend:
     # -- Frontend container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
     # -- Image tag
-    tag: master-f607412b
+    tag: b1c35811431eb37742a4ceb815c6d627d2bc92ca
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -569,7 +569,7 @@ xterm:
     # -- XTerm container image repository
     repository: quay.io/duplocloud/duplo-xterm
     # -- XTerm image tag
-    tag: main-d323e0b
+    tag: main-27ee707
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -816,7 +816,7 @@ duploAgent:
     # -- DuploAgent container image repository
     repository: quay.io/duplocloud/duplo-agent
     # -- Image tag
-    tag: main-01e5778
+    tag: duplo-agent-v0.2.21
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -1085,7 +1085,7 @@ slackBackend:
     # -- Slack Backend container image repository
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
     # -- Image tag
-    tag: main-8b770f5
+    tag: ai-helpdesk-slack-backend:main-a052774
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -1212,7 +1212,7 @@ teamsBackend:
     # -- Teams Backend container image repository
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
     # -- Image tag
-    tag: main-7e85afd
+    tag: ai-helpdesk-ms-teams-backend:main-a052774
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -1348,7 +1348,7 @@ helpdeskMcp:
     # -- MCP Server container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
     # -- Image tag
-    tag: main-7c6b71c
+    tag: main-3c7856e
     # -- Image pull policy
     pullPolicy: IfNotPresent
   # -- Number of MCP Server pod replicas
