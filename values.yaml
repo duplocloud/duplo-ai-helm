@@ -35,7 +35,7 @@ backend:
     # -- Backend container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk
     # -- Image tag; defaults to chart appVersion when set to "latest"
-    tag: branch-feature-metricstream-release-candidate-1a99850b
+    tag: backend-v0.2.21
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -816,7 +816,7 @@ duploAgent:
     # -- DuploAgent container image repository
     repository: quay.io/duplocloud/duplo-agent
     # -- Image tag
-    tag: dev-0.1.2-cbf143e
+    tag: duplo-agent-v0.2.21
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -1085,7 +1085,7 @@ slackBackend:
     # -- Slack Backend container image repository
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
     # -- Image tag
-    tag: branch-ai-helpdesk-slack-backend-rc-ade5ae0
+    tag: ai-helpdesk-slack-backend:main-a052774
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -1212,7 +1212,7 @@ teamsBackend:
     # -- Teams Backend container image repository
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
     # -- Image tag
-    tag: branch-ai-helpdesk-slack-backend-rc-1f460c1
+    tag: ai-helpdesk-ms-teams-backend:main-a052774
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
