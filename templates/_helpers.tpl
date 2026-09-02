@@ -118,6 +118,47 @@ Otherwise, falls back to secrets.mongoDbConnectionString.
 {{- end }}
 
 {{/*
+Quotes a ClickHouse ADO.NET connection-string field value if it contains a
+delimiter character, following System.Data.Common.DbConnectionStringBuilder's
+quoting rules (the parser ClickHouse.Client's ClickHouseConnection is built on):
+wrap in double quotes, doubling any embedded double quote. Without this, a
+username/password containing ';' or '=' silently truncates or mis-parses the
+field instead of failing loudly.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseConnStringValue" -}}
+{{- if or (contains ";" .) (contains "=" .) (contains "\"" .) (contains "'" .) -}}
+"{{ . | replace "\"" "\"\"" }}"
+{{- else -}}
+{{ . }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+ClickHouse connection string (ADO.NET style, consumed by Duplo.Ai.Common's
+ClickHouseAuditOptions). When clickhouse.enabled=true, constructs it from the
+sub-chart's own auth values and Service name (Bitnami's default HTTP port is
+8123). Otherwise, falls back to secrets.clickHouseConnectionString.
+
+An empty clickhouse.auth.password is deliberately rejected here (via `required`)
+rather than rendered as-is: the sub-chart auto-generates and stores its own
+random admin password when auth.password is left empty (Bitnami's
+common.secrets.passwords.manage), so a literal empty password here would embed
+a connection string that never matches the real one — and ClickHouseAuditSink
+only logs a warning on a failed connection, so that mismatch would otherwise
+fail silently instead of at `helm install` time.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseConnectionString" -}}
+{{- if .Values.clickhouse.enabled }}
+{{- $password := required "clickhouse.auth.password is required when clickhouse.enabled=true — the sub-chart auto-generates its own random password when this is left empty, which this connection string can't know" .Values.clickhouse.auth.password }}
+{{- $username := include "duplo-ai-helpdesk.clickHouseConnStringValue" .Values.clickhouse.auth.username }}
+{{- $escapedPassword := include "duplo-ai-helpdesk.clickHouseConnStringValue" $password }}
+{{- printf "Host=%s-clickhouse;Port=8123;Database=audit;Username=%s;Password=%s" .Release.Name $username $escapedPassword }}
+{{- else }}
+{{- .Values.secrets.clickHouseConnectionString }}
+{{- end }}
+{{- end }}
+
+{{/*
 Build provenance annotations (omitted when values are empty)
 */}}
 {{- define "duplo-ai-helpdesk.buildAnnotations" -}}

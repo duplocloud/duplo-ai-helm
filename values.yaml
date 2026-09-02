@@ -288,6 +288,13 @@ config:
   authIdpSyncOktaAdminGroupName: "HelpDesk-Admin"
   authIdpSyncOktaUserGroupPrefix: "HelpDesk-UG-"
   authIdpSyncOktaDomain: ""
+  # ── Self-service Audit Logs search (ClickHouse-backed) ─────────────────────
+  # Non-secret settings only; the connection string lives under secrets/is derived
+  # from the clickhouse sub-chart — see the `clickhouse` section below.
+  # -- ClickHouse table the audit sink writes to / the search API reads from
+  auditClickHouseTableName: audit_events
+  # -- Row TTL in ClickHouse, reconciled on every backend start via ALTER TABLE ... MODIFY TTL
+  auditClickHouseRetentionDays: "90"
 
 # -----------------------------------------------------------------------------
 # Sensitive configuration (Secret)
@@ -299,6 +306,12 @@ secrets:
 
   # -- MongoDB connection string (only used when mongodb.enabled=false)
   mongoDbConnectionString: ""
+
+  # -- ClickHouse connection string (only used when clickhouse.enabled=false).
+  #    ADO.NET-style, e.g. Host=my-clickhouse;Port=8123;Database=audit;Username=audit;Password=...
+  #    Note the key is Username, not User — ClickHouse.Client silently ignores an unrecognized
+  #    User key and falls back to the default account instead of erroring.
+  clickHouseConnectionString: ""
 
   # -- Random secret for internal JWT signing (background job callbacks, local login).
   #    Leave empty to auto-generate on first install and reuse on upgrades.
@@ -463,6 +476,81 @@ mongodbBackup:
     subPath: ""
     # -- Set to "keep" to preserve the PVC when the release is deleted.
     resourcePolicy: ""
+
+# -----------------------------------------------------------------------------
+# Bitnami ClickHouse sub-chart — indexed store backing the self-service Audit
+# Logs search screen (duplo-ai-helpdesk's ClickHouseAuditSink / AuditQueryService).
+# The existing blob audit sinks (S3 etc.) remain the durable system of record;
+# ClickHouse is a second, queryable copy with its own row-level TTL (see
+# config.auditClickHouseRetentionDays above) — there is no backup job for it here,
+# unlike mongodbBackup, since it's not the source of truth for anything.
+#
+# TODO: the mongodb sub-chart above pins its image to quay.io/duplocloud/mongodb
+# (mirrored off Bitnami's docker.io image — see "chore(mongodb): point image at
+# quay.io/duplocloud/mongodb"). This section still uses the upstream
+# docker.io/bitnami/clickhouse image by default; mirror it the same way before
+# relying on this in a real/shared deployment, to avoid the same pull-reliability
+# problem that mirror fixed for MongoDB.
+#
+# See: https://github.com/bitnami/charts/tree/main/bitnami/clickhouse
+# -----------------------------------------------------------------------------
+clickhouse:
+  # -- Enable the Bitnami ClickHouse sub-chart. Defaults to false (opt-in): the
+  #    upstream docker.io/bitnami/clickhouse image isn't mirrored yet (see the TODO
+  #    above), and enabling this on an existing deployment without also setting
+  #    clickhouse.auth.password breaks `helm upgrade` (see clickHouseConnectionString
+  #    in _helpers.tpl). Set to false to use an external ClickHouse instance and
+  #    provide secrets.clickHouseConnectionString instead.
+  enabled: false
+  # -- Tolerations for the ClickHouse pod. Aliases the global `tolerations` anchor
+  #    so it stays in sync (sub-chart values are a separate namespace and are not
+  #    inherited). Override with an explicit list if this pod needs different
+  #    tolerations.
+  tolerations: *hdTolerations
+  # -- Single shard, single replica: this feature needs one queryable node, not a
+  #    cluster. Keeping both at 1 also lets ClickHouse Keeper (inter-node
+  #    coordination, only meaningful for multi-replica clusters) stay disabled below.
+  shards: 1
+  replicaCount: 1
+  keeper:
+    # -- Coordination service for multi-replica ClickHouse clusters. Not needed at
+    #    shards=1/replicaCount=1 — leave disabled unless this is scaled out later.
+    enabled: false
+  auth:
+    # -- ClickHouse admin username
+    username: audit
+    # -- ClickHouse admin password. Required when clickhouse.enabled=true.
+    password: ""
+  # Unlike the MongoDB sub-chart, this chart has no auth.database equivalent to
+  # pre-create the database — do it via a startdb script instead.
+  #
+  # Two things that don't work here, confirmed against a live cluster:
+  # - A plain .sql file under initdbScripts is never executed. Unlike Bitnami's
+  #   MySQL/Postgres images, this ClickHouse image's entrypoint only runs .sh
+  #   scripts from /docker-entrypoint-initdb.d — it does not auto-run raw SQL.
+  # - Even a correctly-formatted .sh script under initdbScripts is unreliable:
+  #   it's only run on a genuine first boot, and Bitnami's first-boot detection
+  #   is based on the server's own data-directory state, not on whether this
+  #   script actually succeeded. A first attempt that silently no-ops (as above)
+  #   permanently looks like "already initialized" to every later restart, even
+  #   after fixing the script.
+  #
+  # startdbScripts avoids both: it's an actual shell script, and it runs on
+  # every container start rather than depending on first-boot detection. Since
+  # the SQL itself is idempotent (CREATE DATABASE IF NOT EXISTS), running it
+  # every start is harmless and self-healing rather than a fragile one-shot.
+  startdbScripts:
+    01-create-audit-database.sh: |
+      #!/bin/bash
+      clickhouse-client --user "$CLICKHOUSE_ADMIN_USER" --password "$CLICKHOUSE_ADMIN_PASSWORD" --query "CREATE DATABASE IF NOT EXISTS audit"
+  persistence:
+    # -- Enable persistent storage for ClickHouse data
+    enabled: true
+    # -- Size of the ClickHouse data PersistentVolumeClaim
+    size: 20Gi
+    # -- StorageClass for the ClickHouse PVC. Leave empty to use the cluster default.
+    storageClass: ""
+    existingClaim: ""
 
 # -----------------------------------------------------------------------------
 # xterm (terminal + SSO-proxy sidecar)

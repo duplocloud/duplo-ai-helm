@@ -7,6 +7,7 @@ This chart deploys the **duplo-ai-helpdesk** application stack:
 - **Backend** — ASP.NET Core API server
 - **Frontend** — nginx-served React SPA
 - **MongoDB** — Bitnami subchart (StatefulSet or Deployment)
+- **ClickHouse** — Bitnami subchart; single-node, indexed store backing the self-service Audit Logs search screen
 - **XTerm terminal** — optional web-based terminal integration
 - **Teams Backend** — optional Microsoft Teams bot integration
 
@@ -506,6 +507,9 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodb.auth.rootPassword` | `""` | **Required.** MongoDB root password |
 | `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
+| `clickhouse.auth.password` | `""` | **Required.** ClickHouse admin password |
+| `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
+| `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
 | `ingress.enabled` | `false` | Enable ingress |
 | `ingress.className` | `alb` | Ingress class (`alb` / `nginx` / `azure-application-gateway`) |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
