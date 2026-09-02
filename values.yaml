@@ -495,9 +495,13 @@ mongodbBackup:
 # See: https://github.com/bitnami/charts/tree/main/bitnami/clickhouse
 # -----------------------------------------------------------------------------
 clickhouse:
-  # -- Enable the Bitnami ClickHouse sub-chart. Set to false to use an external
-  #    ClickHouse instance and provide secrets.clickHouseConnectionString instead.
-  enabled: true
+  # -- Enable the Bitnami ClickHouse sub-chart. Defaults to false (opt-in): the
+  #    upstream docker.io/bitnami/clickhouse image isn't mirrored yet (see the TODO
+  #    above), and enabling this on an existing deployment without also setting
+  #    clickhouse.auth.password breaks `helm upgrade` (see clickHouseConnectionString
+  #    in _helpers.tpl). Set to false to use an external ClickHouse instance and
+  #    provide secrets.clickHouseConnectionString instead.
+  enabled: false
   # -- Tolerations for the ClickHouse pod. Aliases the global `tolerations` anchor
   #    so it stays in sync (sub-chart values are a separate namespace and are not
   #    inherited). Override with an explicit list if this pod needs different
