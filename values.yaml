@@ -1085,7 +1085,7 @@ slackBackend:
     # -- Slack Backend container image repository
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
     # -- Image tag
-    tag: ai-helpdesk-slack-backend:main-a052774
+    tag: main-a052774
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -1212,7 +1212,7 @@ teamsBackend:
     # -- Teams Backend container image repository
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
     # -- Image tag
-    tag: ai-helpdesk-ms-teams-backend:main-a052774
+    tag: main-a052774
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
