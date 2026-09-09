@@ -1528,7 +1528,7 @@ collector:
     # -- Collector container image repository
     repository: quay.io/duplocloud/duplo-analytics-collector
     # -- Image tag
-    tag: v0.1.0
+    tag: v0.2.0
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -1571,6 +1571,7 @@ collector:
     # -- Product capability/features reported by collector.
     features:
       - reporting
+      - extension_engagement
 
   serviceAccount:
     # -- Create a dedicated ServiceAccount for collector pod.
