@@ -14,7 +14,7 @@ build:
 backend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk
-    tag: dev-1.0.6-dd906cf0
+    tag: dev-1.0.6-cbc25c56
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -436,7 +436,7 @@ slackBackend:
   enabled: true
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: dev-0.1.5-5cc39dd
+    tag: dev-0.1.5-a24433a
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
