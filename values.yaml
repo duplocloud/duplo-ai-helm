@@ -160,6 +160,7 @@ secrets:
   oktaDomain: ''
   idpSyncOktaApiToken: ''
   authProvisioningToken: ''
+  licensingToken: ''
   azureClientId: ''
   azureApiKey: ''
 nfs-server:
