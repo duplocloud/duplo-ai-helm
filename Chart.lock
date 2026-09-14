@@ -8,8 +8,5 @@ dependencies:
 - name: nfs-server-provisioner
   repository: https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner/
   version: 1.8.0
-- name: langfuse
-  repository: oci://quay.io/duplocloud
-  version: 1.5.38-duplocloud.1
-digest: sha256:16e94ceecaf0e4ec22b7a930d2e1c42d9e2bff7206b349d3a8c61d74113d0b12
-generated: "2026-09-09T20:15:41.517545+05:30"
+digest: sha256:e33c8f888445750973c939197284df98c8bcc9afa8f765327e151d8d226689ab
+generated: "2026-09-01T12:16:57.550495+05:30"

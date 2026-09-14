@@ -71,25 +71,6 @@ spec:
                   name: {{ .Values.secrets.existingSecret | default (printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .)) }}
                   key: azureApiKey
             {{- end }}
-            {{- $lf := index .Values "langfuse-stack" }}
-            {{- if $lf.enabled }}
-            # Points at the langfuse-stack web Service directly, bypassing
-            # langfuseProxy -- that proxy's auth_request gate is for interactive
-            # browser SSO and rejects the Basic-Auth (public/secret key) scheme
-            # the Langfuse SDK uses for trace ingestion.
-            - name: LANGFUSE_HOST
-              value: {{ printf "http://%s-langfuse-stack-web:3000" .Release.Name | quote }}
-            - name: LANGFUSE_PUBLIC_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: langfuse-secrets
-                  key: agentApiKeyPublic
-            - name: LANGFUSE_SECRET_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: langfuse-secrets
-                  key: agentApiKeySecret
-            {{- end }}
             {{- with .Values.duploAgent.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
