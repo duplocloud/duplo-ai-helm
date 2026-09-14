@@ -47,4 +47,18 @@ spec:
                 port:
                   number: {{ .Values.teamsBackend.service.port }}
     {{- end }}
+    {{- if and (index .Values "langfuse-stack").enabled .Values.langfuseProxy.hostname }}
+    {{- /* Routed to the SSO proxy, never to langfuse-web directly -- a rule
+           pointing at langfuse-web would expose Langfuse with no auth. */}}
+    - host: {{ .Values.langfuseProxy.hostname | trimPrefix "https://" | trimPrefix "http://" | trimSuffix "/" | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "duplo-ai-helpdesk.fullname" . }}-langfuse-proxy
+                port:
+                  number: {{ .Values.langfuseProxy.service.port }}
+    {{- end }}
 {{- end }}

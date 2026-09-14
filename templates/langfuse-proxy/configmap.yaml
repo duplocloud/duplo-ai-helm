@@ -1,0 +1,360 @@
+{{- $lf := index .Values "langfuse-stack" }}
+{{- if $lf.enabled }}
+{{- /*
+  Origin permitted to embed Langfuse. Resolved here in Helm (not via envsubst)
+  so it is validated at render time rather than silently producing an invalid
+  `frame-ancestors ;` if the source value were ever empty. Defaults to the
+  helpdesk portal, which is the only intended embedder.
+*/}}
+{{- $frameAncestors := .Values.langfuseProxy.embedding.frameAncestors
+      | default .Values.langfuseProxy.portalHost
+      | default .Values.config.authFrontendBaseUrl }}
+{{- if and .Values.langfuseProxy.embedding.enabled (empty $frameAncestors) }}
+{{- fail "langfuseProxy.embedding.enabled=true requires an embedding origin. Set langfuseProxy.embedding.frameAncestors, or config.authFrontendBaseUrl / langfuseProxy.portalHost." }}
+{{- end }}
+{{- /* Chart version of the Langfuse dependency, quoted in the KEEP IN SYNC note below. */}}
+{{- $lfChartVersion := "1.5.38" }}
+{{- range .Chart.Dependencies }}{{ if eq .Name "langfuse" }}{{ $lfChartVersion = .Version }}{{ end }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-langfuse-proxy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: langfuse-proxy
+data:
+  # nginx config, rendered by the image's entrypoint via envsubst. ${DOLLAR} is
+  # how the image escapes nginx runtime variables so envsubst leaves them alone.
+  default.template: |
+    # Standard nginx WebSocket-proxying idiom (nginx.org/en/docs/http/websocket.html):
+    # Connection must say "upgrade" only when the client actually requested one,
+    # otherwise nginx's own default of "Connection: close" applies to every
+    # proxy_pass location that doesn't explicitly override it -- silently
+    # preventing keep-alive reuse of the upstream connection. A map (unlike an
+    # `if`) has no location-scoping hazards, so every proxy_pass location below
+    # shares this one definition instead of each needing its own copy -- the
+    # /api/public/ location previously had no override at all for exactly this
+    # reason and was reopening a fresh TCP connection to langfuse-stack-web on
+    # every request.
+    map ${DOLLAR}http_upgrade ${DOLLAR}connection_upgrade {
+      default upgrade;
+      ''      close;
+    }
+
+    server {
+      listen 80;
+
+      # Forward WebSocket traffic
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade ${DOLLAR}http_upgrade;
+      proxy_set_header Host ${DOLLAR}host;
+
+      # Use longer timeouts for all connections
+      proxy_read_timeout 3600s;
+      proxy_send_timeout 3600s;
+      proxy_connect_timeout 3600s;
+
+      # Flask app (session login / auth check endpoints)
+      location /duplo_auth {
+          include uwsgi_params;
+          uwsgi_pass unix:///tmp/uwsgi.sock;
+      }
+
+      # The login endpoint receives the helpdesk-issued bearer token as a query
+      # parameter (?duplo_sso_token=...). nginx's default `combined` log format
+      # writes ${DOLLAR}request -- the full request line including the query string --
+      # so without this, a VALID bearer token lands in the proxy's stdout on
+      # every single login and ships wherever pod logs go. That would undo the
+      # whole point of the fragment hop in bridge.html, which exists precisely
+      # to keep the token out of server-visible places. An exact-match location
+      # takes precedence over the prefix one above and does not inherit its
+      # uwsgi_pass, so it is repeated here.
+      #
+      # The proper fix is for bridge.html to POST the token in the body, which
+      # needs a matching change in the Flask app inside the duplo-ai-sso-proxy
+      # image (not in this repo). Until then, this keeps it out of the logs.
+      location = /duplo_auth/login {
+          access_log off;
+          include uwsgi_params;
+          uwsgi_pass unix:///tmp/uwsgi.sock;
+      }
+
+      # Static bridge page. Moves the helpdesk token out of the URL fragment
+      # (which browsers never send to a server) into a query param that
+      # /duplo_auth/login accepts.
+      #
+      # default_type is required: nginx derives Content-Type from the REQUEST
+      # URI's extension, not the aliased file's. "/duplo_auth/bridge" has none,
+      # so it would fall back to application/octet-stream and the browser would
+      # download the page instead of executing it.
+      location = /duplo_auth/bridge {
+          alias /bridge/bridge.html;
+          default_type text/html;
+          add_header Cache-Control "no-store";
+      }
+
+      # Shared Langfuse credentials for the bridge's auto-login step, behind the
+      # same auth gate as the app itself.
+      #
+      # Served as a static file, NOT via `return`: `return` executes in nginx's
+      # rewrite phase, which runs BEFORE auth_request is evaluated, so the gate
+      # would be bypassed entirely and the password would be readable
+      # unauthenticated.
+      location = /duplo_auth/creds {
+          auth_request /spl_auth;
+          alias /bridge/creds.json;
+          default_type application/json;
+          add_header Cache-Control "no-store";
+      }
+
+      # Internal auth subrequest target
+      location /spl_auth {
+          internal;
+          proxy_pass http://127.0.0.1/duplo_auth/auth;
+          proxy_pass_request_body off;
+          proxy_set_header Content-Length "";
+          proxy_set_header X-Original-URI ${DOLLAR}request_uri;
+      }
+
+      # ALB health check target (intentionally unauthenticated)
+      location /health {
+          return 200 'OK';
+          add_header Content-Type text/plain;
+      }
+
+{{- if .Values.langfuseProxy.exposePublicApi }}
+
+      # Public ingestion API (Langfuse SDK / OTel exporter traffic from EXTERNAL
+      # integrations using a project API key pair). Opt-in via
+      # langfuseProxy.exposePublicApi -- off by default, because nothing in this
+      # chart needs it here: duplo-agent talks to langfuse-web's ClusterIP
+      # Service directly (templates/duplo-agent/deployment.yaml) and never
+      # touches this hostname. Exposing it on the internet-facing Ingress means
+      # Langfuse's whole /api/public/* surface is reachable anonymously:
+      # /health and /ready disclose the exact Langfuse version and give a
+      # database-reachability oracle to any caller, and the key-authenticated
+      # rest includes the full READ API (traces, observations, sessions,
+      # prompts) -- so a leaked secret key exposes every LLM trace from the
+      # internet, with no proxy-side rate limit in front of the Basic-Auth
+      # check. Turn this on only for a deliberate external-integration need.
+      #
+      # NOT behind auth_request when enabled: that gate expects an interactive
+      # browser session, but the SDK authenticates with HTTP Basic Auth and has
+      # no session cookie to present -- every ingestion call would otherwise 401
+      # and bounce into the browser login redirect instead of reaching Langfuse.
+      # Langfuse validates the key pair itself once the request arrives. nginx
+      # matches the longest prefix regardless of declaration order, so this
+      # takes precedence over location / below for /api/public/* paths.
+      location /api/public/ {
+          proxy_set_header Connection ${DOLLAR}connection_upgrade;
+          proxy_pass ${BACKEND_URL};
+      }
+{{- end }}
+
+      # The protected application
+      location / {
+          auth_request /spl_auth;
+          error_page 401 = @external_auth_redirect;
+
+          proxy_set_header Connection ${DOLLAR}connection_upgrade;
+{{- if .Values.langfuseProxy.embedding.enabled }}
+
+          # --- Allow the helpdesk UI to embed Langfuse in an iframe ---
+          #
+          # Langfuse refuses all framing via two independent headers, and both
+          # have to be neutralised:
+          #   X-Frame-Options: SAMEORIGIN -> origin-based; the helpdesk is a
+          #     different origin (same site, different host), so it is refused.
+          #   Content-Security-Policy: ... frame-ancestors 'none' -> refuses
+          #     every embedder, including same-origin.
+          #
+          # A second, permissive CSP header would NOT work: when a response
+          # carries multiple CSP headers the browser enforces their
+          # INTERSECTION, so 'none' would still win. The upstream header must be
+          # hidden and re-emitted.
+          #
+          # The policy below is Langfuse {{ $lfChartVersion }}'s own CSP, copied verbatim with
+          # ONLY `frame-ancestors` changed from 'none' to the embedding origin.
+          # Every other directive (script-src, object-src, ...) is preserved, so
+          # this narrows Langfuse's clickjacking protection to a single trusted
+          # embedder rather than dropping its XSS protections wholesale.
+          #
+          # KEEP IN SYNC: re-capture with
+          #   kubectl exec deploy/<release>-langfuse-proxy -- curl -sD - -o /dev/null http://<release>-langfuse-stack-web:3000/
+          # whenever the Langfuse dependency is bumped in Chart.yaml. A stale
+          # copy silently blocks newly-required script/connect sources, which
+          # surfaces as a subtly broken Langfuse UI rather than a clear error.
+          proxy_hide_header X-Frame-Options;
+          proxy_hide_header Content-Security-Policy;
+          add_header Content-Security-Policy "default-src 'self' https://*.langfuse.com https://*.langfuse.dev https://*.posthog.com https://*.sentry.io; script-src 'self' 'unsafe-eval' 'unsafe-inline' https://*.langfuse.com https://*.langfuse.dev https://challenges.cloudflare.com https://*.sentry.io https://static.cloudflareinsights.com https://*.stripe.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; img-src 'self' https: blob: data: http://localhost:* https://prod-uk-services-workspac-workspacefilespublicbuck-vs4gjqpqjkh6.s3.amazonaws.com https://prod-uk-services-attachm-attachmentsbucket28b3ccf-uwfssb4vt2us.s3.eu-west-2.amazonaws.com https://i0.wp.com; font-src 'self'; frame-src 'self' https://challenges.cloudflare.com https://*.stripe.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self' https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; frame-ancestors {{ $frameAncestors }}; connect-src 'self' https://*.langfuse.com https://*.langfuse.dev https://*.ingest.us.sentry.io https://*.sentry.io https://chat.uk.plain.com https://*.amazonaws.com https://*.blob.core.windows.net https://storage.googleapis.com https://prod-uk-services-attachm-attachmentsuploadbucket2-1l2e4906o2asm.s3.eu-west-2.amazonaws.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com https://graph.microsoft.com; media-src 'self' https: http://localhost:*" always;
+{{- end }}
+
+          proxy_pass ${BACKEND_URL};
+      }
+
+      # Unauthenticated -> bounce to the helpdesk Google login, with redirect_uri
+      # pointing back at our bridge page.
+      #
+      # The originally-requested path+query is carried via a short-lived cookie,
+      # NOT nested into redirect_uri's own query string. nginx never URL-encodes
+      # ${DOLLAR}request_uri, so a request like /project/1?traceId=2 would
+      # otherwise splice a raw, unescaped "&" into redirect_uri -- the receiving
+      # /api/Account/ExternalLogin endpoint parses its query string on that same
+      # "&" and truncates redirect_uri right there, corrupting the whole
+      # redirect. Cookie values permit "&", "=", "?", "/" unescaped (RFC 6265
+      # cookie-octet), so this class of value has nowhere left to be misread as
+      # a delimiter.
+      #
+      # The regex rejects a crafted request-target trying to smuggle extra
+      # Set-Cookie attributes via a semicolon, comma, double-quote or
+      # whitespace, and also a literal backslash; in that case it falls back to
+      # ${DOLLAR}uri, which is the decoded path only and provably free of those
+      # characters. The backslash is defence in depth for the bridge page's
+      # safeLanding(): browsers normalise "\" to "/" when resolving a URL, so
+      # "/\evil.com" is an open redirect to evil.com -- but a browser sends a
+      # literal backslash to nginx only when the operator typed it; the real
+      # attack vector is "%5C", which the browser does NOT decode and which
+      # this check therefore cannot see. The bridge page is the control that
+      # actually closes that; this just removes the trivially-visible variant.
+      # Four backslashes: nginx's quoted-string parser turns "\\" into "\", so
+      # this yields "\\" in the regex, which PCRE reads as one literal backslash.
+      #
+      # Secure: this cookie is only ever read back over the same HTTPS origin
+      # (the bridge page fetches it from document.cookie after the OAuth
+      # round-trip), so there is no reason to let it travel over plaintext if
+      # the host is ever reachable on :80. HttpOnly is deliberately absent --
+      # the bridge JS must read it.
+      #
+      # NOTE: nginx variables are written as ${DOLLAR}name even inside comments.
+      # The image's entrypoint pipes this whole file through envsubst, which
+      # silently deletes any dollar-prefixed token it cannot resolve as an
+      # environment variable -- including ones that only appear in a comment.
+      location @external_auth_redirect {
+        set ${DOLLAR}duplo_landing ${DOLLAR}uri;
+        if (${DOLLAR}request_uri !~ "[;,\"\s\\\\]") {
+          set ${DOLLAR}duplo_landing ${DOLLAR}request_uri;
+        }
+        add_header Set-Cookie "duplo_landing=${DOLLAR}duplo_landing; Path=/; Max-Age=300; SameSite=Lax; Secure" always;
+        return 302 ${DUPLO_AUTH_URL}/api/Account/ExternalLogin?provider=google&redirect_uri=https://${DOLLAR}host/duplo_auth/bridge;
+      }
+    }
+
+  bridge.html: |
+    <!doctype html><html><body>
+    <script>
+      // (1) Pull the helpdesk-issued token out of the URL fragment -- servers
+      //     never receive fragments, so this can only be read client-side --
+      //     and establish the proxy session via /duplo_auth/login.
+      // (2) Fetch the shared Langfuse credentials from the auth-gated
+      //     /duplo_auth/creds; this only succeeds once (1) has completed, which
+      //     is why the page itself carries no secrets.
+      // (3) Perform Langfuse's NextAuth credentials login to set its own cookie.
+      // (4) Navigate to the originally requested page.
+      // If (2) or (3) fails we still navigate -- the user simply sees Langfuse's
+      // own sign-in page. Degraded, not broken.
+      var hash = new URLSearchParams(window.location.hash.slice(1));
+      var token = hash.get('accessToken');
+
+      // The landing target comes from the server-set duplo_landing cookie (see
+      // @external_auth_redirect in the nginx config), not a query param -- this
+      // page is reachable directly with an arbitrary URL, so whatever the
+      // source, the value is untrusted. Anything that is not a same-origin
+      // path -- notably a "javascript:" or "data:" URI, which
+      // location.replace() would execute, or a protocol-relative "//evil.com"
+      // -- falls back to "/". This is the sole gate against an attacker-crafted
+      // link turning a valid login into arbitrary script execution or an open
+      // redirect in this origin.
+      //
+      // Validated by RESOLUTION, not by pattern. A pattern like /^\/(?!\/)/
+      // blocks "//evil.com" but not "/\evil.com": browsers normalise a
+      // backslash to a forward slash in URL resolution, so that string also
+      // navigates to https://evil.com/ -- and it reaches this page intact via
+      // "/%5Cevil.com", which the browser does not decode and nginx's
+      // request_uri check therefore never sees as a backslash. Letting the
+      // browser's own URL parser resolve the value and then comparing origins
+      // handles every encoding of that class, rather than chasing each
+      // character individually.
+      //
+      // Return the ABSOLUTE, already-validated URL (u.href) -- never a
+      // relative string. location.replace() resolves whatever it is given a
+      // second time, and a relative value re-opens exactly the ambiguity the
+      // origin check just closed: WHATWG treats "%2e%2e" as a dot segment, so
+      // "/x/%2e%2e//evil.com" (reached intact via "/x/%252e%252e//evil.com")
+      // resolves to a same-origin URL whose pathname is "//evil.com". Returning
+      // pathname + search would hand location.replace() a protocol-relative
+      // string and it would navigate to https://evil.com/. u.href for that
+      // input is "https://<this host>//evil.com" -- same origin, harmless.
+      // Found on re-review (PR #58 I2); vectors are exercised in CI by
+      // scripts/test-safe-landing.mjs against the rendered page.
+      function safeLanding(raw) {
+        if (!raw) return '/';
+        try {
+          var u = new URL(raw, window.location.origin);
+          return (u.origin === window.location.origin) ? u.href : '/';
+        } catch (e) {
+          return '/';
+        }
+      }
+      var landingCookie = document.cookie
+        .split('; ')
+        .find(function(row) { return row.indexOf('duplo_landing=') === 0; });
+      var landingRaw = null;
+      try {
+        // decodeURIComponent throws on a malformed "%" sequence; a crafted
+        // request-target could produce one, and this must degrade to "/"
+        // rather than break the whole (synchronous, uncaught) script.
+        landingRaw = landingCookie ? decodeURIComponent(landingCookie.split('=').slice(1).join('=')) : null;
+      } catch (e) {}
+      var landing = safeLanding(landingRaw);
+
+      function go() {
+        document.cookie = 'duplo_landing=; Path=/; Max-Age=0';
+        window.location.replace(landing);
+      }
+
+      function langfuseLogin() {
+        return fetch('/duplo_auth/creds', { credentials: 'same-origin' })
+          .then(function(r) { if (!r.ok) throw new Error('creds ' + r.status); return r.json(); })
+          .then(function(creds) {
+            return fetch('/api/auth/csrf', { credentials: 'same-origin' })
+              .then(function(r) { if (!r.ok) throw new Error('csrf ' + r.status); return r.json(); })
+              .then(function(c) {
+                var body = new URLSearchParams();
+                body.set('csrfToken', c.csrfToken);
+                body.set('email', creds.email);
+                body.set('password', creds.password);
+                body.set('json', 'true');
+                return fetch('/api/auth/callback/credentials', {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                  body: body.toString()
+                });
+              });
+          });
+      }
+
+      if (!token) {
+        document.body.innerText = 'Login failed: no token received.';
+      } else {
+        // /duplo_auth/login validates the token and sets the session cookie,
+        // then returns {"valid_user": true} as JSON -- it does not redirect the
+        // browser itself, so it is called via fetch() rather than navigation.
+        fetch('/duplo_auth/login?duplo_sso_token=' + encodeURIComponent(token), { credentials: 'same-origin' })
+          .then(function(resp) {
+            if (resp.ok) {
+              langfuseLogin().then(go, go);
+            } else {
+              return resp.text().then(function(t) {
+                document.body.innerText = 'Login failed: ' + t;
+              });
+            }
+          })
+          .catch(function(err) {
+            document.body.innerText = 'Login failed: ' + err;
+          });
+      }
+    </script>
+    </body></html>
+{{- end }}

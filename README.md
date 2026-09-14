@@ -7,7 +7,8 @@ This chart deploys the **duplo-ai-helpdesk** application stack:
 - **Backend** — ASP.NET Core API server
 - **Frontend** — nginx-served React SPA
 - **MongoDB** — Bitnami subchart (StatefulSet or Deployment)
-- **ClickHouse** — Bitnami subchart; single-node, indexed store backing the self-service Audit Logs search screen
+- **ClickHouse** — Bitnami subchart; single-node, indexed store shared by the self-service Audit Logs search screen and (when enabled) Langfuse's trace storage — one instance, not one per feature
+- **Langfuse** — optional LLM observability platform, fronted by an SSO auth proxy; uses the shared ClickHouse above rather than bundling its own
 - **XTerm terminal** — optional web-based terminal integration
 - **Teams Backend** — optional Microsoft Teams bot integration
 
@@ -43,6 +44,17 @@ helm upgrade --install <RELEASE_NAME> ./helm/duplo-ai-helpdesk \
 ```
 
 Add `--kubeconfig <PATH>` if not using the default kubeconfig.
+
+> ⚠️ **Deploy with `helm install` / `helm upgrade` (or Flux's HelmRelease) — not ArgoCD or any
+> `helm template | kubectl apply` pipeline — when `langfuse-stack.enabled=true`.** Those render
+> without a cluster, so Helm's `lookup` cannot see the existing `langfuse-secrets` and every sync
+> mints fresh secrets; rotating `encryptionKey` makes stored Langfuse data permanently unreadable.
+> The deploying identity also needs `get` on `secrets` in the release namespace. Full explanation
+> under [Uninstall](#uninstall) next to the secret-retention note.
+>
+> **Upgrading an existing Audit Logs install** (`clickhouse.enabled=true`) that sets the top-level
+> `nodeSelector`: add `clickhouse.nodeSelector` with the same value first, or the render fails —
+> see `clickhouse.nodeSelector` in the values reference.
 
 ---
 
@@ -492,6 +504,24 @@ helm uninstall <RELEASE_NAME> --namespace <NAMESPACE>
 kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 ```
 
+> ⚠️ **Do not deploy this chart through ArgoCD, `helm template | kubectl apply`, or any
+> other render-then-apply / server-side-diffing pipeline when `langfuse-stack.enabled=true`.**
+>
+> The chart generates the Langfuse secrets (`langfuse-secrets`: salt, encryption key, NextAuth
+> secret, datastore passwords, the agent's API key pair, the shared account password) at render
+> time and preserves them across upgrades with Helm's `lookup` function, which reads the existing
+> Secret from the live cluster. `lookup` returns nothing when there is no cluster to read from —
+> which is exactly what a `helm template`-based pipeline does — so every render mints **fresh
+> random values**, and each sync silently rotates them. Rotating `encryptionKey` makes all
+> already-encrypted Langfuse data **permanently unreadable**; rotating the rest invalidates every
+> session and the agent's tracing key. This is irreversible data loss triggered purely by the
+> deployment method, and nothing warns at the point where that method is chosen.
+>
+> Use `helm install` / `helm upgrade` (or Flux's HelmRelease, which drives the Helm SDK and
+> honours `lookup`). The deploying identity also needs `get` on `secrets` in the release namespace,
+> or `lookup` fails open the same way for the same reason. The same applies to the existing
+> `xterm` proxy secret, which uses the identical pattern.
+
 ---
 
 ## Key Values Reference
@@ -507,7 +537,12 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodb.auth.rootPassword` | `""` | **Required.** MongoDB root password |
 | `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
-| `clickhouse.auth.password` | `""` | **Required.** ClickHouse admin password |
+| `clickhouse.enabled` | `false` | Deploy the shared ClickHouse instance. **Required** (along with `clickhouse.auth.password`) when Audit Logs is used, and always when `langfuse-stack.enabled=true` — Langfuse stores its traces in this same instance rather than bundling its own (enforced at render time) |
+| `clickhouse.auth.password` | `""` | **Required** when `clickhouse.enabled=true`. ClickHouse admin password |
+| `clickhouse.image.repository` | `duplocloud/langfuse-clickhouse` | Mirrored to `quay.io/duplocloud/` (`clickhouse.image.registry`), same pattern as MongoDB — the sub-chart's own default `bitnami/clickhouse` repository on Docker Hub is empty (Bitnami moved free-tier images to the archived, no-longer-updated `bitnamilegacy/` in 2025) |
+| `clickhouse.global.security.allowInsecureImages` | `true` | Required for the mirrored image above to render: this Bitnami sub-chart version refuses to render an image repository it doesn't recognize as its own. Scoped to this sub-chart only |
+| `clickhouse.nodeSelector` | `{}` | **Required** to match the top-level `nodeSelector` on a shared multi-tenant cluster, or the pod can land on another tenant's network-isolated nodes (enforced at render time whenever the top-level `nodeSelector` is set). **Upgrade note — new in this release:** the check applies to every install with `clickhouse.enabled=true`, Langfuse or not. An existing Audit Logs install that sets the top-level `nodeSelector` but has no `clickhouse.nodeSelector` will fail to render on its next `helm upgrade` (the error names this key) — add it, matching the top-level value, before upgrading |
+| `clickhouse.resourcesPreset` | `medium` | Bitnami sizing preset. The sub-chart default `small` was sized for Audit Logs alone; Langfuse shares this node for all trace storage |
 | `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
 | `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
 | `ingress.enabled` | `false` | Enable ingress |
@@ -533,6 +568,15 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `backend.persistence.existingClaim` | `""` | Use a pre-existing PVC (skips PVC creation) |
 | `backend.serviceAccount.annotations` | `{}` | IRSA / Workload Identity / Pod Identity annotations |
 | `xterm.hostname` | `""` | XTerm hostname (leave empty to disable) |
+| `langfuse-stack.enabled` | `false` | Enable Langfuse (LLM observability) and its SSO auth proxy. Note the key is `langfuse-stack`, not `langfuse` — the dependency is aliased because the upstream chart has its own top-level `langfuse:` key |
+| `langfuse-stack.clickhouse.deploy` | `false` | Must stay `false`. Langfuse always uses the chart's shared ClickHouse instance (`clickhouse.enabled=true` required); `true` is **rejected at render time** because `langfuse-stack.clickhouse.host` is pinned to the shared Service and the Langfuse chart resolves `host` before `deploy` — a bundled instance would deploy but never be connected to |
+| `langfuse-stack.clickhouse.database` | `langfuse` | Langfuse's database on the shared instance. Pre-created by `clickhouse.startdbScripts` (Langfuse's migrations never `CREATE DATABASE`); guarded to match that script and to differ from Audit Logs' `audit` database |
+| `langfuse-stack.langfuse.nextauth.url` | `""` | Canonical Langfuse URL. **Must** equal `https://<langfuseProxy.hostname>` — a mismatch breaks the OAuth callback and causes a login loop (enforced at render time) |
+| `langfuseProxy.hostname` | `""` | Public hostname users reach Langfuse on, via the SSO proxy. Required when `langfuse-stack.enabled=true` |
+| `langfuseProxy.exposePublicApi` | `false` | Expose Langfuse's `/api/public/*` (SDK ingestion **and** the key-authenticated read API) unauthenticated on the public hostname. Off by default: `duplo-agent` reaches langfuse-web's ClusterIP Service directly and needs nothing here. Enable only for a deliberate external integration |
+| `langfuseProxy.image.tag` | `duploai-2641-42479232453c3cfa9a21742abbf0836311bba9fe` | SSO proxy image tag. `v0.0.16` fails to embed Langfuse in an iframe (Google's OAuth challenge triggers `NS_ERROR_XFO_VIOLATION` when rendered in a frame) |
+| `langfuseProxy.backendUrl` | `""` | Override the upstream Langfuse URL (defaults to the bundled `<release>-langfuse-stack-web:3000`) |
+| `langfuseProxy.sharedAccount.email` | `sso-shared@duplocloud.net` | Shared Langfuse account all authorised users are signed into. Langfuse cannot accept a proxy-asserted identity, so activity inside Langfuse is **not** attributable to individual users |
 | `teamsBackend.enabled` | `false` | Enable Microsoft Teams Backend deployment |
 | `teamsBackend.hostname` | `""` | Teams Backend hostname for ingress routing (e.g., `mx-teams.duplocloud.net`) |
 | `teamsBackend.image.tag` | `""` | Teams Backend container image tag |
