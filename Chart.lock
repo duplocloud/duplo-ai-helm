@@ -1,0 +1,12 @@
+dependencies:
+- name: mongodb
+  repository: https://charts.bitnami.com/bitnami
+  version: 15.6.26
+- name: clickhouse
+  repository: https://charts.bitnami.com/bitnami
+  version: 9.4.4
+- name: nfs-server-provisioner
+  repository: https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner/
+  version: 1.8.0
+digest: sha256:e33c8f888445750973c939197284df98c8bcc9afa8f765327e151d8d226689ab
+generated: "2026-09-01T12:16:57.550495+05:30"

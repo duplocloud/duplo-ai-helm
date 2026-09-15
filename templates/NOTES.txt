@@ -45,6 +45,9 @@
 {{- if and .Values.mongodb.enabled (ne (toYaml $global) (toYaml (.Values.mongodb.tolerations | default list))) }}
 {{- $drift = append $drift "mongodb.tolerations" }}
 {{- end }}
+{{- if and .Values.clickhouse.enabled (ne (toYaml $global) (toYaml (.Values.clickhouse.tolerations | default list))) }}
+{{- $drift = append $drift "clickhouse.tolerations" }}
+{{- end }}
 {{- if and $nfs.enabled (ne (toYaml $global) (toYaml ($nfs.tolerations | default list))) }}
 {{- $drift = append $drift "nfs-server.tolerations" }}
 {{- end }}
@@ -52,9 +55,22 @@
 
 ⚠️  WARNING: TOLERATION DRIFT DETECTED
    The global `tolerations` do NOT match: {{ join ", " $drift }}
-   Because Helm sub-charts do not inherit parent values, mongodb and nfs-server carry
-   their own toleration lists. When you override the global `tolerations` in your own
-   values file, you MUST set the same list on the sub-chart(s) above, or their pods will
-   stay Pending on tainted nodes. The chart defaults keep these in sync via a YAML anchor
+   Because Helm sub-charts do not inherit parent values, mongodb, clickhouse and
+   nfs-server carry their own toleration lists. When you override the global
+   `tolerations` in your own values file, you MUST set the same list on the
+   sub-chart(s) above, or their pods will stay Pending on tainted nodes. The chart defaults keep these in sync via a YAML anchor
    (`&hdTolerations`); this warning means an override has diverged from the global list.
+{{- end }}
+
+{{- if and .Values.clickhouse.enabled .Values.secrets.existingSecret }}
+
+⚠️  WARNING: clickhouse.enabled=true WITH secrets.existingSecret SET
+   This deployment supplies its own Secret ('{{ .Values.secrets.existingSecret }}') and skips
+   this chart's Secret template — so Audit__ClickHouse__ConnectionString is never rendered
+   anywhere for you to copy, even though a ClickHouse StatefulSet + PersistentVolumeClaim will
+   still be deployed and Audit__ClickHouse__Enabled will report "true".
+   To actually use it, add an Audit__ClickHouse__ConnectionString key to your existing secret,
+   e.g.:
+   Host={{ .Release.Name }}-clickhouse;Port=8123;Database=audit;Username=<clickhouse.auth.username>;Password=<clickhouse.auth.password>
+   Otherwise, set clickhouse.enabled=false to avoid deploying an unused ClickHouse instance.
 {{- end }}

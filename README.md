@@ -7,6 +7,7 @@ This chart deploys the **duplo-ai-helpdesk** application stack:
 - **Backend** — ASP.NET Core API server
 - **Frontend** — nginx-served React SPA
 - **MongoDB** — Bitnami subchart (StatefulSet or Deployment)
+- **ClickHouse** — Bitnami subchart; single-node, indexed store backing the self-service Audit Logs search screen
 - **XTerm terminal** — optional web-based terminal integration
 - **Teams Backend** — optional Microsoft Teams bot integration
 
@@ -424,6 +425,43 @@ The Gateway is ready when its status shows `Programmed: True` and an external IP
 
 ---
 
+## Custom UI Branding
+
+Optionally serve a branding `config.json` to the frontend at `/custom-config/config.json`.
+Host binary assets (logos, favicons, CSS) on external HTTPS storage (e.g. S3 + CloudFront) and
+reference them by absolute URL. Disabled by default — the UI uses its built-in branding.
+
+```yaml
+frontend:
+  customConfig:
+    enabled: true
+    config:
+      images:
+        splashLogoImage: https://d1234abcd.cloudfront.net/splash-logo.png
+        loginBackgroundImage: https://d1234abcd.cloudfront.net/login-background.jpg
+        headerLogoImage: https://d1234abcd.cloudfront.net/header-logo.svg
+        iconLogoImage: https://d1234abcd.cloudfront.net/icon-logo.png
+        favicons:
+          mainIcon: https://d1234abcd.cloudfront.net/favicon.ico
+      text:
+        brandtitle: AcmeAI
+      elements:
+        showCopyRight: true
+      styleUrls:
+        - https://d1234abcd.cloudfront.net/theme-custom.css
+```
+
+Notes:
+
+- Keys deep-merge over the UI defaults; unset keys keep default branding. `enabled: true` with an
+  empty `config` deploys successfully and shows default branding.
+- ConfigMap edits go live without a pod restart via kubelet sync — allow up to ~2 minutes.
+  Toggling `enabled` changes the pod spec and performs a rolling restart.
+- CDN-hosted assets are cached by the browser/CDN; use versioned filenames or invalidate the CDN
+  when replacing them.
+
+---
+
 ## Verify
 
 ```bash
@@ -465,10 +503,14 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `config.infraRegion` | `us-east-1` | Cloud region |
 | `config.storageProvider` | `"0"` | `0` = S3/GCS, `1` = Azure Blob |
 | `config.storageLocation` | `""` | Bucket / container name for object storage |
+| `secrets.licensingToken` | `""` | **Required.** License token issued by DuploCloud. The backend refuses to start without a valid license (not applicable with `secrets.existingSecret`, which must then carry `Licensing__Token`) |
 | `secrets.jwtSharedSecret` | `""` | JWT signing secret. Auto-generated and persisted across upgrades if left empty (not applicable with `secrets.existingSecret`) |
 | `mongodb.auth.rootPassword` | `""` | **Required.** MongoDB root password |
 | `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
+| `clickhouse.auth.password` | `""` | **Required.** ClickHouse admin password |
+| `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
+| `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
 | `ingress.enabled` | `false` | Enable ingress |
 | `ingress.className` | `alb` | Ingress class (`alb` / `nginx` / `azure-application-gateway`) |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
@@ -514,6 +556,8 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `collector.image.tag` | `dev-2083b562fab2ec155667eb03435359bd9d067cf2` | Collector image tag |
 | `collector.serviceAccount.create` | `true` | Create dedicated ServiceAccount for collector |
 | `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
+| `frontend.customConfig.enabled` | `false` | Serve custom UI branding config at `/custom-config/config.json` |
+| `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |
 | `nodeSelector` | `{}` | Global nodeSelector applied to all pods (per-component `nodeSelector` merges on top and wins) |
 | `tolerations` | `[dedicated=hd:NoSchedule]` | Global tolerations applied to all pods, including the mongodb and nfs-server sub-charts (see note below) |
 

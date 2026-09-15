@@ -1,58 +1,27 @@
-# -- Override the chart name
-nameOverride: ""
-# -- Override the full release name
-fullnameOverride: ""
-
-# -- Image pull secrets for all pods
+nameOverride: ''
+fullnameOverride: ''
 imagePullSecrets: []
-
-# -- Global nodeSelector applied to all pods. Per-component nodeSelector is merged on top (component wins).
 nodeSelector: {}
-
-# -- Global tolerations applied to all pods (including the mongodb and
-#    nfs-server-provisioner sub-charts). Per-component tolerations are appended on top.
-#    This list is the SINGLE SOURCE OF TRUTH: it carries the YAML anchor `&hdTolerations`
-#    that mongodb.tolerations and nfs-server.tolerations alias below (sub-chart values are
-#    a separate namespace and are not inherited, so the alias keeps all three in sync).
-#    Edit the toleration here and every pod — including the sub-charts — follows.
-tolerations: &hdTolerations
-  - key: "dedicated"
-    operator: "Equal"
-    value: "hd"
-    effect: "NoSchedule"
-
-# -- Build provenance metadata annotated on pods
+tolerations: &id001
+- key: dedicated
+  operator: Equal
+  value: hd
+  effect: NoSchedule
 build:
-  ref: ""
-  sha: ""
-  tag: ""
-
-# -----------------------------------------------------------------------------
-# Backend (duplo-ai-studio ASP.NET Core)
-# -----------------------------------------------------------------------------
+  ref: ''
+  sha: ''
+  tag: ''
 backend:
   image:
-    # -- Backend container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk
-    # -- Image tag; defaults to chart appVersion when set to "latest"
-    tag: main-f0a203fe
-    # -- Image pull policy
+    tag: dev-1.0.6-5020d034
     pullPolicy: IfNotPresent
-
-  # -- Number of backend pod replicas
   replicaCount: 1
-
   service:
-    # -- Kubernetes Service type for the backend
     type: ClusterIP
-    # -- Service port exposed to other cluster services
     port: 60021
-    # -- Container port the backend listens on
     targetPort: 60021
-    # nodePort is only used when type=NodePort
-    nodePort: ""
-
-  # -- CPU/memory resource requests and limits for the backend container
+    nodePort: ''
   resources:
     requests:
       cpu: 250m
@@ -60,8 +29,6 @@ backend:
     limits:
       cpu: 1000m
       memory: 1Gi
-
-  # -- Liveness probe configuration for the backend container
   livenessProbe:
     httpGet:
       path: /healthz
@@ -69,8 +36,6 @@ backend:
     initialDelaySeconds: 30
     periodSeconds: 15
     failureThreshold: 3
-
-  # -- Readiness probe configuration for the backend container
   readinessProbe:
     httpGet:
       path: /healthz
@@ -78,107 +43,48 @@ backend:
     initialDelaySeconds: 15
     periodSeconds: 10
     failureThreshold: 3
-
-  # -- Horizontal Pod Autoscaler settings for the backend
   hpa:
-    # -- Enable HPA for the backend
     enabled: false
-    # -- Minimum number of backend replicas
     minReplicas: 1
-    # -- Maximum number of backend replicas
     maxReplicas: 5
-    # -- Target CPU utilization percentage that triggers scaling
     targetCPUUtilizationPercentage: 70
-    # Leave empty to omit the memory metric
-    targetMemoryUtilizationPercentage: ""
-
+    targetMemoryUtilizationPercentage: ''
   serviceAccount:
-    # -- Create a dedicated ServiceAccount for the backend pod
     create: true
-    # -- Override the auto-generated ServiceAccount name
-    name: ""
-    # -- IRSA role ARN. In INTEGRATED mode set this to the helpdesk role ARN
-    #    produced by the install skill. Leave empty to fall back to the node
-    #    instance profile.
-    irsaRoleArn: ""
-    # -- Additional annotations merged onto the ServiceAccount
+    name: ''
+    irsaRoleArn: ''
     annotations: {}
-
-  # -- Annotations added to backend pods
   podAnnotations: {}
-
-  # -- nodeSelector for backend pods (merged with global nodeSelector)
   nodeSelector: {}
-  # -- Tolerations for backend pods
   tolerations: []
-  # -- Affinity rules for backend pods
   affinity: {}
-
-  # -- Additional raw environment variables injected into the backend container
   extraEnv: []
-  # - name: MY_VAR
-  #   value: "my-value"
-
-  # -- Persistent volume mount for shared file storage (EFS / Filestore / Azure Files / NFS)
   persistence:
-    # -- Enable a PersistentVolumeClaim for the backend. When false, no volume is mounted.
     enabled: true
-    # -- Reference a pre-existing PVC instead of creating one. Skips PVC creation when set.
-    existingClaim: ""
-    # -- StorageClass to use for the PVC.
-    #    AWS EFS:          "efs-sc"
-    #    GCP Filestore:    "filestore-rwx"
-    #    Azure Files NFS:  "azurefile-csi-nfs"
-    #    In-cluster NFS:   "nfs"  (requires nfsServer.enabled=true)
-    #    Leave empty to use the cluster default StorageClass.
-    storageClass: ""
-    # -- Access modes. ReadWriteMany is required when replicaCount > 1.
+    existingClaim: ''
+    storageClass: ''
     accessModes:
-      - ReadWriteMany
-    # -- Requested storage size.
+    - ReadWriteMany
     size: 10Gi
-    # -- List of volume mounts for the backend container, all against the same PVC.
-    #    duploAgent mounts this same claim's "skills" sub-path at /data/skills (see duploAgent.persistence) —
-    #    mirroring that mount here lets the backend resolve skill symlinks written into ticket workspaces
-    #    (core/agent_setup/skills.py provisions Package/PrivateGitRepo skills as a symlink to /data/skills/{id};
-    #    without this mount that path doesn't exist in the backend container, so the ticket Files UI can't
-    #    expand or download the skill's files). When set, mountPath/subPath below are ignored.
     volumeMounts:
-      - mountPath: /data/ai-helpdesk
-        subPath: ""
-      - mountPath: /data/skills
-        subPath: skills
-        readOnly: true
-    # -- Path inside the backend container where the volume is mounted (used when volumeMounts is not set).
+    - mountPath: /data/ai-helpdesk
+      subPath: ''
+    - mountPath: /data/skills
+      subPath: skills
+      readOnly: true
     mountPath: /data/ai-helpdesk
-    # -- Optional sub-path within the volume to mount (used when volumeMounts is not set).
-    subPath: ""
-
-# -----------------------------------------------------------------------------
-# Frontend (nginx)
-# -----------------------------------------------------------------------------
+    subPath: ''
 frontend:
   image:
-    # -- Frontend container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    # -- Image tag
-    tag: master-f607412b
-    # -- Image pull policy
+    tag: 06c54d2077662a6edaa543c6b758e62d210e3f94-linux-amd64
     pullPolicy: IfNotPresent
-
-  # -- Number of frontend pod replicas
   replicaCount: 1
-
   service:
-    # -- Kubernetes Service type for the frontend
     type: ClusterIP
-    # -- Service port exposed to other cluster services
     port: 80
-    # -- Container port nginx listens on
     targetPort: 80
-    nodePort: ""
-
-  # -- CPU/memory resource requests and limits for the frontend container
+    nodePort: ''
   resources:
     requests:
       cpu: 50m
@@ -186,8 +92,6 @@ frontend:
     limits:
       cpu: 200m
       memory: 128Mi
-
-  # -- Liveness probe configuration for the frontend container
   livenessProbe:
     httpGet:
       path: /
@@ -195,8 +99,6 @@ frontend:
     initialDelaySeconds: 10
     periodSeconds: 15
     failureThreshold: 3
-
-  # -- Readiness probe configuration for the frontend container
   readinessProbe:
     httpGet:
       path: /
@@ -204,221 +106,95 @@ frontend:
     initialDelaySeconds: 5
     periodSeconds: 10
     failureThreshold: 3
-
-  # -- Annotations added to frontend pods
   podAnnotations: {}
-
-  # -- Pod-level security context for the frontend pod
   podSecurityContext: {}
-
-  # -- Container-level security context for the frontend container
   securityContext: {}
-
-  # -- nodeSelector for frontend pods (merged with global nodeSelector)
   nodeSelector: {}
-  # -- Tolerations for frontend pods
   tolerations: []
-  # -- Affinity rules for frontend pods
   affinity: {}
-
-# -----------------------------------------------------------------------------
-# Non-sensitive application configuration (ConfigMap)
-# -----------------------------------------------------------------------------
+  customConfig:
+    enabled: false
+    config: {}
 config:
-  # -- ASP.NET Core environment name (Development / Staging / Production)
   aspnetcoreEnvironment: Production
-  # -- MongoDB database name the backend connects to
   mongoDbDatabaseName: duplo-ai-helpdesk
-  # -- Comma-separated list of email addresses granted super-user privileges
-  authSuperUsers: ""
-  # -- Comma-separated list of origins allowed by the CORS policy
-  authAllowedOrigins: ""
-  # -- Public base URL of the frontend; used to construct OAuth redirect URIs
-  authFrontendBaseUrl: ""
-  # -- Relative path the OAuth provider redirects to after external login
+  authSuperUsers: ''
+  authAllowedOrigins: ''
+  authFrontendBaseUrl: ''
   authCallbackPath: /api/Account/ExternalLoginCallback
-  # -- When true, disables the AI Studio master account integration
   aiStudioIsMasterDisabled: true
-  # -- DuploCloud master URL. Must be set aiStudioIsMasterDisabled is false. Example: https://your-portal.duplocloud.net
-  duploMasterUrl: ""
-  # -- AWS/infra region used for storage configuration (e.g. us-east-1)
-  infraRegion: "us-east-1"
-  # -- Cloud provider for LLM model seeding. Leave empty for AWS Bedrock (default).
-  #    Set to GCP when deploying against Vertex AI to seed Vertex AI plain model IDs instead of Bedrock cross-region IDs.
-  cloudProvider: ""
-  # -- GCP project ID used for Vertex AI calls. Required when config.cloudProvider=GCP.
-  googleCloudProject: ""
-  # -- Override the Agent base URL. If empty, defaults to the in-cluster duplo-agent service URL.
-  agentBaseUrl: ""
-  # -- Azure AI Foundry endpoint URL (for Claude API access via Azure). Example: https://<resource-name>.services.ai.azure.com/anthropic
-  azureBaseUrl: ""
-  # ── IdP user provisioning ──────────────────────────────────────────────────
-  # How often (minutes) the IdP sync worker polls all enabled identity providers.
-  authIdpSyncIntervalMinutes: "5"
-  # Azure AD provider — set authIdpSyncAzureAdEnabled=true to activate.
-  # Microsoft credentials (TenantId/ClientId/ClientSecret) are shared with the OIDC
-  # login flow; configure them under secrets.microsoftTenantId/ClientId/ClientSecret.
-  # The app registration in Azure AD must have Graph permissions:
-  #   Group.Read.All, GroupMember.Read.All, User.Read.All (Application type).
-  authIdpSyncAzureAdEnabled: "false"
-  authIdpSyncAzureAdAdminGroupName: "HelpDesk-Admin"
-  authIdpSyncAzureAdUserGroupPrefix: "HelpDesk-UG-"
-  # Okta provider — set authIdpSyncOktaEnabled=true to activate.
-  # Requires an Okta SSWS API token with Groups read access; set idpSyncOktaApiToken in secrets.
-  authIdpSyncOktaEnabled: "false"
-  authIdpSyncOktaAdminGroupName: "HelpDesk-Admin"
-  authIdpSyncOktaUserGroupPrefix: "HelpDesk-UG-"
-  authIdpSyncOktaDomain: ""
-
-# -----------------------------------------------------------------------------
-# Sensitive configuration (Secret)
-# -----------------------------------------------------------------------------
+  duploMasterUrl: ''
+  infraRegion: us-east-1
+  cloudProvider: ''
+  googleCloudProject: ''
+  agentBaseUrl: ''
+  azureBaseUrl: ''
+  authIdpSyncIntervalMinutes: '5'
+  authIdpSyncAzureAdEnabled: 'false'
+  authIdpSyncAzureAdAdminGroupName: HelpDesk-Admin
+  authIdpSyncAzureAdUserGroupPrefix: HelpDesk-UG-
+  authIdpSyncOktaEnabled: 'false'
+  authIdpSyncOktaAdminGroupName: HelpDesk-Admin
+  authIdpSyncOktaUserGroupPrefix: HelpDesk-UG-
+  authIdpSyncOktaDomain: ''
+  auditClickHouseTableName: audit_events
+  auditClickHouseRetentionDays: '90'
 secrets:
-  # -- If set, use this pre-existing Secret instead of creating one.
-  #    The existing secret must contain all required keys.
-  existingSecret: ""
-
-  # -- MongoDB connection string (only used when mongodb.enabled=false)
-  mongoDbConnectionString: ""
-
-  # -- Random secret for internal JWT signing (background job callbacks, local login).
-  #    Leave empty to auto-generate on first install and reuse on upgrades.
-  #    Not applicable when secrets.existingSecret is set — you must provide this key yourself
-  #    in that Secret, since the chart never manages its contents.
-  jwtSharedSecret: ""
-
-  # -- 96-byte base64-encoded master key for secrets encryption (CSFLE).
-  #    Leave empty to auto-generate on first install and reuse on upgrades.
-  #    To manually generate: openssl rand -base64 96
-  encryptionMasterKey: ""
-
-  # -- Google OAuth
-  googleClientId: ""
-  googleClientSecret: ""
-
-  # -- Microsoft OAuth
-  microsoftClientId: ""
-  microsoftClientSecret: ""
-  microsoftTenantId: ""
-
-  # -- Keycloak OAuth
-  keycloakAuthority: ""
-  keycloakClientId: ""
-  keycloakClientSecret: ""
-  keycloakRealm: ""
-  keycloakHost: ""
-
-  # -- Okta OAuth
-  oktaClientId: ""
-  oktaClientSecret: ""
-  oktaDomain: ""
-
-  # -- Okta IdP Sync API token (SSWS token for Groups API)
-  idpSyncOktaApiToken: ""
-
-  # -- Provisioning token
-  authProvisioningToken: ""
-
-  # -- Azure AI Foundry Managed Identity Client ID (optional; for user-assigned MI auth)
-  #    Required when using Azure AI Foundry with user-assigned managed identity.
-  #    Leave empty for system-assigned MI or API key authentication.
-  azureClientId: ""
-  # -- Azure AI Foundry API Key (optional; for API key authentication)
-  #    Required when using Azure AI Foundry API key authentication.
-  #    Leave empty for managed identity authentication.
-  azureApiKey: ""
-
-# -----------------------------------------------------------------------------
-# In-cluster NFS server provisioner
-# Enable when no external RWX StorageClass (EFS, Filestore, Azure Files) is available.
-# When enabled, a StorageClass named by nfs-server.storageClass.name is created and
-# the backend PVC will automatically use it (unless backend.persistence.storageClass
-# is explicitly set to something else).
-# Set to false when providing an external StorageClass via backend.persistence.storageClass.
-# -----------------------------------------------------------------------------
+  existingSecret: ''
+  mongoDbConnectionString: ''
+  clickHouseConnectionString: ''
+  jwtSharedSecret: ''
+  encryptionMasterKey: ''
+  googleClientId: ''
+  googleClientSecret: ''
+  microsoftClientId: ''
+  microsoftClientSecret: ''
+  microsoftTenantId: ''
+  keycloakAuthority: ''
+  keycloakClientId: ''
+  keycloakClientSecret: ''
+  keycloakRealm: ''
+  keycloakHost: ''
+  oktaClientId: ''
+  oktaClientSecret: ''
+  oktaDomain: ''
+  idpSyncOktaApiToken: ''
+  authProvisioningToken: ''
+  licensingToken: ''
+  azureClientId: ''
+  azureApiKey: ''
 nfs-server:
-  # -- Install the in-cluster NFS server provisioner sub-chart
   enabled: false
   storageClass:
-    # -- Name of the StorageClass the NFS provisioner creates and the backend PVC will use
     name: nfs
-  # -- Tolerations for the NFS server provisioner pod. Aliases the global `tolerations`
-  #    anchor so it stays in sync (sub-chart values are not inherited). Override with an
-  #    explicit list if this pod needs different tolerations.
-  tolerations: *hdTolerations
-
-# -----------------------------------------------------------------------------
-# Bitnami MongoDB sub-chart with Backups Enabled
-# See: https://github.com/bitnami/charts/tree/main/bitnami/mongodb
-# -----------------------------------------------------------------------------
+  tolerations: *id001
 mongodb:
-  # -- Enable the Bitnami MongoDB sub-chart. Set to false to use an external MongoDB instance
-  #    and provide secrets.mongoDbConnectionString instead.
   enabled: true
-  # -- Tolerations for the MongoDB pod. Aliases the global `tolerations` anchor so it
-  #    stays in sync (sub-chart values are a separate namespace and are not inherited).
-  #    Override with an explicit list if this pod needs different tolerations.
-  tolerations: *hdTolerations
-  # -- MongoDB container image. Pinned to a specific digest for reproducibility.
+  tolerations: *id001
   image:
     registry: quay.io
     repository: duplocloud/mongodb
     tag: 7.0.14-debian-12-r3
   auth:
-    # -- MongoDB root username
     rootUser: authuser
-    # -- MongoDB root password. Required when mongodb.enabled=true.
-    rootPassword: ""
+    rootPassword: ''
   persistence:
-    # -- Enable persistent storage for MongoDB data
     enabled: true
-    # -- Size of the MongoDB PersistentVolumeClaim
     size: 8Gi
-    # -- StorageClass for the MongoDB PVC. Leave empty to use the cluster default.
-    storageClass: ""
-    existingClaim: ""
-
-  # Backup is chart-managed — see the top-level `mongodbBackup` section below.
-  # The Bitnami sub-chart's own backup CronJob exposes no tolerations field, so we
-  # render our own instead. Keep the sub-chart backup disabled to avoid rendering it twice.
+    storageClass: ''
+    existingClaim: ''
   backup:
-    # -- Disabled on purpose. Use the chart-managed `mongodbBackup` section instead.
     enabled: false
-
-# -----------------------------------------------------------------------------
-# mongodbBackup — chart-managed MongoDB backup CronJob (mongodump → PVC).
-# Replaces the Bitnami sub-chart's built-in backup so we control pod scheduling
-# (the sub-chart backup CronJob has no tolerations field). Only rendered when
-# mongodb.enabled=true. Reaches the sub-chart's MongoDB Service and root-password
-# Secret (both named "<release>-mongodb").
-#
-# UPGRADE NOTE: the backup PVC is named "<release>-mongodb-mongodump" — identical to
-# the sub-chart's former backup PVC — so `helm upgrade` adopts the existing volume in
-# place (no data loss). If you had customised the old backup storage size/class/
-# accessModes, set the matching values under `storage` below; PVC spec fields are
-# immutable and a mismatch will fail the upgrade patch.
-# -----------------------------------------------------------------------------
 mongodbBackup:
-  # -- Enable the chart-managed backup CronJob.
   enabled: true
-  # -- Cron schedule for the backup job (default: daily at midnight).
-  schedule: "0 0 * * *"
-  # -- How many failed job records to keep.
+  schedule: 0 0 * * *
   failedJobsHistoryLimit: 1
-  # -- How many successful job records to keep.
   successfulJobsHistoryLimit: 2
-  # -- Seconds to wait before declaring the job missed its schedule (empty = unset).
-  startingDeadlineSeconds: ""
-  # -- TTL to auto-delete finished job pods (empty = disabled).
-  ttlSecondsAfterFinished: ""
-  # -- Retries before the Job is marked failed.
+  startingDeadlineSeconds: ''
+  ttlSecondsAfterFinished: ''
   backoffLimit: 6
-  # -- nodeSelector for the backup pod (merged with the global nodeSelector; this wins).
   nodeSelector: {}
-  # -- Tolerations for the backup pod. The chart-wide global `tolerations` are
-  #    appended on top of whatever is set here.
   tolerations: []
-  # -- Affinity rules for the backup pod.
   affinity: {}
   resources:
     requests:
@@ -428,333 +204,168 @@ mongodbBackup:
       cpu: 500m
       memory: 256Mi
   storage:
-    # -- Reference a pre-existing PVC instead of creating one.
-    existingClaim: ""
-    # -- StorageClass for the backup PVC. Leave empty for the cluster default.
-    #    Use "efs-sc", "filestore-rwx", etc. to match your environment.
-    storageClass: ""
-    # -- Access mode. ReadWriteOnce is fine for a standalone backup job.
+    existingClaim: ''
+    storageClass: ''
     accessModes:
-      - ReadWriteOnce
-    # -- How much disk space to reserve for backup dumps.
+    - ReadWriteOnce
     size: 25Gi
-    # -- Mount path inside the backup container.
     mountPath: /backup/mongodb
-    # -- Optional sub-path within the volume.
-    subPath: ""
-    # -- Set to "keep" to preserve the PVC when the release is deleted.
-    resourcePolicy: ""
-
-# -----------------------------------------------------------------------------
-# xterm (terminal + SSO-proxy sidecar)
-# -----------------------------------------------------------------------------
-xterm:
-  # -- Enable the xterm terminal component
-  enabled: true
-
-  # -- Hostname for host-based ingress routing to xterm.
-  hostname: ""
-
-  # -- Number of xterm pod replicas
+    subPath: ''
+    resourcePolicy: ''
+clickhouse:
+  enabled: false
+  tolerations: *id001
+  shards: 1
   replicaCount: 1
+  keeper:
+    enabled: false
+  auth:
+    username: audit
+    password: ''
+  startdbScripts:
+    01-create-audit-database.sh: '#!/bin/bash
 
+      clickhouse-client --user "$CLICKHOUSE_ADMIN_USER" --password "$CLICKHOUSE_ADMIN_PASSWORD"
+      --query "CREATE DATABASE IF NOT EXISTS audit"
+
+      '
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ''
+    existingClaim: ''
+xterm:
+  enabled: true
+  hostname: ''
+  replicaCount: 1
   service:
     # -- Kubernetes Service type for xterm
     type: ClusterIP
     # -- Service port exposed to other cluster services
     port: 80
-
   image:
-    # -- XTerm container image repository
     repository: quay.io/duplocloud/duplo-xterm
-    # -- XTerm image tag
-    tag: main-d323e0b
-    # -- Image pull policy
+    tag: dev-0.1.2-6cdf181
     pullPolicy: IfNotPresent
-
-  # -- CPU/memory resource requests and limits for the xterm container
   resources: {}
-
-  # -- nodeSelector for xterm pods (merged with global nodeSelector)
   nodeSelector: {}
-  # -- Tolerations for xterm pods
   tolerations: []
-  # -- Affinity rules for xterm pods
   affinity: {}
-
-  # -- SSO proxy sidecar that sits in front of the xterm process
   proxy:
     image:
-      # -- SSO proxy container image repository
       repository: quay.io/duplocloud/duplo-ai-sso-proxy
-      # -- SSO proxy image tag
       tag: v0.0.16
-      # -- Image pull policy
       pullPolicy: IfNotPresent
-
-    # -- URL the proxy forwards requests to (xterm listens on this inside the pod)
-    backendUrl: "http://localhost:6060"
-
-    # -- Override for PORTAL_HOST env var. Defaults to config.authFrontendBaseUrl if empty.
-    # This needs to be set when HelpDesk is deployed in integrated mode. This URL needs
-    # to be set to the Core Platform Portal URL.
-    portalHost: ""
-
-    # -- CPU/memory resource requests and limits for the SSO proxy sidecar
+    backendUrl: http://localhost:6060
+    portalHost: ''
     resources: {}
-
-# -----------------------------------------------------------------------------
-# Ingress
-# -----------------------------------------------------------------------------
 ingress:
   enabled: true
-  # -- IngressClass name (e.g. "alb" for AWS ALB Ingress Controller)
   className: alb
-  # -- Annotations applied to the Ingress resource. Commonly used for ALB configuration.
   annotations:
     alb.ingress.kubernetes.io/ssl-redirect: '443'
-
-  # -- Each entry becomes a path under the main host rule (host derived from config.authFrontendBaseUrl).
-  #    service: "backend"    routes to the backend Service.
-  #    service: "mcp-server" routes to the MCP Server Service (requires duploMcpServer.enabled=true).
-  #    Anything else routes to the frontend Service.
   paths:
-    - path: /api
-      pathType: Prefix
-      service: backend
-    - path: /admin/IsGoogleAuthenticationDisabled
-      pathType: Prefix
-      service: backend
-    - path: /v3
-      pathType: Prefix
-      service: backend
-    - path: /v1
-      pathType: Prefix
-      service: backend
-    - path: /signin-google
-      pathType: Prefix
-      service: backend
-    - path: /access/GetAuthConfig
-      pathType: Prefix
-      service: backend
-    - path: /admin/GetUserRoleInfo
-      pathType: Prefix
-      service: backend
-    - path: /admin/GetAllUserRoles
-      pathType: Prefix
-      service: backend
-    - path: /admin/duploaccounts/ListDuploAccounts
-      pathType: Prefix
-      service: backend
-    - path: /admin/GetTenantsForUser
-      pathType: Prefix
-      service: backend
-    - path: /swagger
-      pathType: Prefix
-      service: backend
-    - path: /mcp
-      pathType: Prefix
-      service: helpdesk-mcp
-      port: 8000
-    - path: /core-mcp
-      pathType: Prefix
-      service: core-mcp
-      port: 8000
-    - path: /
-      pathType: Prefix
-      service: frontend
-
-  # -- TLS configuration for the Ingress. When using ALB with ACM, TLS is terminated
-  #    at the load balancer via annotations and this block can be left empty.
+  - path: /api
+    pathType: Prefix
+    service: backend
+  - path: /admin/IsGoogleAuthenticationDisabled
+    pathType: Prefix
+    service: backend
+  - path: /v3
+    pathType: Prefix
+    service: backend
+  - path: /v1
+    pathType: Prefix
+    service: backend
+  - path: /signin-google
+    pathType: Prefix
+    service: backend
+  - path: /access/GetAuthConfig
+    pathType: Prefix
+    service: backend
+  - path: /admin/GetUserRoleInfo
+    pathType: Prefix
+    service: backend
+  - path: /admin/GetAllUserRoles
+    pathType: Prefix
+    service: backend
+  - path: /admin/duploaccounts/ListDuploAccounts
+    pathType: Prefix
+    service: backend
+  - path: /admin/GetTenantsForUser
+    pathType: Prefix
+    service: backend
+  - path: /swagger
+    pathType: Prefix
+    service: backend
+  - path: /mcp
+    pathType: Prefix
+    service: helpdesk-mcp
+    port: 8000
+  - path: /core-mcp
+    pathType: Prefix
+    service: core-mcp
+    port: 8000
+  - path: /
+    pathType: Prefix
+    service: frontend
   tls: []
-  # - secretName: duplo-ai-helpdesk-tls
-  #   hosts:
-  #     - duplo-ai-helpdesk.example.com
-
-# -----------------------------------------------------------------------------
-# Internal Ingress for Agents/Services that should not be exposed to internet
-# -----------------------------------------------------------------------------
 internalIngress:
   enabled: true
   className: alb
-  # -- Optional hostname for host-based routing. Leave empty to match all hosts.
-  hostname: ""
+  hostname: ''
   annotations:
     alb.ingress.kubernetes.io/scheme: internal
     alb.ingress.kubernetes.io/target-type: ip
   paths:
-    - path: /
-      pathType: Prefix
-      service: duplo-agent
-      port: 8000
+  - path: /
+    pathType: Prefix
+    service: duplo-agent
+    port: 8000
   tls: []
-
-# -----------------------------------------------------------------------------
-# Gateway API  (GCP GKE only — alternative to Ingress)
-#
-# Set gateway.enabled=true and ingress.enabled=false on GCP GKE deployments.
-# The Gateway API controller is built into GKE; no additional installation needed.
-#
-# Prerequisites (GCP GKE)
-# -----------------------
-# 1. Enable Gateway API on the cluster (one-time):
-#      gcloud container clusters update <CLUSTER> --gateway-api=standard --region=<REGION>
-#
-# TLS certificate — choose exactly one of the three options below:
-#
-#   Option A — Certificate Manager (recommended for production):
-#     gcloud certificate-manager certificates create <CERT> --certificate-file=cert.pem --private-key-file=key.pem
-#     gcloud certificate-manager maps create <MAP>
-#     gcloud certificate-manager maps entries create <ENTRY> --map=<MAP> --hostname=<DOMAIN> --certificates=<CERT>
-#     Set gateway.tls.certMap=<MAP>
-#     → Injects networking.gke.io/certmap annotation; no tls block written to the listener.
-#
-#   Option B — Google-managed SSL certificate:
-#     gcloud compute ssl-certificates create <CERT> --domains=<DOMAIN> --global
-#     Set gateway.tls.preSharedCerts=<CERT>
-#     → Writes tls.options: networking.gke.io/pre-shared-certs in the listener.
-#
-#   Option C — Kubernetes TLS Secret (dev / cert-manager):
-#     kubectl create secret tls <NAME> -n <NS> --cert=tls.crt --key=tls.key
-#     Set gateway.tls.secretName=<NAME>
-#     → Writes tls.certificateRefs in the listener.
-#
-# SSL Policy (recommended for production):
-#     gcloud compute ssl-policies create <NAME> --profile=MODERN --min-tls-version=TLS_1_2
-#     Set gateway.tls.sslPolicy=<NAME>
-#     → Injects networking.gke.io/ssl-policy annotation automatically.
-# -----------------------------------------------------------------------------
 gateway:
-  # -- Enable Gateway API resources (Gateway + HTTPRoute). GCP GKE only.
-  #    Set to true when config.cloudProvider=GCP and ingress.enabled=false.
   enabled: false
-
-  # -- GatewayClass name. Defaults to the GKE global external managed class.
-  #    Override only if using a different GKE gateway class (e.g. gke-l7-regional-external-managed).
-  className: "gke-l7-global-external-managed"
-
-  # -- Name of a reserved Compute Engine static IP for the external Gateway
-  #    (rendered as spec.addresses with type NamedAddress). Must be a global
-  #    address for gke-l7-global-external-managed, or a regional address for
-  #    regional classes. Create one with:
-  #      gcloud compute addresses create <NAME> --global
-  #    Leave empty for an ephemeral IP.
-  staticIpName: ""
-
-  # -- Extra annotations merged onto the external Gateway resource.
-  #    certMap, preSharedCerts, and sslPolicy annotations are injected automatically.
+  className: gke-l7-global-external-managed
+  staticIpName: ''
   annotations: {}
-
-  # The external Gateway is HTTPS-only (port 443) — no plain-HTTP listener is
-  # exposed. A TLS certificate source is therefore always required.
   tls:
-    # -- [Option A] Certificate Manager certificate map name (networking.gke.io/certmap).
-    #    When set, TLS is managed entirely via the annotation; the listener has no tls block.
-    #    Mutually exclusive with preSharedCerts and secretName.
-    certMap: ""
-
-    # -- [Option B] Comma-separated Google-managed SSL certificate name(s) (networking.gke.io/pre-shared-certs).
-    #    Written into tls.options on the HTTPS listener.
-    #    Mutually exclusive with certMap and secretName.
-    preSharedCerts: ""
-
-    # -- [Option C] Name of a Kubernetes TLS Secret (tls.certificateRefs).
-    #    REQUIRED when neither certMap nor preSharedCerts is set.
-    secretName: ""
-
-    # -- GCP SSL policy name (networking.gke.io/ssl-policy).
-    #    Create with: gcloud compute ssl-policies create <NAME> --profile=MODERN --min-tls-version=TLS_1_2
-    #    Leave empty to use GCP's default SSL policy.
-    sslPolicy: ""
-
-  # -- Internal Gateway: exposes duplo-agent (and other internal services) via a
-  #    VPC-internal load balancer with no public internet exposure.
-  #    Traffic from the backend pod → internal LB → duplo-agent pod.
+    certMap: ''
+    preSharedCerts: ''
+    secretName: ''
+    sslPolicy: ''
   internal:
-    # -- Enable the internal Gateway and HTTPRoute for internal services.
     enabled: true
-
-    # -- GatewayClass for the internal Gateway.
-    #    GKE internal Application Load Balancer: "gke-l7-rilb"
-    className: "gke-l7-rilb"
-
-    # -- Name of a reserved internal Compute Engine static IP for the internal
-    #    Gateway (rendered as spec.addresses with type NamedAddress). Must be a
-    #    regional internal address in the cluster's region and VPC:
-    #      gcloud compute addresses create <NAME> --region=<REGION> --subnet=<SUBNET> --purpose=SHARED_LOADBALANCER_VIP
-    #    Leave empty for an ephemeral IP.
-    staticIpName: ""
-
-    # -- Annotations for the internal Gateway resource.
+    className: gke-l7-rilb
+    staticIpName: ''
     annotations: {}
-
-    # -- Optional hostname for host-based routing on the internal Gateway.
-    #    Leave empty to accept traffic for any host.
-    hostname: ""
-
+    hostname: ''
     tls:
-      # -- Add an HTTPS listener (port 443) to the internal Gateway.
-      #    Use when internal services communicate over TLS inside the VPC.
       enabled: false
-
-      # -- Google-managed SSL certificate resource name(s) for the internal listener.
-      #    Written into tls.options: networking.gke.io/pre-shared-certs on the listener.
-      #    Create a Google-managed cert with:
-      #      gcloud compute ssl-certificates create <NAME> --domains=<DOMAIN> --global
-      preSharedCerts: ""
-
-# -----------------------------------------------------------------------------
-# Duplo-Agent (claude-code-generic-ai-agent)
-# -----------------------------------------------------------------------------
+      preSharedCerts: ''
 duploAgent:
-  # -- Enable the DuploAgent deployment, service, and PVC.
-  #    The internalIngress duplo-agent paths require this to be true.
   enabled: true
-
   image:
-    # -- DuploAgent container image repository
     repository: quay.io/duplocloud/duplo-agent
-    # -- Image tag
-    tag: main-01e5778
-    # -- Image pull policy
+    tag: dev-0.1.2-a72914a
     pullPolicy: IfNotPresent
-
-  # -- Number of DuploAgent pod replicas
   replicaCount: 1
-
-  # -- Seconds Kubernetes waits for in-flight agent tasks to finish before force-killing the pod
   terminationGracePeriodSeconds: 120
-
-  # -- Horizontal Pod Autoscaler settings for the DuploAgent
   hpa:
-    # -- Enable HPA for the DuploAgent
     enabled: false
-    # -- Minimum number of DuploAgent replicas
     minReplicas: 1
-    # -- Maximum number of DuploAgent replicas
     maxReplicas: 5
-    # -- Target CPU utilization percentage that triggers scaling
     targetCPUUtilizationPercentage: 70
-    # -- Leave empty to omit the memory metric
     targetMemoryUtilizationPercentage: 70
-    # -- Scale-down behavior: stabilization window and pod removal rate
     scaleDown:
       stabilizationWindowSeconds: 300
       periodSeconds: 120
-    # -- Scale-up behavior: stabilization window before adding pods
     scaleUp:
       stabilizationWindowSeconds: 30
-
   service:
-    # -- Kubernetes Service type for the DuploAgent
     type: ClusterIP
-    # -- Service port exposed to other cluster services
     port: 8000
-    # -- Container port the DuploAgent listens on
     targetPort: 8000
-    nodePort: ""
-
-  # -- CPU/memory resource requests and limits for the DuploAgent container
+    nodePort: ''
   resources:
     requests:
       memory: 1Gi
@@ -762,27 +373,21 @@ duploAgent:
     limits:
       memory: 8Gi
       cpu: 2
-
-  # -- Liveness probe configuration for the DuploAgent container
   livenessProbe:
     httpGet:
       path: /health
       port: 8000
-    timeoutSeconds: 5       # generous for a trivial handler
-    periodSeconds: 15       # no need to check frequently
-    failureThreshold: 4     # 60s grace (15x4) before kill
-
-  # -- Readiness probe configuration for the DuploAgent container
+    timeoutSeconds: 5
+    periodSeconds: 15
+    failureThreshold: 4
   readinessProbe:
     httpGet:
       path: /health
       port: 8000
     timeoutSeconds: 5
     periodSeconds: 10
-    failureThreshold: 3     # stop routing traffic after 30s
+    failureThreshold: 3
     initialDelaySeconds: 5
-
-  # -- Startup probe configuration for the DuploAgent container
   startupProbe:
     httpGet:
       path: /health
@@ -791,68 +396,39 @@ duploAgent:
     initialDelaySeconds: 1
     periodSeconds: 5
     timeoutSeconds: 5
-
   persistence:
-      # -- Enable the volume mount for the DuploAgent container.
-      enabled: true
-      # -- Name of a pre-existing PersistentVolumeClaim to mount.
-      #    When set, the chart skips PVC creation and uses this claim directly.
-      #    Leave empty to have the chart create a PVC automatically.
-      existingClaim: ""
-      # -- StorageClass for the auto-created PVC (only used when existingClaim is empty).
-      #    Leave empty to use the cluster default StorageClass.
-      storageClass: ""
-      # -- Access modes for the auto-created PVC.
-      accessModes:
-        - ReadWriteMany
-      # -- Storage size for the auto-created PVC.
-      size: 10Gi
-      # -- List of volume mounts for the DuploAgent container.
-      #    Each entry maps to a mountPath within the container using the shared EFS volume.
-      #    When set, mountPath and subPath below are ignored.
-      volumeMounts:
-        - mountPath: /data/tickets
-          name: efs
-          subPath: tickets
-        - mountPath: /data/projects
-          name: efs
-          subPath: projects
-        - mountPath: /data/skills
-          name: efs
-          subPath: skills
-          readOnly: true
-        - mountPath: /home/appuser/.claude/projects
-          name: efs
-          subPath: agents
-        - mountPath: /data/workspaces
-          name: efs
-          subPath: workspaces
-      # -- Path inside the DuploAgent container where the volume is mounted (used when volumeMounts is not set).
-      mountPath: /data
-      # -- Sub-path within the volume to mount (used when volumeMounts is not set).
-      subPath: ""
-
+    enabled: true
+    existingClaim: ''
+    storageClass: ''
+    accessModes:
+    - ReadWriteMany
+    size: 10Gi
+    volumeMounts:
+    - mountPath: /data/tickets
+      name: efs
+      subPath: tickets
+    - mountPath: /data/projects
+      name: efs
+      subPath: projects
+    - mountPath: /data/skills
+      name: efs
+      subPath: skills
+      readOnly: true
+    - mountPath: /home/appuser/.claude/projects
+      name: efs
+      subPath: agents
+    - mountPath: /data/workspaces
+      name: efs
+      subPath: workspaces
+    mountPath: /data
+    subPath: ''
   serviceAccount:
-    # -- Create a dedicated ServiceAccount for the duploAgent pod
     create: true
-    # -- Override the auto-generated ServiceAccount name
-    name: ""
-    # -- IRSA role ARN. In INTEGRATED mode set this to the helpdesk role ARN
-    #    produced by the install skill. Leave empty to fall back to the node
-    #    instance profile.
-    irsaRoleArn: ""
-    # -- Additional annotations merged onto the ServiceAccount
+    name: ''
+    irsaRoleArn: ''
     annotations: {}
-
-  # -- Annotations added to DuploAgent pods
   podAnnotations: {}
-
-  # -- Pod-level security context for the DuploAgent pod
   podSecurityContext: {}
-
-  # -- Container-level security context for the DuploAgent container
-  # SYS_ADMIN is required by the bwrap sandbox for mount + PID namespaces.
-  # NET_ADMIN is reserved for future --unshare-net isolation of sandboxed commands.
   securityContext:
     capabilities:
       add:
@@ -897,146 +473,16 @@ duploAgent:
 
   # -- Additional raw environment variables injected into the DuploAgent container
   extraEnv: []
-  #
-  # =============================================================================
-  # ⚠️  CRITICAL: CLAUDE_MODEL FORMAT DEPENDS ON CLOUD PROVIDER
-  # =============================================================================
-  # AWS Bedrock:           us.anthropic.claude-sonnet-4-6
-  # Azure AI Foundry:      claude-sonnet-4-6
-  #
-  # Using the wrong format will cause authentication failures!
-  # =============================================================================
-  #
-  # =============================================================================
-  # Azure AI Foundry Configuration
-  # =============================================================================
-  #
-  # OPTION A — Managed Identity Auth (preferred for Azure-hosted deployments)
-  # Use when the agent runs on Azure (AKS, App Service, VM) with a managed identity.
-  # No secrets to manage or rotate — the SDK handles token acquisition and refresh.
-  #
-  # - name: AZURE_BASE_URL
-  #   value: "https://<resource-name>.services.ai.azure.com/anthropic"
-  #   # Find this in Azure AI Foundry portal → Project → Overview → Endpoint
-  #
-  # - name: AZURE_CLIENT_ID
-  #   value: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-  #   # Required for user-assigned managed identity; omit for system-assigned MI
-  #
-  # - name: CLAUDE_MODEL
-  #   value: "claude-sonnet-4-6"
-  #   # Azure AI Foundry model format: claude-<model-name> (e.g., claude-sonnet-4-6)
-  #   # ⚠️  NOT the AWS Bedrock format (us.anthropic.claude-sonnet-4-6)
-  #
-  # ============================================================================
-  #
-  # OPTION B — API Key Auth
-  # Use when running outside Azure or when Managed Identity is not available.
-  # Both AZURE_BASE_URL and AZURE_API_KEY must be set.
-  # WARNING: AZURE_API_KEY is sensitive — consider using secrets.azureApiKey instead.
-  #
-  # - name: AZURE_BASE_URL
-  #   value: "https://<resource-name>.services.ai.azure.com/anthropic"
-  #
-  # - name: AZURE_API_KEY
-  #   valueFrom:
-  #     secretKeyRef:
-  #       name: helpdesk-secrets  # or your custom secret name
-  #       key: azureApiKey
-  #
-  # - name: CLAUDE_MODEL
-  #   value: "claude-sonnet-4-6"
-  #   # Azure AI Foundry model format: claude-<model-name> (e.g., claude-sonnet-4-6)
-  #   # ⚠️  NOT the AWS Bedrock format (us.anthropic.claude-sonnet-4-6)
-  #
-  # =============================================================================
-  # Core Configuration:
-  #
-  # - name: LOG_LEVEL
-  #   value: "INFO"
-  #   # Logging level. Possible values: DEBUG, INFO, WARNING, ERROR
-  #
-  # - name: CLAUDE_MODEL
-  #   value: "claude-sonnet-4-6"
-  #   # Claude model ID to use
-  #
-  # Sandbox & Permissions:
-  #
-  # - name: CCA_EXTRA_READ_PATHS
-  #   value: "/data/skills"
-  #   # Comma-separated extra readable paths for agent sandbox
-  #
-  # - name: CCA_EXTRA_WRITE_PATHS
-  #   value: ""
-  #   # Comma-separated extra writable paths (implicitly readable)
-  #
-  # - name: CCA_SANDBOX_DENY_PATHS
-  #   value: ""
-  #   # Comma-separated paths to deny in bubblewrap sandbox
-  #
-  # - name: CCA_CLEANUP_EXTRA_DIRS
-  #   value: ""
-  #   # Comma-separated extra dirs (relative to thread dir) to delete on exit
-  #
-  # Agent Behavior:
-  #
-  # - name: CCA_MAX_TURNS
-  #   value: "20"
-  #   # Maximum conversation turns per session
-  #
-  # - name: CCA_MAX_BUDGET_USD
-  #   value: "5.00"
-  #   # Maximum budget in USD per session
-  #
-  # Debugging:
-  #
-  # - name: CCA_DEBUG_CLI
-  #   value: "1"
-  #   # Enable CLI debug output. Possible values: 1/true/yes
-  #
-  # - name: CCA_DEBUG_CLI_STDERR
-  #   value: "1"
-  #   # Enable CLI stderr debug output. Possible values: 1/true/yes
-  #
-  # - name: PRINT_FULL_REQUEST_BODY
-  #   value: "false"
-  #   # Print full HTTP request body in logs. Possible values: true/false
-
-  # -- nodeSelector for DuploAgent pods (merged with global nodeSelector)
   nodeSelector: {}
-  # -- Tolerations for DuploAgent pods
   tolerations: []
-  # -- Affinity rules for DuploAgent pods
   affinity: {}
-
-# -----------------------------------------------------------------------------
-# Slack-Backend
-# -----------------------------------------------------------------------------
 slackBackend:
-  # -- Enable the Slack Backend deployment and secret
   enabled: true
-
   image:
-    # -- Slack Backend container image repository
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    # -- Image tag
-    tag: main-8b770f5
-    # -- Image pull policy
+    tag: dev-0.1.5-5cc39dd
     pullPolicy: IfNotPresent
-
-  # -- Number of Slack Backend pod replicas
   replicaCount: 1
-
-  # service:
-  #   # -- Kubernetes Service type for the Slack Backend
-  #   type: ClusterIP
-  #   # -- Service port exposed to other cluster services
-  #   port: 3000
-  #   # -- Container port Slack Backend listens on
-  #   targetPort: 3000
-  #   nodePort: ""
-
-  # -- CPU/memory resource requests and limits for the Slack Backend container
   resources:
     requests:
       cpu: 10m
@@ -1044,24 +490,18 @@ slackBackend:
     limits:
       cpu: 200m
       memory: 256Mi
-
-  # -- Liveness probe configuration for the Slack Backend container
   livenessProbe:
     failureThreshold: 2
     httpGet:
       path: /health
       port: 3000
     periodSeconds: 5
-
-  # -- Readiness probe configuration for the Slack Backend container
   readinessProbe:
     failureThreshold: 2
     httpGet:
       path: /health
       port: 3000
     periodSeconds: 5
-
-  # -- Startup probe configuration for the Slack Backend container
   startupProbe:
     failureThreshold: 25
     httpGet:
@@ -1069,101 +509,36 @@ slackBackend:
       port: 3000
     initialDelaySeconds: 60
     periodSeconds: 10
-
-  # -- Application-level environment variables injected into the Slack Backend container
   env:
-    # -- Display label used for workspaces in the helpdesk UI
-    helpdeskWorkspaceLabel: ""
-    # -- Default workspace name the Slack Backend connects to
-    helpdeskDefaultWorkspace: ""
-    # -- Default agent assigned to new helpdesk sessions
-    helpdeskDefaultAgent: ""
-    # -- Comma-separated list of scope IDs the Slack Backend is permitted to access
-    helpdeskAllowedScopeIds: ""
-
-# ---------------------------------------------------------------------------
-  # Secret configuration for Slack OAuth tokens and signing secrets.
-  #
-  # OPTION A — Let the chart create the secret:
-  #   Set existingSecret: "" and create: true, then fill in the data fields.
-  #   The chart will create a Secret named by secretName on first install.
-  #
-  # OPTION B — Use a pre-existing secret (default):
-  #   Set existingSecret to the name of your secret and leave create: false.
-  #   The chart will reference that secret directly and will NOT create one.
-  # ---------------------------------------------------------------------------
+    helpdeskWorkspaceLabel: ''
+    helpdeskDefaultWorkspace: ''
+    helpdeskDefaultAgent: ''
+    helpdeskAllowedScopeIds: ''
   envFromSecret:
-      # -- Set to true to have the chart create the secret from the data below.
-      #    Defaults to true. Set to false only if you are managing the secret externally.
-      create: true
-
-      # -- Name of the Secret the chart will create.
-      secretName: "slack-managed-portals"
-
-      # -- Secret key/value pairs. Empty values are allowed — the secret will
-      #    still be created so you can patch it later.
-      data:
-        # -- Slack app-level token (starts with xapp-)
-        SLACK_APP_TOKEN: ""
-        # -- Slack bot OAuth token (starts with xoxb-)
-        SLACK_BOT_TOKEN: ""
-        # -- List of DuploCloud portal credentials. Provide as a YAML list;
-        #    the chart serializes it to JSON for the application.
-        #    Example:
-        #
-        #    DUPLO_SLACK_APP_PORTALS:
-        #      - duplo_host: https://your-tenant.duplocloud.net
-        #        duplo_token: your-duplo-token
-        #
-        DUPLO_SLACK_APP_PORTALS: []
-
-  # -- Annotations added to Slack Backend pods
+    create: true
+    secretName: slack-managed-portals
+    data:
+      SLACK_APP_TOKEN: ''
+      SLACK_BOT_TOKEN: ''
+      DUPLO_SLACK_APP_PORTALS: []
   podAnnotations: {}
-
-  # -- Pod-level security context for the Slack Backend pod
   podSecurityContext: {}
-
-  # -- Container-level security context for the Slack Backend container
   securityContext: {}
-
-  # -- nodeSelector for Slack Backend pods (merged with global nodeSelector)
   nodeSelector: {}
-  # -- Tolerations for Slack Backend pods
   tolerations: []
-  # -- Affinity rules for Slack Backend pods
   affinity: {}
-
-# -----------------------------------------------------------------------------
-# Teams-Backend
-# Per-customer Teams bot deployment with Azure Bot integration
-# Each customer gets a dedicated Deployment with a dedicated backend container.
-# No per-deployment Service or Ingress — customer provides their own ingress.
-# -----------------------------------------------------------------------------
 teamsBackend:
-  # -- Enable the Teams Backend deployment and secret
   enabled: false
-
   image:
-    # -- Teams Backend container image repository
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    # -- Image tag
-    tag: main-7e85afd
-    # -- Image pull policy
+    tag: main-a052774
     pullPolicy: IfNotPresent
-
-  # -- Number of Teams Backend pod replicas (keep at 1; thread state is in-memory)
   replicaCount: 1
-
   service:
-    # -- Kubernetes Service type for the Teams Backend
     type: ClusterIP
-    # -- Service port exposed to other cluster services
     port: 80
-    # -- Container port the Teams Backend listens on
     targetPort: 3978
-    nodePort: ""
-
-  # -- CPU/memory resource requests and limits for the Teams Backend container
+    nodePort: ''
   resources:
     requests:
       cpu: 10m
@@ -1171,24 +546,18 @@ teamsBackend:
     limits:
       cpu: 200m
       memory: 256Mi
-
-  # -- Liveness probe configuration for the Teams Backend container
   livenessProbe:
     failureThreshold: 2
     httpGet:
       path: /teams/health
       port: 3978
     periodSeconds: 5
-
-  # -- Readiness probe configuration for the Teams Backend container
   readinessProbe:
     failureThreshold: 2
     httpGet:
       path: /teams/health
       port: 3978
     periodSeconds: 5
-
-  # -- Startup probe configuration for the Teams Backend container
   startupProbe:
     failureThreshold: 25
     httpGet:
@@ -1196,109 +565,42 @@ teamsBackend:
       port: 3978
     initialDelaySeconds: 60
     periodSeconds: 10
-
-  # -- Application-level environment variables injected into the Teams Backend container
   env:
-    # -- Node environment (production / development)
-    nodeEnv: "production"
-    # -- Public base URL of the Teams bot (e.g., https://helpdesk.acme.com)
-    teamsPublicBaseUrl: ""
-    # -- Teams bot listener port
-    teamsPort: "3978"
-    # -- Display label used for workspaces in the helpdesk UI
-    helpdeskWorkspaceLabel: ""
-    # -- Default workspace name the Slack Backend connects to
-    helpdeskDefaultWorkspace: ""
-    # -- Default agent assigned to new helpdesk sessions
-    helpdeskDefaultAgent: ""
-    # -- Comma-separated list of scope IDs the Slack Backend is permitted to access
-    helpdeskAllowedScopeIds: ""
-  # ---------------------------------------------------------------------------
-  # Secret configuration for Teams OAuth and Azure Bot credentials.
-  #
-  # When teamsBackend.enabled=true and create=true, the chart will automatically
-  # create a Secret named by secretName with the credentials below on first install.
-  #
-  # To use a pre-existing secret instead, set create: false and ensure the secret
-  # exists in the same namespace with all required keys (MS_APP_ID, MS_APP_PASSWORD,
-  # MS_APP_TENANT_ID, TEAMS_MODAL_SECRET, DUPLO_SLACK_APP_PORTALS).
-  # ---------------------------------------------------------------------------
+    nodeEnv: production
+    teamsPublicBaseUrl: ''
+    teamsPort: '3978'
+    helpdeskWorkspaceLabel: ''
+    helpdeskDefaultWorkspace: ''
+    helpdeskDefaultAgent: ''
+    helpdeskAllowedScopeIds: ''
   envFromSecret:
-      # -- Set to false to prevent the chart from creating the secret.
-      #    Defaults to true. Secret is only created when teamsBackend.enabled=true.
-      create: true
-
-      # -- Name of the Secret the chart will create.
-      secretName: "teams-managed-portals"
-
-      # -- Secret key/value pairs. Empty values are allowed — the secret will
-      #    still be created so you can patch it later.
-      data:
-        # -- Microsoft App ID from Azure Bot resource
-        MS_APP_ID: ""
-        # -- Microsoft App Password (client secret) from Azure Bot resource
-        MS_APP_PASSWORD: ""
-        # -- Microsoft App Tenant ID (customer's Entra tenant ID)
-        MS_APP_TENANT_ID: ""
-        # -- 32-byte hex secret for Teams Task Module JWT signing (openssl rand -hex 32)
-        TEAMS_MODAL_SECRET: ""
-        # -- List of DuploCloud portal credentials. Provide as a YAML list;
-        #    the chart serializes it to JSON for the application.
-        #    Example:
-        #
-        #    DUPLO_SLACK_APP_PORTALS:
-        #      - duplo_host: https://your-tenant.duplocloud.net
-        #        duplo_token: your-duplo-token
-        #
-        DUPLO_SLACK_APP_PORTALS: []
-
-  # -- Annotations added to Teams Backend pods
+    create: true
+    secretName: teams-managed-portals
+    data:
+      MS_APP_ID: ''
+      MS_APP_PASSWORD: ''
+      MS_APP_TENANT_ID: ''
+      TEAMS_MODAL_SECRET: ''
+      DUPLO_SLACK_APP_PORTALS: []
   podAnnotations: {}
-
-  # -- Pod-level security context for the Teams Backend pod
   podSecurityContext: {}
-
-  # -- Container-level security context for the Teams Backend container
   securityContext: {}
-
-  # -- nodeSelector for Teams Backend pods (merged with global nodeSelector)
   nodeSelector: {}
-  # -- Tolerations for Teams Backend pods
   tolerations: []
-  # -- Affinity rules for Teams Backend pods
   affinity: {}
-
-  # -- Hostname for host-based ingress routing to Teams Backend (e.g., mx-teams.duplocloud.net)
-  #    Must match teamsPublicBaseUrl. Only used when added to the main ingress.
-  hostname: ""
-
-# -----------------------------------------------------------------------------
-# Duplo MCP Server
-# ClusterIP service. Enable and configure the image/port once the image is known.
-# -----------------------------------------------------------------------------
+  hostname: ''
 helpdeskMcp:
-  # -- Enable the Helpdesk MCP Server deployment and service (always enabled for helpdesk functionality)
   enabled: true
   image:
-    # -- MCP Server container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    # -- Image tag
-    tag: main-7c6b71c
-    # -- Image pull policy
+    tag: dev-0.1.0-6d8a758
     pullPolicy: IfNotPresent
-  # -- Number of MCP Server pod replicas
   replicaCount: 1
-
   service:
-    # -- Kubernetes Service type for the MCP Server
     type: ClusterIP
-    # -- Service port exposed to other cluster services
     port: 8000
-    # -- Container port the MCP Server listens on (server binds to 0.0.0.0:8000)
     targetPort: 8000
-    nodePort: ""
-
-  # -- CPU/memory resource requests and limits for the MCP Server container
+    nodePort: ''
   resources:
     requests:
       cpu: 100m
@@ -1306,8 +608,6 @@ helpdeskMcp:
     limits:
       cpu: 500m
       memory: 512Mi
-
-  # -- Liveness probe configuration for the MCP Server container
   livenessProbe:
     failureThreshold: 2
     httpGet:
@@ -1315,8 +615,6 @@ helpdeskMcp:
       port: 8000
     periodSeconds: 10
     initialDelaySeconds: 30
-
-  # -- Readiness probe configuration for the MCP Server container
   readinessProbe:
     failureThreshold: 2
     httpGet:
@@ -1324,8 +622,6 @@ helpdeskMcp:
       port: 8000
     periodSeconds: 10
     initialDelaySeconds: 10
-
-  # -- Startup probe configuration for the MCP Server container
   startupProbe:
     failureThreshold: 25
     httpGet:
@@ -1333,63 +629,25 @@ helpdeskMcp:
       port: 8000
     initialDelaySeconds: 30
     periodSeconds: 10
-
-  # -- Additional raw environment variables injected into the MCP Server container.
-  #    DUPLO_HOST is automatically defaulted to config.authFrontendBaseUrl (the helpdesk URL).
-  #    Override it here only if the MCP server needs to reach a different DuploCloud instance.
   extraEnv: []
-  # - name: DUPLO_HOST
-  #   value: "https://other-instance.duplocloud.net"  # DUPLO_HOST is not coming from extraEnv — it's hardcoded directly into the /templates/helpdesk-mcp/deployment.yaml, sourced from config.authFrontendBaseUrl
-  # - name: LOG_LEVEL
-  #   value: "INFO"                                   # optional; DEBUG for verbose output
-
-  # -- Annotations added to MCP Server pods
   podAnnotations: {}
-
-  # -- Pod-level security context for the MCP Server pod
   podSecurityContext: {}
-
-  # -- Container-level security context for the MCP Server container
   securityContext: {}
-
-  # -- nodeSelector for MCP Server pods (merged with global nodeSelector)
   nodeSelector: {}
-  # -- Tolerations for MCP Server pods
   tolerations: []
-  # -- Affinity rules for MCP Server pods
   affinity: {}
-
-# -----------------------------------------------------------------------------
-# Core MCP Server (DuploCloud Platform)
-# Optional component for DuploCloud platform MCP functionality.
-# Requires config.duploMasterUrl to be set.
-# -----------------------------------------------------------------------------
 coreMcp:
-  # -- Enable the Core MCP Server deployment and service.
-  #    Only deploys if config.duploMasterUrl is also set.
   enabled: false
-
   image:
-    # -- Core MCP Server container image repository
     repository: docker.io/duplocloud/mcp
-    # -- Image tag
     tag: latest
-    # -- Image pull policy
     pullPolicy: IfNotPresent
-
-  # -- Number of Core MCP Server pod replicas
   replicaCount: 1
-
   service:
-    # -- Kubernetes Service type for the Core MCP Server
     type: ClusterIP
-    # -- Service port exposed to other cluster services
     port: 8000
-    # -- Container port the Core MCP Server listens on
     targetPort: 8000
-    nodePort: ""
-
-  # -- CPU/memory resource requests and limits for the Core MCP Server container
+    nodePort: ''
   resources:
     requests:
       cpu: 100m
@@ -1397,8 +655,6 @@ coreMcp:
     limits:
       cpu: 500m
       memory: 512Mi
-
-  # -- Liveness probe configuration for the Core MCP Server container
   livenessProbe:
     failureThreshold: 2
     httpGet:
@@ -1406,8 +662,6 @@ coreMcp:
       port: 8000
     periodSeconds: 10
     initialDelaySeconds: 30
-
-  # -- Readiness probe configuration for the Core MCP Server container
   readinessProbe:
     failureThreshold: 2
     httpGet:
@@ -1415,8 +669,6 @@ coreMcp:
       port: 8000
     periodSeconds: 10
     initialDelaySeconds: 10
-
-  # -- Startup probe configuration for the Core MCP Server container
   startupProbe:
     failureThreshold: 25
     httpGet:
@@ -1424,172 +676,77 @@ coreMcp:
       port: 8000
     initialDelaySeconds: 30
     periodSeconds: 10
-
-  # -- Additional raw environment variables injected into the Core MCP Server container.
-  #    DUPLO_HOST is automatically set from config.duploMasterUrl.
-  #    DUPLO_TOKEN and DUPLO_TENANT are omitted to support request-scoped authentication.
   extraEnv: []
-  # - name: LOG_LEVEL
-  #   value: "INFO"
-  # - name: DUPLO_MCP_TOOL_MODE
-  #   value: "compact"
-
-  # -- Annotations added to Core MCP Server pods
   podAnnotations: {}
-
-  # -- Pod-level security context for the Core MCP Server pod
   podSecurityContext: {}
-
-  # -- Container-level security context for the Core MCP Server container
   securityContext: {}
-
-  # -- nodeSelector for Core MCP Server pods (merged with global nodeSelector)
   nodeSelector: {}
-  # -- Tolerations for Core MCP Server pods
   tolerations: []
-  # -- Affinity rules for Core MCP Server pods
   affinity: {}
-
-# -----------------------------------------------------------------------------
-# Analytics Collector
-# Optional component that collects product snapshots and sends ingestions to
-# Duplo control plane.
-# -----------------------------------------------------------------------------
 collector:
-  # -- Enable the analytics collector deployment and bootstrap ConfigMap.
   enabled: false
-
   image:
-    # -- Collector container image repository
     repository: quay.io/duplocloud/duplo-analytics-collector
-    # -- Image tag
-    tag: v0.1.0
-    # -- Image pull policy
+    tag: dev-2a5bb79672c9632a4177e7965c97c6ea5bd0f961
     pullPolicy: IfNotPresent
-
-  # -- Init container configuration for MongoDB readiness check
   initContainer:
-    # -- Enable init container that waits for MongoDB to be ready
     enabled: true
     image:
-      # -- Official MongoDB image repository. Includes mongosh CLI used in readiness check.
       repository: mongo
-      # -- Pinned stable tag for reproducible installs.
       tag: 8.3.4
-      # -- Image pull policy
       pullPolicy: IfNotPresent
-    # -- Maximum number of attempts to connect to MongoDB
     maxAttempts: 30
-    # -- Delay in seconds between retry attempts
     retryDelaySeconds: 10
-    # -- CPU/memory resource requests and limits for init container
     resources: {}
-
-  # -- Number of collector pod replicas
   replicaCount: 1
-
-  # -- Collector control-plane base URL.
-  #    Use production default unless a development environment requires override.
   controlPlaneUrl: https://controlplane.prod-apps.duplocloud.net/
-
   product:
-    # -- Product identifier reported by collector.
     name: AiHelpdeskV2
-    # -- REQUIRED. Operator-provided unique app instance per cloud environment
-    #    and cloud identity (for example AWS account + IAM role).
-    instance: ""
+    instance: ''
     auth:
-      # -- Collector auth mode for product bootstrap.
       mode: duplo_jwt
-      # -- Collector auth audience for product bootstrap.
       audience: AiHelpDeskV2-app
-    # -- Product capability/features reported by collector.
     features:
-      - reporting
-
+    - reporting
   serviceAccount:
-    # -- Create a dedicated ServiceAccount for collector pod.
     create: true
-    # -- Override the auto-generated ServiceAccount name.
-    name: ""
-    # -- REQUIRED when collector.enabled=true. IAM role ARN bound by IRSA.
-    #    This is used as collector cloud identity proof for control-plane trust.
-    irsaRoleArn: ""
-    # -- Additional annotations merged onto the ServiceAccount.
-    #    Keep this for future non-AWS identity annotations.
+    name: ''
+    irsaRoleArn: ''
     annotations: {}
-
-  # -- CPU/memory resource requests and limits for collector container.
   resources: {}
-
-  # -- Additional raw environment variables injected into collector container.
   extraEnv: []
-
-  # -- Annotations added to collector pods.
   podAnnotations: {}
-
-  # -- Pod-level security context for collector pod.
   podSecurityContext: {}
-
-  # -- Container-level security context for collector container.
   securityContext: {}
-
-  # -- nodeSelector for collector pods (merged with global nodeSelector).
   nodeSelector: {}
-  # -- Tolerations for collector pods.
   tolerations: []
-  # -- Affinity rules for collector pods.
   affinity: {}
-
-  # -- Termination grace period for collector pods.
   terminationGracePeriodSeconds: 30
-
-# -----------------------------------------------------------------------------
-# Bedrock Model Subscription Job
-# Runs as a post-install/post-upgrade Helm hook Job to accept AWS Bedrock
-# model EULAs. Core application pods are NOT blocked — this Job runs after
-# all Deployments are created and pods have started spinning up.
-#
-# IRSA: Set serviceAccount.irsaRoleArn to the tenant role ARN produced by
-# Step 5a-policy in the install skill (arn:aws:iam::<ACCOUNT>:role/duploservices-<tenant>).
-# The duplo-helpdesk-policy attached in that step already includes the required
-# bedrock:* permissions — no separate IAM role is needed.
-# -----------------------------------------------------------------------------
 bedrockSubscription:
-  # -- Enable the Bedrock model subscription Job
   enabled: true
-
-  # -- List of Bedrock model IDs to accept EULA agreements for.
-  #    Add new model IDs here; no template changes required.
   models:
-    - "us.anthropic.claude-sonnet-4-6"
-    - "anthropic.claude-3-haiku-20240307-v1:0"
-    - "anthropic.claude-sonnet-4-5-20250929-v1:0"
-    - "anthropic.claude-haiku-4-5-20251001-v1:0"
-    - "anthropic.claude-opus-4-1-20250805-v1:0"
-    - "anthropic.claude-opus-4-20250514-v1:0"
-    - "anthropic.claude-sonnet-4-20250514-v1:0"
-    - "anthropic.claude-3-5-sonnet-20240620-v1:0"
-
+  - anthropic.claude-sonnet-5
+  - anthropic.claude-opus-5
+  - anthropic.claude-sonnet-4-6
+  - anthropic.claude-3-haiku-20240307-v1:0
+  - anthropic.claude-sonnet-4-5-20250929-v1:0
+  - anthropic.claude-haiku-4-5-20251001-v1:0
+  - anthropic.claude-opus-4-1-20250805-v1:0
+  - anthropic.claude-opus-4-20250514-v1:0
+  - anthropic.claude-sonnet-4-20250514-v1:0
+  - anthropic.claude-3-5-sonnet-20240620-v1:0
   image:
-    # -- Official AWS CLI image — no custom image required
     repository: amazon/aws-cli
     tag: latest
     pullPolicy: IfNotPresent
-
   serviceAccount:
-    # -- Create a dedicated ServiceAccount for the subscription Job
     create: true
-    # -- Override the auto-generated ServiceAccount name
-    name: "helpdesk-bedrock-subscription"
-    # -- IRSA role ARN. In INTEGRATED mode set this to the tenant role ARN from
-    #    Step 5a-policy: arn:aws:iam::<ACCOUNT_ID>:role/duploservices-<tenantName>
-    #    Leave empty to fall back to the node instance profile.
-    irsaRoleArn: ""
-    # -- Additional annotations merged onto the ServiceAccount
+    name: helpdesk-bedrock-subscription
+    irsaRoleArn: ''
     annotations: {}
-
-  # -- CPU/memory resource requests and limits for the subscription container
+  activeDeadlineSeconds: 300
+  awsConnectTimeoutSeconds: 10
+  awsReadTimeoutSeconds: 30
   resources:
     requests:
       cpu: 100m
@@ -1597,15 +754,7 @@ bedrockSubscription:
     limits:
       cpu: 500m
       memory: 256Mi
-
-  # -- Job retry limit before marking the Job as failed
   backoffLimit: 2
-
-  # -- Seconds after Job completion before Kubernetes auto-deletes it.
-  #    Set to 0 for immediate cleanup; omit the field to keep indefinitely.
   ttlSecondsAfterFinished: 3600
-
-  # -- nodeSelector for the Job pod (merged with global nodeSelector)
   nodeSelector: {}
-  # -- Tolerations for the Job pod
   tolerations: []

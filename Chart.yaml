@@ -1,8 +1,8 @@
 apiVersion: v2
 name: helpdesk
-description: AI Helpdesk application (backend + frontend + MongoDB)
+description: AI Helpdesk application (backend + frontend + MongoDB + ClickHouse)
 type: application
-version: 0.2.20
+version: 0.2.22
 appVersion: "0.1.13"
 
 dependencies:
@@ -10,6 +10,10 @@ dependencies:
     version: "15.x.x"
     repository: https://charts.bitnami.com/bitnami
     condition: mongodb.enabled
+  - name: clickhouse
+    version: "9.x.x"
+    repository: https://charts.bitnami.com/bitnami
+    condition: clickhouse.enabled
   - name: nfs-server-provisioner
     version: "1.x.x"
     repository: https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner/
