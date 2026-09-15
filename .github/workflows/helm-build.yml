@@ -192,6 +192,10 @@ jobs:
             echo "expected the clickhouse.nodeSelector guard to fail the audit-only render" >&2; exit 1
           fi
           grep -q 'clickhouse.nodeSelector must be set' <<<"$out" || { echo "wrong failure: $out" >&2; exit 1; }
+      # Renders individual templates and asserts on the result, so a values/template regression (e.g. the mongodump
+      # container silently reverting to the amd64-only Bitnami image) fails here instead of in a customer cluster.
+      - name: Template assertions
+        run: ./scripts/test-templates.sh
 
       # Packaged here purely to measure it. The release and dev-publish jobs package their own artifact from a fresh
       # checkout, so this copy is discarded with the runner.

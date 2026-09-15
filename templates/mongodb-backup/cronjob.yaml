@@ -74,8 +74,25 @@ spec:
           {{- end }}
           containers:
             - name: mongodump
+              {{- /*
+              mongodbBackup.image, when set, overrides the provider default above — it is
+              the multi-arch MongoDB Inc build by default, which is correct for BOTH
+              providers. The Bitnami tag the sub-chart pins is linux/amd64 only, and this
+              pod (unlike mongod) has no PVC anchoring it to a node, so on a mixed or
+              Graviton cluster it lands on arm64 and the pull fails. Unset fields fall back
+              to mongodb.image.*; `mongodbBackup.image: null` falls back to the provider
+              default ($backup.image) entirely.
+              */}}
+              {{- $backupImage := .Values.mongodbBackup.image | default dict }}
+              {{- if $backupImage }}
+              {{- $registry := $backupImage.registry | default .Values.mongodb.image.registry }}
+              {{- $repository := $backupImage.repository | default .Values.mongodb.image.repository }}
+              {{- $tag := $backupImage.tag | default .Values.mongodb.image.tag }}
+              image: {{ printf "%s/%s:%s" $registry $repository $tag | quote }}
+              {{- else }}
               image: {{ $backup.image | quote }}
-              imagePullPolicy: IfNotPresent
+              {{- end }}
+              imagePullPolicy: {{ $backupImage.pullPolicy | default "IfNotPresent" }}
               env:
                 - name: MONGODB_ROOT_USER
                   value: {{ .Values.mongodb.auth.rootUser | quote }}

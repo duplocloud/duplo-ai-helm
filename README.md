@@ -550,6 +550,12 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `clickhouse.resourcesPreset` | `medium` | Bitnami sizing preset. The sub-chart default `small` was sized for Audit Logs alone; Langfuse shares this node for all trace storage |
 | `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
 | `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
+| `mongodbBackup.enabled` | `true` | Chart-managed nightly `mongodump` CronJob |
+| `mongodbBackup.image.registry` | `quay.io` | Registry for the mongodump image. Falls back to `mongodb.image.registry` when unset |
+| `mongodbBackup.image.repository` | `duplocloud/mongodb` | Repository for the mongodump image. Falls back to `mongodb.image.repository` |
+| `mongodbBackup.image.tag` | `7.0.14` | Tag for the mongodump image — multi-arch, see [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes). Falls back to `mongodb.image.tag` |
+| `mongodbBackup.image.pullPolicy` | `IfNotPresent` | Pull policy for the mongodump container |
+| `mongodbBackup.nodeSelector` | `{}` | nodeSelector for the backup pod (merged with the global `nodeSelector`; this wins) |
 | `ingress.enabled` | `false` | Enable ingress |
 | `ingress.className` | `alb` | Ingress class (`alb` / `nginx` / `azure-application-gateway`) |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
@@ -707,4 +713,41 @@ mongodb:
   tolerations: *hdTolerations
 nfs-server:
   tolerations: *hdTolerations
+```
+
+## MongoDB backup on arm64 / Graviton nodes
+
+The Bitnami image the mongodb sub-chart runs (`mongodb.image`, `7.0.14-debian-12-r3`) is
+published for **linux/amd64 only**. mongod itself rarely notices — its PVC keeps it on one
+node — but the `mongodump` pod is recreated from scratch on every schedule and has no such
+anchor. On a mixed or Graviton cluster it eventually lands on an arm64 node and the pull
+fails:
+
+```
+Failed to pull image "quay.io/duplocloud/mongodb:7.0.14-debian-12-r3":
+  no match for platform in manifest: not found
+```
+
+DuploCloud surfaces that as the fault `Image '<image>' not found.`, which reads like a bad
+tag — the tag is fine, the architecture isn't. The Job stays `Active` and retries forever, so
+backups silently stop.
+
+The backup CronJob therefore has its **own** image, `mongodbBackup.image`, defaulting to the
+multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:7.0.14`, linux/amd64 +
+linux/arm64). It ships the same `mongodump` binary and takes the same flags, and the
+CronJob overrides the image entrypoint, so nothing else about the job changes.
+
+To pin the job back to the sub-chart image instead, unset the block:
+
+```yaml
+mongodbBackup:
+  image: null   # inherit mongodb.image
+```
+
+Pinning by node works too, and composes with the above:
+
+```yaml
+mongodbBackup:
+  nodeSelector:
+    kubernetes.io/arch: amd64
 ```
