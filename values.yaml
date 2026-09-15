@@ -525,28 +525,32 @@ mongodb:
 mongodbBackup:
   # -- Enable the chart-managed backup CronJob.
   enabled: true
-  # -- Cron schedule for the backup job (default: daily at midnight).
-  schedule: "0 0 * * *"
-  # -- How many failed job records to keep.
   # Image for the mongodump container. Deliberately NOT `mongodb.image`: that one is the
   # Bitnami build, published for linux/amd64 only, and this pod is the one that moves —
   # it has no PVC affinity holding it next to mongod, so on a mixed or Graviton cluster
   # it lands on an arm64 node and the pull fails with
   # "no match for platform in manifest: not found" (surfaced in DuploCloud as
   # "Image '...' not found."). This default is the multi-arch MongoDB Inc image
-  # (linux/amd64 + linux/arm64) and ships the same mongodump binary.
-  # Leave unset (`image: null`) to inherit `mongodb.image` instead.
+  # (linux/amd64 + linux/arm64) and ships the same mongodump binary, and it is correct
+  # for BOTH mongo providers (Bitnami and mongodb.selfHosted).
+  # Set `image: null` to inherit whichever image the enabled provider uses instead.
   #
   # Provenance: quay.io/duplocloud/mongodb:7.0.14 is a mirror of the Docker Official
   # `mongo:7.0.14` image (mongodb-org-tools installed on both arches, so mongodump is
   # present). Re-mirror with `crane copy --all docker.io/library/mongo:7.0.14 <ref>` if
   # the tag ever needs restoring.
   image:
+    # -- Registry for the mongodump image. Falls back to `mongodb.image.registry`.
     registry: quay.io
+    # -- Repository for the mongodump image. Falls back to `mongodb.image.repository`.
     repository: duplocloud/mongodb
+    # -- Tag for the mongodump image. Falls back to `mongodb.image.tag`.
     tag: "7.0.14"
+    # -- Image pull policy for the mongodump container.
     pullPolicy: IfNotPresent
-  schedule: 0 0 * * *
+  # -- Cron schedule for the backup job (default: daily at midnight).
+  schedule: "0 0 * * *"
+  # -- How many failed job records to keep.
   failedJobsHistoryLimit: 1
   # -- How many successful job records to keep.
   successfulJobsHistoryLimit: 2

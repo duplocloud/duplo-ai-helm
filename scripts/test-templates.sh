@@ -107,6 +107,33 @@ assert_uses "leaves the mongodb sub-chart image alone" "$MONGODB_IMAGE_PINNED" m
 assert_not_uses "does not leak the backup image into mongod" \
   "$BACKUP_IMAGE_DEFAULT" mongodb-default
 
+# mongodb.selfHosted (added later, PR #28) gives the backup container its own provider
+# default. mongodbBackup.image must still win there, and `image: null` must fall back to
+# THAT provider's image rather than to mongodb.image — otherwise enabling selfHosted
+# would silently re-pin the backup to whatever the Bitnami coords happen to be.
+SELF_HOSTED=(
+  --set mongodb.enabled=false
+  --set mongodb.selfHosted.enabled=true
+  # selfHosted templates `required` these, and that fires before anything we assert on.
+  --set mongodb.auth.rootUser=test-user
+  --set mongodb.auth.rootPassword=test-password
+)
+
+render selfhosted-default "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}"
+assert_images "selfHosted: still defaults to the multi-arch image" \
+  "$BACKUP_IMAGE_DEFAULT" selfhosted-default
+
+render selfhosted-override "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" --set mongodbBackup.image.tag=7.0.20
+assert_images "selfHosted: honours a mongodbBackup.image override" \
+  "quay.io/duplocloud/mongodb:7.0.20" selfhosted-override
+
+render selfhosted-inherit "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" \
+  --set mongodbBackup.image=null \
+  --set mongodb.selfHosted.image.repository=example.test/selfhosted-mongo \
+  --set mongodb.selfHosted.image.tag=9.9.9
+assert_images "selfHosted: image=null inherits the selfHosted provider image" \
+  "example.test/selfhosted-mongo:9.9.9" selfhosted-inherit
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1
