@@ -2154,6 +2154,7 @@ collector:
     # -- Product capability/features reported by collector.
     features:
       - reporting
+      - billing
 
   serviceAccount:
     # -- Create a dedicated ServiceAccount for collector pod.
