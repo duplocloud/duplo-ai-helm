@@ -432,8 +432,8 @@ duploAgent:
   securityContext:
     capabilities:
       add:
-        - SYS_ADMIN
-        - NET_ADMIN
+      - SYS_ADMIN
+      - NET_ADMIN
 
   # -- Docker-in-Docker sidecar. When enabled, runs a privileged `docker:dind`
   #    daemon in the agent pod so the agent/skills can execute `docker run ...`.
