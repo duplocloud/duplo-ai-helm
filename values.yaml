@@ -9,14 +9,12 @@ imagePullSecrets: []
 # -- Global nodeSelector applied to all pods. Per-component nodeSelector is merged on top (component wins).
 nodeSelector: {}
 
-# -- Global tolerations applied to all pods (including the mongodb, nfs-server-provisioner,
-#    and langfuse-stack sub-charts). Per-component tolerations are appended on top.
+# -- Global tolerations applied to all pods (including the mongodb and
+#    nfs-server-provisioner sub-charts). Per-component tolerations are appended on top.
 #    This list is the SINGLE SOURCE OF TRUTH: it carries the YAML anchor `&hdTolerations`
-#    that mongodb.tolerations, nfs-server.tolerations, clickhouse.tolerations, and every
-#    langfuse-stack.*.tolerations (langfuse, postgresql, redis, s3) alias below
-#    (sub-chart values are a separate namespace and are not inherited, so the alias is what
-#    keeps all of them in sync). Edit the toleration here and every pod — including every
-#    sub-chart — follows.
+#    that mongodb.tolerations and nfs-server.tolerations alias below (sub-chart values are
+#    a separate namespace and are not inherited, so the alias keeps all three in sync).
+#    Edit the toleration here and every pod — including the sub-charts — follows.
 tolerations: &hdTolerations
   - key: "dedicated"
     operator: "Equal"
@@ -252,15 +250,7 @@ config:
   mongoDbDatabaseName: duplo-ai-helpdesk
   # -- Comma-separated list of email addresses granted super-user privileges
   authSuperUsers: ""
-  # -- Comma-separated list of origins allowed by the CORS policy.
-  #
-  #    This is also the allowlist the backend validates OAuth callback origins against
-  #    (IsAllowedRedirectUri), not just a CORS header. Whenever langfuse-stack is enabled,
-  #    this MUST also include "https://<langfuseProxy.hostname>" — regardless of login
-  #    topology. The SSO proxy's bridge always completes the login at the proxy hostname
-  #    and always hits this app's own backend, never the portal's, so an unlisted origin
-  #    is refused with {"error":"redirect_uri is not registered"} in either topology
-  #    (observed live in the own-URL topology, 2026-08-18).
+  # -- Comma-separated list of origins allowed by the CORS policy
   authAllowedOrigins: ""
   # -- Public base URL of the frontend; used to construct OAuth redirect URIs
   authFrontendBaseUrl: ""
@@ -495,64 +485,28 @@ mongodbBackup:
 # config.auditClickHouseRetentionDays above) — there is no backup job for it here,
 # unlike mongodbBackup, since it's not the source of truth for anything.
 #
-# The mongodb sub-chart above pins its image to quay.io/duplocloud/mongodb
+# TODO: the mongodb sub-chart above pins its image to quay.io/duplocloud/mongodb
 # (mirrored off Bitnami's docker.io image — see "chore(mongodb): point image at
-# quay.io/duplocloud/mongodb"). ClickHouse is mirrored the same way below, for the
-# same pull-reliability reason that mirror fixed for MongoDB.
+# quay.io/duplocloud/mongodb"). This section still uses the upstream
+# docker.io/bitnami/clickhouse image by default; mirror it the same way before
+# relying on this in a real/shared deployment, to avoid the same pull-reliability
+# problem that mirror fixed for MongoDB.
 #
 # See: https://github.com/bitnami/charts/tree/main/bitnami/clickhouse
 # -----------------------------------------------------------------------------
 clickhouse:
-  # -- This Bitnami sub-chart version refuses to render (a template-side check in
-  #    its NOTES.txt, not a live registry check) unless the resolved image string
-  #    matches its own known bitnami/bitnamilegacy repository patterns. Our quay.io
-  #    mirror below trips that check, so it must be explicitly allowed. Scoped to
-  #    this sub-chart only (not a chart-wide `global:` key) -- postgresql/valkey/
-  #    minio under langfuse-stack are older-pinned versions that predate this
-  #    Bitnami feature and don't have the check at all.
-  global:
-    security:
-      allowInsecureImages: true
-  # -- Enable the Bitnami ClickHouse sub-chart. Defaults to false (opt-in). Enabling
-  #    this on an existing deployment without also setting clickhouse.auth.password
-  #    breaks `helm upgrade` (see clickHouseConnectionString in _helpers.tpl). Set to
-  #    false to use an external ClickHouse instance and provide
-  #    secrets.clickHouseConnectionString instead.
+  # -- Enable the Bitnami ClickHouse sub-chart. Defaults to false (opt-in): the
+  #    upstream docker.io/bitnami/clickhouse image isn't mirrored yet (see the TODO
+  #    above), and enabling this on an existing deployment without also setting
+  #    clickhouse.auth.password breaks `helm upgrade` (see clickHouseConnectionString
+  #    in _helpers.tpl). Set to false to use an external ClickHouse instance and
+  #    provide secrets.clickHouseConnectionString instead.
   enabled: false
-  image:
-    # -- Mirrored to quay.io/duplocloud/langfuse-clickhouse (multi-arch,
-    #    digest-verified against the source) -- same fix as quay.io/duplocloud/mongodb
-    #    above. The sub-chart's own default, docker.io/bitnami/clickhouse, is EMPTY:
-    #    Bitnami moved its free-tier images to the bitnamilegacy/ namespace in Aug
-    #    2025 and the bitnami/clickhouse repository now has zero tags (verified
-    #    against the Docker Hub API). Left at that default, the StatefulSet goes
-    #    ImagePullBackOff and everything depending on it (Audit Logs search, and
-    #    Langfuse's trace store when langfuse-stack is enabled) never comes up.
-    #    bitnamilegacy/ itself was a deliberate, time-boxed stopgap -- an archived
-    #    namespace that no longer receives security updates -- superseded by this
-    #    mirror. Tag is left at the sub-chart default so the two stay in lockstep
-    #    when the sub-chart is bumped; re-mirror before bumping the tag.
-    registry: quay.io
-    repository: duplocloud/langfuse-clickhouse
-  # -- nodeSelector for the ClickHouse pod. REQUIRED to match the tenant-pinned
-  #    top-level `nodeSelector` on a shared multi-tenant cluster -- the sub-chart
-  #    does not inherit it, so without this the pod floats free and can land on a
-  #    DIFFERENT tenant's network-isolated nodes, where nothing can reach it (this
-  #    exact failure has taken down a real Langfuse deployment). Enforced at render
-  #    time by the node-scheduling isolation check in templates/_helpers.tpl whenever
-  #    the top-level nodeSelector is non-empty.
-  nodeSelector: {}
   # -- Tolerations for the ClickHouse pod. Aliases the global `tolerations` anchor
   #    so it stays in sync (sub-chart values are a separate namespace and are not
   #    inherited). Override with an explicit list if this pod needs different
   #    tolerations.
   tolerations: *hdTolerations
-  # -- Bitnami sizing preset. The sub-chart default is "small" (750m / 768Mi limits),
-  #    which was sized for Audit Logs search alone. When langfuse-stack is enabled
-  #    this same single node also stores every trace, observation and score, and
-  #    ClickHouse is memory-hungry -- "small" OOMs under real trace volume. "medium"
-  #    doubles memory. Override with `resources` for anything beyond a preset.
-  resourcesPreset: medium
   # -- Single shard, single replica: this feature needs one queryable node, not a
   #    cluster. Keeping both at 1 also lets ClickHouse Keeper (inter-node
   #    coordination, only meaningful for multi-replica clusters) stay disabled below.
@@ -589,18 +543,6 @@ clickhouse:
     01-create-audit-database.sh: |
       #!/bin/bash
       clickhouse-client --user "$CLICKHOUSE_ADMIN_USER" --password "$CLICKHOUSE_ADMIN_PASSWORD" --query "CREATE DATABASE IF NOT EXISTS audit"
-    # Langfuse's own database on this shared instance. Langfuse runs its ClickHouse
-    # migrations with golang-migrate against `database=$CLICKHOUSE_DB` and never
-    # issues CREATE DATABASE itself (langfuse/packages/shared/clickhouse/scripts/
-    # up.sh), so the database must exist before the first langfuse-web/worker pod
-    # starts or migrations fail with ClickHouse error 81 (UNKNOWN_DATABASE) and the
-    # pods crash-loop. Unconditional because sub-chart values are plain data and
-    # cannot branch on langfuse-stack.enabled; when Langfuse is off this just
-    # leaves an empty, unused `langfuse` database behind -- harmless. The name
-    # must match langfuse-stack.clickhouse.database (guarded at render time).
-    02-create-langfuse-database.sh: |
-      #!/bin/bash
-      clickhouse-client --user "$CLICKHOUSE_ADMIN_USER" --password "$CLICKHOUSE_ADMIN_PASSWORD" --query "CREATE DATABASE IF NOT EXISTS langfuse"
   persistence:
     # -- Enable persistent storage for ClickHouse data
     enabled: true
@@ -661,496 +603,6 @@ xterm:
 
     # -- CPU/memory resource requests and limits for the SSO proxy sidecar
     resources: {}
-
-# -----------------------------------------------------------------------------
-# Langfuse (LLM observability) -- upstream chart, pulled in as a dependency.
-#
-# Aliased to `langfuse-stack` (see Chart.yaml) because the upstream chart has its
-# own top-level `langfuse:` key; the alias keeps app settings readable as
-# `langfuse-stack.langfuse.*` and datastores as `langfuse-stack.postgresql.*`.
-#
-# Langfuse is always fronted by the langfuseProxy component below -- the single
-# `langfuse-stack.enabled` flag turns on both. Langfuse cannot trust a reverse
-# proxy's identity headers, so the proxy signs everyone into one shared Langfuse
-# account; access control is enforced entirely at the proxy.
-#
-# NOTE: subchart values are plain data -- Helm never runs the template engine
-# over them. Secrets therefore cannot be generated inline here (a `{{ ... }}`
-# would be passed through verbatim as a literal string). Instead every secret is
-# referenced from the `langfuse-secrets` Secret, which the parent chart
-# generates in templates/langfuse-proxy/langfuse-secrets.yaml.
-# -----------------------------------------------------------------------------
-langfuse-stack:
-  # -- Enable Langfuse and its SSO auth proxy. Requires langfuseProxy.hostname
-  #    and langfuse-stack.langfuse.nextauth.url to point at the same host.
-  enabled: false
-
-  langfuse:
-    # -- Salt for hashing API keys. Generated into the langfuse-secrets Secret.
-    salt:
-      secretKeyRef:
-        name: langfuse-secrets
-        key: salt
-    # -- Key used to encrypt sensitive data at rest. Generated into langfuse-secrets.
-    encryptionKey:
-      secretKeyRef:
-        name: langfuse-secrets
-        key: encryptionKey
-
-    nextauth:
-      # -- Canonical public URL of Langfuse. MUST equal https://<langfuseProxy.hostname>,
-      #    because users always reach Langfuse through the proxy -- a mismatch breaks the
-      #    NextAuth callback and produces a login loop. Enforced by validateRequired.
-      url: ""
-      # -- Secret used to sign NextAuth JWTs. Generated into langfuse-secrets.
-      secret:
-        secretKeyRef:
-          name: langfuse-secrets
-          key: nextauthSecret
-
-    features:
-      # -- Disable public sign-up. Access is granted solely through the SSO proxy.
-      signUpDisabled: true
-
-    # -- SESSION LIFETIME INVARIANT -- read before lowering AUTH_SESSION_MAX_AGE.
-    #    The Langfuse session and the proxy session expire independently. If the
-    #    Langfuse one lapses while the proxy session is still valid, the proxy lets
-    #    the request through and Langfuse serves its own sign-in page -- a dead end,
-    #    since the shared account's password is never exposed to the user. There is
-    #    no automatic recovery; they must close the browser or clear the proxy
-    #    cookie to re-trigger the SSO flow that re-runs the post-login hook.
-    #
-    #    Unreachable with defaults: AUTH_SESSION_MAX_AGE is 43200 minutes (30 days)
-    #    and is refreshed every 5 minutes by the front-end, while the proxy session
-    #    is a browser-session cookie on the pod filesystem -- so the proxy session
-    #    always dies first, which is the handled direction.
-    #
-    #    Setting AUTH_SESSION_MAX_AGE short inverts that ordering and makes the dead
-    #    end reachable. Do not, until the proxy can recover: intercept the app's
-    #    sign-in path and re-run the post-login hook, with a loop guard for when the
-    #    hook genuinely cannot succeed (deleted account, rotated password).
-
-    # -- Headless initialisation of the shared org/project/user that the SSO proxy
-    #    signs everyone into. The password is read from the chart-managed
-    #    langfuse-secrets Secret (see templates/langfuse-proxy/langfuse-secrets.yaml).
-    #    The `&langfuseInit*` anchors are aliased by langfuseProxy.sharedAccount below
-    #    so the two cannot drift; validateRequired re-checks the email at render time
-    #    in case only one side is overridden by a -f values file.
-    additionalEnv:
-      - name: LANGFUSE_INIT_ORG_ID
-        value: &langfuseInitOrgId "duplo"
-      - name: LANGFUSE_INIT_ORG_NAME
-        value: &langfuseInitOrgName "DuploCloud"
-      - name: LANGFUSE_INIT_PROJECT_ID
-        value: &langfuseInitProjectId "default"
-      - name: LANGFUSE_INIT_PROJECT_NAME
-        value: &langfuseInitProjectName "Default"
-      - name: LANGFUSE_INIT_USER_EMAIL
-        value: &langfuseInitUserEmail "sso-shared@duplocloud.net"
-      - name: LANGFUSE_INIT_USER_NAME
-        value: &langfuseInitUserName "Duplo SSO"
-      - name: LANGFUSE_INIT_USER_PASSWORD
-        valueFrom:
-          secretKeyRef:
-            name: langfuse-secrets
-            key: sharedAccountPassword
-      # -- Project API key pair, headlessly created in LANGFUSE_INIT_PROJECT_ID
-      #    on first start. Consumed by duplo-agent (templates/duplo-agent/deployment.yaml)
-      #    as LANGFUSE_PUBLIC_KEY/LANGFUSE_SECRET_KEY -- see langfuse-secrets.yaml
-      #    for how the pair itself is generated and kept stable across upgrades.
-      - name: LANGFUSE_INIT_PROJECT_PUBLIC_KEY
-        valueFrom:
-          secretKeyRef:
-            name: langfuse-secrets
-            key: agentApiKeyPublic
-      - name: LANGFUSE_INIT_PROJECT_SECRET_KEY
-        valueFrom:
-          secretKeyRef:
-            name: langfuse-secrets
-            key: agentApiKeySecret
-
-    # -- nodeSelector for langfuse web/worker pods. REQUIRED to match the
-    #    tenant-pinned top-level `nodeSelector` on a shared cluster -- see the
-    #    node-scheduling isolation check in templates/_helpers.tpl.
-    nodeSelector: {}
-    # -- Tolerations for langfuse web/worker pods
-    tolerations: *hdTolerations
-
-    image:
-      # -- The upstream chart defaults to Always, so every pod restart re-pulls
-      #    from Docker Hub -- the pull-reliability problem this repo already hit
-      #    hard enough to mirror MongoDB (and see clickhouse.image above). The
-      #    langfuse/langfuse and langfuse/langfuse-worker tags are exact versions,
-      #    not floating, so IfNotPresent loses nothing. Both web.image.repository
-      #    and worker.image.repository below are mirrored to quay.io/duplocloud.
-      #    This pullPolicy is a fallback for both web and worker, whose own
-      #    image.pullPolicy defaults to this value.
-      pullPolicy: IfNotPresent
-
-    # -- The upstream chart ships web and worker with `resources: {}`, which puts
-    #    both in BestEffort QoS -- first to be evicted under any node pressure, on
-    #    the same tenant nodes that run the backend and agent. Requests are what
-    #    make them Burstable; the limits keep a runaway from starving neighbours.
-    #    Sized for a single tenant's trace volume; scale up with traffic.
-    web:
-      # -- Mirrored to quay.io/duplocloud/langfuse (multi-arch, digest-verified
-      #    against langfuse/langfuse:3.205.1). No `registry` field on this image
-      #    block (unlike the Bitnami sub-charts above) -- the vendored chart
-      #    concatenates repository+tag directly, so this must be the full path
-      #    including the registry host.
-      image:
-        repository: quay.io/duplocloud/langfuse
-      resources:
-        requests:
-          cpu: 250m
-          memory: 512Mi
-        limits:
-          cpu: "1"
-          memory: 1Gi
-    worker:
-      # -- Mirrored to quay.io/duplocloud/langfuse-worker (multi-arch, digest-
-      #    verified against langfuse/langfuse-worker:3.205.1). No `registry` field
-      #    on this image block (unlike the Bitnami sub-charts above) -- the
-      #    vendored chart concatenates repository+tag directly, so this must be
-      #    the full path including the registry host.
-      image:
-        repository: quay.io/duplocloud/langfuse-worker
-      # -- The worker does the ingestion, batching and ClickHouse writes, so it
-      #    is the memory-heavier of the two.
-      resources:
-        requests:
-          cpu: 250m
-          memory: 768Mi
-        limits:
-          cpu: "1"
-          memory: 1536Mi
-
-  postgresql:
-    # -- Deploy the bundled PostgreSQL. Set false to use an external database.
-    deploy: true
-    # -- The upstream langfuse chart's own postgresql-secret.yaml template points
-    #    DATABASE_URL at `{{ include "langfuse.fullname" . }}-postgresql`, i.e. it
-    #    assumes the postgresql *subchart's* Service name is prefixed with the
-    #    parent langfuse release name. Bitnami subcharts don't do that -- they name
-    #    their Service `<Release.Name>-postgresql`, dropping the intermediate
-    #    "langfuse-stack" alias segment entirely. Values files can't reference
-    #    `.Release.Name` (Helm never templates them), so this is pinned to the
-    #    literal name produced when this chart is installed as release "helpdesk"
-    #    -- the convention this skill's automation assumes everywhere (see
-    #    modules/deploy-helm.md, modules/helpdesk-iam-roles.md). A release under any
-    #    other name would need this value updated to match.
-    fullnameOverride: helpdesk-langfuse-stack-postgresql
-    # -- The vendored Langfuse chart's own values.yaml already overrides this
-    #    sub-chart's default (docker.io/bitnami/postgresql, which is empty -- same
-    #    Bitnami namespace move as clickhouse.image above) to bitnamilegacy/postgresql.
-    #    That works, but bitnamilegacy is still an archived, no-longer-updated
-    #    namespace -- mirrored here to quay.io/duplocloud/langfuse-postgresql
-    #    (multi-arch, digest-verified) for the same reason clickhouse and mongodb are.
-    image:
-      registry: quay.io
-      repository: duplocloud/langfuse-postgresql
-    auth:
-      # -- Password sourced from the chart-managed langfuse-secrets Secret
-      existingSecret: langfuse-secrets
-      secretKeys:
-        userPasswordKey: postgresPassword
-    primary:
-      networkPolicy:
-        # -- Bundled NetworkPolicies disabled; cluster network policy is managed externally
-        enabled: false
-      # -- nodeSelector for the PostgreSQL pod. REQUIRED to match the
-      #    tenant-pinned top-level `nodeSelector` on a shared cluster -- see
-      #    the node-scheduling isolation check in templates/_helpers.tpl.
-      nodeSelector: {}
-      # -- Tolerations for the PostgreSQL pod
-      tolerations: *hdTolerations
-
-  clickhouse:
-    # -- Langfuse ALWAYS uses the chart's shared ClickHouse instance (the top-level
-    #    `clickhouse:` block, added by the Audit Logs feature). It never bundles one
-    #    of its own: `deploy` must stay false, and `clickhouse.enabled=true` (plus
-    #    `clickhouse.auth.password`) is required -- both enforced at render time by
-    #    validateRequired in templates/_helpers.tpl. deploy=true fails the render
-    #    rather than half-working, because `host` below is pinned to the shared
-    #    Service and the Langfuse chart resolves `host` before `deploy`: a bundled
-    #    instance would be deployed but nothing would ever connect to it. (The
-    #    vendored chart, 1.5.38-duplocloud.1, no longer even ships that bundled
-    #    ClickHouse subchart -- it was removed to reclaim release-Secret budget --
-    #    so deploy=true is rejected purely by validateRequired's own message.)
-    #
-    #    Why shared rather than bundled: the bundled option needed a single-node
-    #    ClickHouse plus a ZooKeeper. ZooKeeper could not simply be dropped -- per
-    #    Langfuse's own community (github.com/orgs/langfuse/discussions/8881) that
-    #    also requires CLICKHOUSE_CLUSTER_ENABLED=false and was called out as an
-    #    unsupported workaround, unverified against this chart's trace-ingestion
-    #    path. Sharing the Audit Logs feature's instance (single node, no Keeper or
-    #    ZooKeeper either) resolves it without the workaround: one ClickHouse, zero
-    #    coordination services, verified end to end against this chart's actual
-    #    ingestion path.
-    deploy: false
-    # -- Service name of the shared ClickHouse instance: the top-level clickhouse
-    #    sub-chart's unaliased fullname, i.e. "<release>-clickhouse". Pinned to
-    #    release "helpdesk" because values.yaml cannot reference .Release.Name;
-    #    validateRequired fails the render if the actual release name differs.
-    host: helpdesk-clickhouse
-    httpPort: 8123
-    nativePort: 9000
-    # -- Separate database from the Audit Logs feature's own "audit" database on
-    #    the same shared instance -- keeps their tables and migrations from
-    #    colliding. Langfuse's migrations never CREATE DATABASE (they run
-    #    golang-migrate against `database=$CLICKHOUSE_DB`), so this database is
-    #    pre-created by clickhouse.startdbScripts/02-create-langfuse-database.sh
-    #    above; the two names are guarded to match at render time. Without that
-    #    script a fresh install fails with ClickHouse error 81 (UNKNOWN_DATABASE).
-    database: langfuse
-    # -- The shared instance has no cluster/Keeper of its own (single node) --
-    #    required to be false, or Langfuse issues `ON CLUSTER` DDL the server has
-    #    no cluster definition to resolve, and migrations fail.
-    clusterEnabled: false
-    auth:
-      # -- Reuses the shared instance's own admin user/secret (created by the
-      #    top-level clickhouse sub-chart) rather than provisioning a second,
-      #    duplicated credential. `username` must equal clickhouse.auth.username and
-      #    `existingSecret` must be "<release>-clickhouse" -- the Audit Logs
-      #    connection string follows those values and Langfuse must too; both are
-      #    guarded at render time so a drift fails the render, not the pod.
-      username: audit
-      existingSecret: helpdesk-clickhouse
-      existingSecretKey: admin-password
-
-  redis:
-    # -- Deploy the bundled Valkey/Redis. Set false to use an external instance.
-    deploy: true
-    # -- Same naming mismatch as postgresql.fullnameOverride above: the upstream
-    #    langfuse chart's `langfuse.redis.hostname` helper expects
-    #    `{{ include "langfuse.fullname" . }}-redis-primary`, but without this
-    #    override the redis (valkey) subchart names its own Service
-    #    `<Release.Name>-redis-primary`, dropping the "langfuse-stack" alias
-    #    segment. Pinned to release "helpdesk"; the "-primary" suffix is appended
-    #    by the subchart itself, so it is omitted here.
-    fullnameOverride: helpdesk-langfuse-stack-redis
-    # -- Same bitnamilegacy situation as postgresql.image above -- mirrored here to
-    #    quay.io/duplocloud/langfuse-valkey (multi-arch, digest-verified).
-    image:
-      registry: quay.io
-      repository: duplocloud/langfuse-valkey
-    auth:
-      # -- Password sourced from the chart-managed langfuse-secrets Secret
-      existingSecret: langfuse-secrets
-      existingSecretPasswordKey: redisPassword
-    networkPolicy:
-      # -- Bundled NetworkPolicies disabled; cluster network policy is managed externally
-      enabled: false
-    primary:
-      # -- nodeSelector for the Redis primary pod. REQUIRED to match the
-      #    tenant-pinned top-level `nodeSelector` on a shared cluster -- see
-      #    the node-scheduling isolation check in templates/_helpers.tpl.
-      nodeSelector: {}
-      # -- Tolerations for the Redis primary pod
-      tolerations: *hdTolerations
-
-  s3:
-    # -- Deploy the bundled MinIO. Set false to use real S3/GCS.
-    deploy: true
-    # -- Same naming mismatch as postgresql.fullnameOverride above: the upstream
-    #    langfuse chart's `langfuse.s3.endpoint` helper expects
-    #    `{{ include "langfuse.fullname" . }}-s3`, but without this override the
-    #    minio subchart names its own Service `<Release.Name>-s3`, dropping the
-    #    "langfuse-stack" alias segment. Pinned to release "helpdesk".
-    fullnameOverride: helpdesk-langfuse-stack-s3
-    # -- Same bitnamilegacy situation as postgresql.image above -- mirrored here to
-    #    quay.io/duplocloud/langfuse-minio (multi-arch, digest-verified).
-    image:
-      registry: quay.io
-      repository: duplocloud/langfuse-minio
-    auth:
-      # -- Root credentials sourced from the chart-managed langfuse-secrets Secret.
-      #    Both keys are required: without rootUserSecretKey, the Langfuse app
-      #    (not the MinIO subchart) falls back to the literal access key "minio"
-      #    for LANGFUSE_S3_*_ACCESS_KEY_ID, which doesn't match the actual MinIO
-      #    root user (langfuse-secrets' "root-user" key, "helpdesk-langfuse-s3").
-      #    Confirmed live: every trace-create call fails 500 with InvalidAccessKeyId
-      #    and aborts ingestion entirely until this is set.
-      existingSecret: langfuse-secrets
-      rootUserSecretKey: root-user
-      rootPasswordSecretKey: s3RootPassword
-    networkPolicy:
-      # -- Bundled NetworkPolicies disabled; cluster network policy is managed externally
-      enabled: false
-    # -- nodeSelector for the MinIO pod. REQUIRED to match the tenant-pinned
-    #    top-level `nodeSelector` on a shared cluster -- see the
-    #    node-scheduling isolation check in templates/_helpers.tpl.
-    nodeSelector: {}
-    # -- Tolerations for the MinIO pod
-    tolerations: *hdTolerations
-
-# -----------------------------------------------------------------------------
-# Langfuse SSO auth proxy (first-party)
-#
-# Sits in front of langfuse-web. Authenticates the user against helpdesk-backend
-# (Google OIDC), then silently signs the browser into the shared Langfuse account.
-# Gated on langfuse-stack.enabled -- there is deliberately no separate toggle,
-# since an unproxied Langfuse would be publicly reachable with no auth.
-#
-# Kept as a sibling key rather than nested under langfuse-stack: everything under
-# that key is handed verbatim to the upstream subchart, so our own settings stay
-# out of its namespace and cannot collide with future upstream keys.
-# -----------------------------------------------------------------------------
-langfuseProxy:
-  # -- Public hostname for host-based ingress routing to Langfuse (through this proxy).
-  #    Required when langfuse-stack.enabled is true.
-  hostname: ""
-
-  # -- Number of proxy pod replicas
-  replicaCount: 1
-
-  image:
-    # -- SSO proxy container image repository
-    repository: quay.io/duplocloud/duplo-ai-sso-proxy
-    # -- SSO proxy image tag. v0.0.16 fails to embed Langfuse in an iframe: Google's
-    #    OAuth challenge for an unauthenticated visitor renders interactively inside
-    #    the frame, which Google refuses (NS_ERROR_XFO_VIOLATION / accounts.google.com
-    #    anti-clickjacking). Confirmed working as of this tag against a live install.
-    #    TODO(PR #58 finding I9): this is a feature-branch commit tag, not a numbered
-    #    release -- fragile (branch tags get GC'd) and lacks release provenance for the
-    #    image enforcing ALLOWED_ROLES, the access control in front of Langfuse (I14).
-    #    A real release cutting this fix is open at
-    #    https://github.com/duplocloud-internal/duplo-infra/pull/269 -- update this tag
-    #    to that release's version once it merges.
-    tag: duploai-2641-42479232453c3cfa9a21742abbf0836311bba9fe
-    # -- Image pull policy
-    pullPolicy: IfNotPresent
-
-  service:
-    # -- Service type for the proxy
-    type: ClusterIP
-    # -- Service port
-    port: 80
-    # -- Container port the proxy's nginx listens on
-    targetPort: 80
-
-  # -- Override for PORTAL_HOST env var. Defaults to config.authFrontendBaseUrl if empty.
-  #
-  #    Set this to the Core Platform Portal URL **only when Helpdesk logins actually go
-  #    through the Duplo portal front door** (config.aiStudioIsMasterDisabled=false).
-  #    Deploying via DuploCloud does NOT by itself mean that — a tenant can be
-  #    DuploCloud-provisioned while keeping its own Helpdesk login URL
-  #    (aiStudioIsMasterDisabled=true), and then this MUST stay empty so it falls back
-  #    to config.authFrontendBaseUrl (the app's own URL).
-  #
-  #    Getting this wrong breaks two things at once, because PORTAL_HOST feeds both the
-  #    proxy's login redirect and (via frameAncestors below) the CSP baked into the nginx
-  #    ConfigMap at render time:
-  #      * nginx 302s users to <portal>/api/Account/ExternalLogin, which returns HTTP 401
-  #        when that portal is not this tenant's auth path
-  #      * frame-ancestors names the portal instead of the app, so the in-app
-  #        Observability -> LangFuse iframe is blocked by CSP
-  #    Both observed live on the saurav-lang tenant, 2026-08-18.
-  portalHost: ""
-
-  # -- URL the proxy forwards authenticated requests to. Defaults to the bundled
-  #    langfuse-web Service ("http://<release>-langfuse-stack-web:3000"). Override
-  #    only if the subchart's generated name differs (e.g. an unusual release name)
-  #    or when pointing at an externally hosted Langfuse.
-  backendUrl: ""
-
-  # -- Expose Langfuse's /api/public/* on the public hostname WITHOUT the SSO
-  #    gate (the SDK authenticates with a Basic-Auth key pair, not a browser
-  #    session, so it cannot pass auth_request). Off by default because nothing
-  #    in this chart needs it: duplo-agent sends its traces to langfuse-web's
-  #    ClusterIP Service directly (templates/duplo-agent/deployment.yaml) and
-  #    never goes through this hostname. Enabling it puts Langfuse's entire
-  #    /api/public/* surface on the internet: /health and /ready disclose the
-  #    exact Langfuse version and a database-reachability oracle to anonymous
-  #    callers, and the key-authenticated part is the full READ API (traces,
-  #    observations, sessions, prompts), so a leaked secret key exposes every
-  #    LLM trace from the internet with no rate limit in front of the key check.
-  #    Turn on only for a deliberate external integration that must ingest via
-  #    the public hostname.
-  exposePublicApi: false
-
-  # -- Shared Langfuse account the proxy signs users into. Langfuse cannot accept a
-  #    proxy-asserted identity, so all authorised users share this one account and
-  #    activity inside Langfuse is not attributable to individuals.
-  #
-  #    These alias the anchors defined in langfuse-stack.langfuse.additionalEnv above,
-  #    so the account the proxy logs into is by construction the account Langfuse
-  #    seeds. If you override either side with a -f file, override BOTH -- Helm
-  #    overrides replace values outright and do not carry the YAML anchor across.
-  sharedAccount:
-    # -- Email address of the shared Langfuse account
-    email: *langfuseInitUserEmail
-    # -- Display name of the shared account
-    name: *langfuseInitUserName
-    # -- Organization id seeded on first start
-    orgId: *langfuseInitOrgId
-    # -- Organization display name
-    orgName: *langfuseInitOrgName
-    # -- Project id seeded on first start
-    projectId: *langfuseInitProjectId
-    # -- Project display name
-    projectName: *langfuseInitProjectName
-
-  # -- Allow the helpdesk UI to embed Langfuse in an iframe (Observability →
-  #    LangFuse). Langfuse blocks all framing with `X-Frame-Options: SAMEORIGIN`
-  #    and `frame-ancestors 'none'`, and exposes no setting to change either, so
-  #    the proxy strips both and re-emits Langfuse's own CSP with only
-  #    `frame-ancestors` narrowed to the embedding origin.
-  #
-  #    This is a deliberate, scoped relaxation of Langfuse's clickjacking
-  #    protection: from "no embedder" to "exactly one trusted embedder". All of
-  #    Langfuse's other CSP directives (script-src, object-src, ...) are
-  #    preserved. Set enabled=false to leave Langfuse's headers untouched, which
-  #    leaves the in-app Observability page unable to render.
-  embedding:
-    # -- Strip Langfuse's framing headers so the helpdesk can embed it
-    enabled: true
-    # -- Origin allowed to frame Langfuse. Defaults to langfuseProxy.portalHost,
-    #    then config.authFrontendBaseUrl. Set explicitly only if the helpdesk is
-    #    served from a different origin than the portal URL.
-    frameAncestors: ""
-
-  # -- CPU/memory resource requests and limits for the proxy
-  resources: {}
-
-  # -- Liveness probe for the proxy container
-  livenessProbe:
-    httpGet:
-      path: /health
-      port: 80
-    initialDelaySeconds: 10
-    periodSeconds: 10
-    failureThreshold: 3
-  # -- Readiness probe for the proxy container
-  readinessProbe:
-    httpGet:
-      path: /health
-      port: 80
-    initialDelaySeconds: 5
-    periodSeconds: 10
-    failureThreshold: 3
-
-  # -- Additional environment variables for the proxy container. Defaults to
-  #    restricting proxy/Langfuse access to DuploCloud "Administrator"-role users
-  #    only, via ALLOWED_ROLES. Without this, the SSO proxy's own default
-  #    (duplo-sso-helpdesk/flask-app/server.py) is "Administrator;User" -- i.e.
-  #    any authenticated Duplo user, not just admins. Value is semicolon-separated
-  #    if more than one role should be allowed.
-  extraEnv:
-    - name: ALLOWED_ROLES
-      value: "Administrator"
-  # -- Extra annotations for proxy pods
-  podAnnotations: {}
-  # -- Pod-level security context
-  podSecurityContext: {}
-  # -- Container-level security context
-  securityContext: {}
-  # -- nodeSelector for proxy pods (merged with global nodeSelector)
-  nodeSelector: {}
-  # -- Tolerations for proxy pods
-  tolerations: []
-  # -- Affinity rules for proxy pods
-  affinity: {}
 
 # -----------------------------------------------------------------------------
 # Ingress

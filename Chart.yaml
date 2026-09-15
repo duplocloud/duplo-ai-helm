@@ -19,34 +19,3 @@ dependencies:
     repository: https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner/
     condition: nfs-server.enabled
     alias: nfs-server
-  # Aliased to langfuse-stack because the upstream chart has its own top-level
-  # `langfuse:` key -- without the alias every setting would read
-  # `langfuse.langfuse.*`. The alias must stay lowercase: Helm feeds it into the
-  # subchart's resource names, and an uppercase letter yields names the
-  # Kubernetes API rejects (RFC 1123).
-  #
-  # Points at our own quay.io mirror, not the upstream langfuse-k8s repo: the
-  # upstream 1.5.38 bundles a clickhouse + nested zookeeper subchart (~790KB
-  # unpacked) that this chart never renders -- langfuse-stack.clickhouse.deploy
-  # is unconditionally rejected by validateRequired, since Langfuse always uses
-  # the parent chart's shared ClickHouse instance instead. 1.5.38-duplocloud.1
-  # is that same upstream release with only the dead clickhouse dependency
-  # removed from its Chart.yaml; nothing else changed. See PR #58 review
-  # finding I6. Chart name in Chart.yaml is unchanged ("langfuse"), so it
-  # shares the quay.io/duplocloud/langfuse repo with the mirrored Langfuse
-  # application container image -- different tags, no collision (though
-  # image-scanning/GC tooling pointed at that repo will find a Helm chart
-  # under an image-style tag and may report oddly; a separate langfuse-chart
-  # repo would be tidier if one is ever created).
-  #
-  # KEEP THIS VERSION EXACT-PINNED. A hyphenated suffix is a semver
-  # PRERELEASE, so "1.5.38-duplocloud.1" sorts BELOW upstream "1.5.38": a
-  # loosened constraint such as ">=1.5.38" or "~1.5.38" would exclude this
-  # chart and silently resolve to something else. Chart.lock records this
-  # exact version (its digest covers the dependency block, not the fetched
-  # artifact, so a re-pushed tag would not be detected); do not widen this.
-  - name: langfuse
-    version: "1.5.38-duplocloud.1"
-    repository: "oci://quay.io/duplocloud"
-    condition: langfuse-stack.enabled
-    alias: langfuse-stack
