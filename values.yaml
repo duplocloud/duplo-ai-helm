@@ -238,6 +238,11 @@ xterm:
   enabled: true
   hostname: ''
   replicaCount: 1
+  service:
+    # -- Kubernetes Service type for xterm
+    type: ClusterIP
+    # -- Service port exposed to other cluster services
+    port: 80
   image:
     repository: quay.io/duplocloud/duplo-xterm
     tag: dev-0.1.2-6cdf181
@@ -429,6 +434,44 @@ duploAgent:
       add:
       - SYS_ADMIN
       - NET_ADMIN
+
+  # -- Docker-in-Docker sidecar. When enabled, runs a privileged `docker:dind`
+  #    daemon in the agent pod so the agent/skills can execute `docker run ...`.
+  #    The chart injects DOCKER_HOST and CCA_ENABLE_DOCKER=true into the agent
+  #    container; the agent only treats `docker` as available when CCA_ENABLE_DOCKER
+  #    is truthy, so the two can be decoupled via extraEnv.
+  #    Requires the duplo-agent image to ship the `docker` CLI, and the cluster's
+  #    PodSecurity to permit privileged containers in this namespace.
+  dind:
+    # -- Enable the Docker-in-Docker sidecar
+    enabled: false
+    image:
+      # -- DinD container image repository
+      repository: docker
+      # -- DinD image tag
+      tag: "27-dind"
+      # -- Image pull policy
+      pullPolicy: IfNotPresent
+    # -- TCP port dockerd listens on (pod-localhost only; never exposed via a Service)
+    port: 2375
+    # -- CPU/memory for the dind sidecar (added on top of the agent container's).
+    #    Requests are kept minimal so the pod still fits the tenant nodes (scheduling
+    #    is based on requests); limits stay modest so a `docker run` can still burst.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+    storage:
+      # -- Node-local emptyDir size for /var/lib/docker (image/layer store).
+      #    NOT the EFS PVC — overlay2 cannot run on NFS.
+      sizeLimit: 20Gi
+    # -- Extra flags appended to dockerd
+    extraArgs: []
+
+  # -- Additional raw environment variables injected into the DuploAgent container
   extraEnv: []
   nodeSelector: {}
   tolerations: []

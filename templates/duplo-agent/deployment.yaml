@@ -74,6 +74,12 @@ spec:
             {{- with .Values.duploAgent.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            {{- if .Values.duploAgent.dind.enabled }}
+            - name: DOCKER_HOST
+              value: "tcp://127.0.0.1:{{ .Values.duploAgent.dind.port }}"
+            - name: CCA_ENABLE_DOCKER
+              value: "true"
+            {{- end }}
           {{- if .Values.duploAgent.persistence.enabled }}
           volumeMounts:
             {{- if .Values.duploAgent.persistence.volumeMounts }}
@@ -86,11 +92,67 @@ spec:
               {{- end }}
             {{- end }}
           {{- end }}
-      {{- if .Values.duploAgent.persistence.enabled }}
+        {{- if .Values.duploAgent.dind.enabled }}
+        # Docker-in-Docker daemon. Mirrors the agent's efs volumeMounts so `docker run -v`
+        # bind-mount paths resolve daemon-side; /var/lib/docker stays on a node-local
+        # emptyDir because overlay2 cannot run on the EFS/NFS PVC.
+        - name: dind
+          image: "{{ .Values.duploAgent.dind.image.repository }}:{{ .Values.duploAgent.dind.image.tag }}"
+          imagePullPolicy: {{ .Values.duploAgent.dind.image.pullPolicy }}
+          securityContext:
+            privileged: true
+          # Bypass the dind image entrypoint: with TLS off it force-binds
+          # tcp://0.0.0.0:2375 (an unauthenticated root daemon on the pod IP, reachable
+          # from other pods) and ignores any --host we pass, causing a bind conflict.
+          # Run dockerd directly bound to loopback only — reachable by the agent
+          # container via the shared pod network namespace, never from other pods.
+          # modprobe replicates the entrypoint's kernel-module loading; --tls=false
+          # suppresses the insecure-bind startup slowdown.
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              modprobe ip_tables || true
+              modprobe ip6_tables || true
+              modprobe nf_tables || true
+              modprobe overlay || true
+              exec dockerd --host=tcp://127.0.0.1:{{ .Values.duploAgent.dind.port }} --tls=false {{ join " " .Values.duploAgent.dind.extraArgs }}
+          env:
+            - name: DOCKER_HOST
+              value: "tcp://127.0.0.1:{{ .Values.duploAgent.dind.port }}"
+          resources:
+            {{- toYaml .Values.duploAgent.dind.resources | nindent 12 }}
+          readinessProbe:
+            exec:
+              command: ["docker", "info"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: dind-storage
+              mountPath: /var/lib/docker
+            {{- if .Values.duploAgent.persistence.enabled }}
+            {{- if .Values.duploAgent.persistence.volumeMounts }}
+            {{- toYaml .Values.duploAgent.persistence.volumeMounts | nindent 12 }}
+            {{- else }}
+            - name: efs
+              mountPath: {{ .Values.duploAgent.persistence.mountPath }}
+              {{- if .Values.duploAgent.persistence.subPath }}
+              subPath: {{ .Values.duploAgent.persistence.subPath }}
+              {{- end }}
+            {{- end }}
+            {{- end }}
+        {{- end }}
+      {{- if or .Values.duploAgent.persistence.enabled .Values.duploAgent.dind.enabled }}
       volumes:
+        {{- if .Values.duploAgent.persistence.enabled }}
         - name: efs
           persistentVolumeClaim:
             claimName: {{ .Values.backend.persistence.existingClaim | default (printf "%s-backend" (include "duplo-ai-helpdesk.fullname" .)) }}
+        {{- end }}
+        {{- if .Values.duploAgent.dind.enabled }}
+        - name: dind-storage
+          emptyDir:
+            sizeLimit: {{ .Values.duploAgent.dind.storage.sizeLimit }}
+        {{- end }}
       {{- end }}
       {{- $nodeSelector := merge .Values.duploAgent.nodeSelector .Values.nodeSelector }}
       {{- with $nodeSelector }}

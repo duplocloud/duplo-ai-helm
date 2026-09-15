@@ -1,3 +1,4 @@
+
 # Local `helm package` output. Releases package from a clean checkout, so a stray archive here is only ever scratch.
 # Anchored to the root so a future charts/helpdesk-*.tgz dependency stays trackable.
 /helpdesk-*.tgz
