@@ -1,0 +1,37 @@
+name: 'Retag Release Images'
+
+on:
+  workflow_dispatch:
+    inputs:
+      retag_map:
+        description: 'JSON array of {"image","srcTag","dstTag"} objects to retag on quay.io — no rebuild, manifest copy only.'
+        required: true
+        type: string
+      correlation_id:
+        description: 'Opaque id the dispatching pipeline uses to find this run afterwards (embedded in the run name).'
+        required: true
+        type: string
+
+run-name: 'Retag release ${{ inputs.correlation_id }}'
+
+jobs:
+  retag:
+    name: 'Retag ${{ matrix.item.image }}'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        item: ${{ fromJson(inputs.retag_map) }}
+    steps:
+      - name: Login to quay.io
+        run: echo "${{ secrets.QUAY_PASSWORD }}" | docker login quay.io --username "${{ secrets.QUAY_USERNAME }}" --password-stdin
+
+      - name: 'Retag ${{ matrix.item.srcTag }} -> ${{ matrix.item.dstTag }}'
+        run: |
+          docker buildx imagetools create \
+            --tag "quay.io/${{ matrix.item.image }}:${{ matrix.item.dstTag }}" \
+            "quay.io/${{ matrix.item.image }}:${{ matrix.item.srcTag }}"
+
+      - name: Logout from quay.io
+        if: always()
+        run: docker logout quay.io
