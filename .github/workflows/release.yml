@@ -107,6 +107,9 @@ jobs:
       - name: Add nfs repo
         run: helm repo add nfs-ganesha-server-and-external-provisioner https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner
 
+      - name: Add langfuse repo
+        run: helm repo add langfuse https://langfuse.github.io/langfuse-k8s
+
       - name: Build chart dependencies
         run: helm dependency build
 
