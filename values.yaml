@@ -83,8 +83,12 @@ frontend:
   service:
     type: ClusterIP
     port: 80
-    targetPort: 80
-    nodePort: ''
+    # -- Container port nginx listens on. 8080 since the hardened image (DUPLOAI-3212) runs nginx as a nonroot user,
+    #    which cannot bind 80; the Service port above stays 80 for callers.
+    targetPort: 8080
+    nodePort: ""
+
+  # -- CPU/memory resource requests and limits for the frontend container
   resources:
     requests:
       cpu: 50m
