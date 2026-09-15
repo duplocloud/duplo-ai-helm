@@ -35,7 +35,7 @@ backend:
     # -- Backend container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk
     # -- Image tag; defaults to chart appVersion when set to "latest"
-    tag: branch-feature-fine-grained-access-no-obfuscation-3ae61920
+    tag: main-f0a203fe
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
@@ -162,7 +162,7 @@ frontend:
     # -- Frontend container image repository
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
     # -- Image tag
-    tag: df08005efe2b395a85069652a5075ff05667ecda
+    tag: master-f607412b
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
