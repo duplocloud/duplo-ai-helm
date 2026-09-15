@@ -548,15 +548,14 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `clickhouse.global.security.allowInsecureImages` | `true` | Required for the mirrored image above to render: this Bitnami sub-chart version refuses to render an image repository it doesn't recognize as its own. Scoped to this sub-chart only |
 | `clickhouse.nodeSelector` | `{}` | **Required** to match the top-level `nodeSelector` on a shared multi-tenant cluster, or the pod can land on another tenant's network-isolated nodes (enforced at render time whenever the top-level `nodeSelector` is set). **Upgrade note — new in this release:** the check applies to every install with `clickhouse.enabled=true`, Langfuse or not. An existing Audit Logs install that sets the top-level `nodeSelector` but has no `clickhouse.nodeSelector` will fail to render on its next `helm upgrade` (the error names this key) — add it, matching the top-level value, before upgrading |
 | `clickhouse.resourcesPreset` | `medium` | Bitnami sizing preset. The sub-chart default `small` was sized for Audit Logs alone; Langfuse shares this node for all trace storage |
+| `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
+| `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
 | `mongodbBackup.enabled` | `true` | Chart-managed nightly `mongodump` CronJob |
 | `mongodbBackup.image.registry` | `quay.io` | Registry for the mongodump image. Falls back to `mongodb.image.registry` when unset |
 | `mongodbBackup.image.repository` | `duplocloud/mongodb` | Repository for the mongodump image. Falls back to `mongodb.image.repository` |
 | `mongodbBackup.image.tag` | `7.0.14` | Tag for the mongodump image — multi-arch, see [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes). Falls back to `mongodb.image.tag` |
 | `mongodbBackup.image.pullPolicy` | `IfNotPresent` | Pull policy for the mongodump container |
 | `mongodbBackup.nodeSelector` | `{}` | nodeSelector for the backup pod (merged with the global `nodeSelector`; this wins) |
-| `clickhouse.auth.password` | `""` | **Required.** ClickHouse admin password |
-| `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
-| `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
 | `ingress.enabled` | `false` | Enable ingress |
 | `ingress.className` | `alb` | Ingress class (`alb` / `nginx` / `azure-application-gateway`) |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
