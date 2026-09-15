@@ -503,6 +503,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `config.infraRegion` | `us-east-1` | Cloud region |
 | `config.storageProvider` | `"0"` | `0` = S3/GCS, `1` = Azure Blob |
 | `config.storageLocation` | `""` | Bucket / container name for object storage |
+| `secrets.licensingToken` | `""` | **Required.** License token issued by DuploCloud. The backend refuses to start without a valid license (not applicable with `secrets.existingSecret`, which must then carry `Licensing__Token`) |
 | `secrets.jwtSharedSecret` | `""` | JWT signing secret. Auto-generated and persisted across upgrades if left empty (not applicable with `secrets.existingSecret`) |
 | `mongodb.auth.rootPassword` | `""` | **Required.** MongoDB root password |
 | `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
