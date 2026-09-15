@@ -1968,7 +1968,7 @@ helpdeskMcp:
   readinessProbe:
     failureThreshold: 2
     httpGet:
-      path: /health
+      path: /ready
       port: 8000
     periodSeconds: 10
     initialDelaySeconds: 10
