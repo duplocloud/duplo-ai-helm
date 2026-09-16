@@ -45,6 +45,39 @@ spec:
                 echo "Waiting for MongoDB..."; sleep 2;
               done
               echo "MongoDB is available."
+      {{- else if .Values.backend.initContainer.enabled }}
+      initContainers:
+        - name: wait-for-external-db
+          image: "{{ .Values.backend.initContainer.image.repository }}:{{ .Values.backend.initContainer.image.tag }}"
+          imagePullPolicy: {{ .Values.backend.initContainer.image.pullPolicy }}
+          env:
+            - name: HELPDESK_MONGO_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.secretName" . }}
+                  key: MongoDB__ConnectionString
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              attempt=1
+              max_attempts={{ .Values.backend.initContainer.maxAttempts }}
+              while [ $attempt -le $max_attempts ]; do
+                echo "Checking external database readiness (attempt $attempt/$max_attempts)..."
+                if mongosh "$HELPDESK_MONGO_CONNECTION_STRING" --eval "db.adminCommand('ping')" --quiet 2>/dev/null; then
+                  echo "External database is ready!"
+                  exit 0
+                fi
+                if [ $attempt -lt $max_attempts ]; then
+                  sleep {{ .Values.backend.initContainer.retryDelaySeconds }}
+                fi
+                attempt=$((attempt + 1))
+              done
+              echo "External database failed to become ready after $max_attempts attempts"
+              exit 1
+          resources:
+            {{- toYaml .Values.backend.initContainer.resources | nindent 12 }}
       {{- end }}
       containers:
         - name: backend
