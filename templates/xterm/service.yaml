@@ -12,7 +12,7 @@ spec:
   type: ClusterIP
   ports:
     - port: 80
-      targetPort: 80
+      targetPort: http   # the proxy container's port (xterm.proxy.port)
       protocol: TCP
       name: http
   selector:
