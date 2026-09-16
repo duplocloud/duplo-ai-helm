@@ -375,14 +375,61 @@ xterm:
   nodeSelector: {}
   tolerations: []
   affinity: {}
+  # -- SSO proxy in front of the xterm process: an nginx container that owns the pod's ingress (auth_request against
+  # the auth app, then proxy to backendUrl), the auth app beside it on the pod's loopback, and an init container that
+  # renders nginx's server block from portalHost and backendUrl. Both images come from the ai-sso-proxy repo and move
+  # together; 1.0.0 is the first version built this way, and it does not work as the single container 0.x was.
   proxy:
     image:
+      # -- SSO proxy application image (the auth app under gunicorn; the same image renders nginx's config as the init container)
       repository: quay.io/duplocloud/duplo-ai-sso-proxy
-      tag: v0.0.17
+      # -- SSO proxy application image tag, 1.0.0 or later
+      tag: v1.0.0
+      # -- Image pull policy
       pullPolicy: IfNotPresent
-    backendUrl: http://localhost:6060
-    portalHost: ''
+
+    nginxImage:
+      # -- SSO proxy nginx image
+      repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
+      # -- SSO proxy nginx image tag, the same version as image.tag
+      tag: v1.0.0
+      # -- Image pull policy
+      pullPolicy: IfNotPresent
+
+    # -- Port nginx listens on inside the pod (a nonroot nginx cannot bind 80); the xterm Service targets it
+    port: 8080
+
+    # -- URL the proxy forwards authenticated requests to (xterm listens on this inside the pod). Must be a plain
+    # http(s) URL; the chart refuses anything else.
+    backendUrl: "http://localhost:6060"
+
+    # -- Portal URL: the origin nginx allows for CORS and the API the auth app validates tokens against. Defaults to
+    # config.authFrontendBaseUrl if empty; must be set (here or there) when HelpDesk is deployed in integrated mode, to
+    # the Core Platform Portal URL. Must be a plain http(s) URL; the chart refuses anything else, and the pod does not
+    # start while it is empty.
+    portalHost: ""
+
+    # -- CPU/memory resource requests and limits for the nginx container
     resources: {}
+    # -- CPU/memory resource requests and limits for the auth app container
+    appResources: {}
+    # -- CPU/memory resource requests and limits for the config-rendering init container
+    initResources: {}
+
+    # -- Security context for the three proxy containers. Both images run as their own nonroot user (65532) and write
+    # only to the emptyDirs the pod mounts for them (nginx: cache, run and temp; app: /tmp for sessions), so the root
+    # filesystem is read-only.
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65532
+      runAsGroup: 65532
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop:
+          - ALL
+      seccompProfile:
+        type: RuntimeDefault
 langfuse-stack:
   enabled: false
   langfuse:
