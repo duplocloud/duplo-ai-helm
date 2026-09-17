@@ -550,7 +550,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `clickhouse.resourcesPreset` | `medium` | Bitnami sizing preset. The sub-chart default `small` was sized for Audit Logs alone; Langfuse shares this node for all trace storage |
 | `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
 | `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
-| `busyboxImage.repository` | `quay.io/duplocloud/busybox` | Hardened busybox (Docker Hardened Images `busybox:1-debian13`, multi-arch, mirrored to Quay) for the MongoDB waits and the Bedrock subscription job's shell. Runs as uid 65532, read-only root, no capabilities |
+| `busyboxImage.repository` | `quay.io/duplocloud/dhi-busybox` | Hardened busybox (Docker Hardened Images `busybox:1-debian13`, multi-arch, mirrored to Quay under a `dhi-` name, so the source of a tag is clear from its name) for the MongoDB waits and the Bedrock subscription job's shell. Runs as uid 65532, read-only root, no capabilities |
 | `busyboxImage.tag` | `1-debian13` | busybox image tag |
 | `busyboxImage.digest` | `""` | Optional digest pin; replaces the tag when set |
 | `backend.waitForMongo.resources` | `10m/16Mi → 100m/32Mi` | CPU/memory for the backend's `wait-for-mongo` init container (in-cluster MongoDB only) |
@@ -617,7 +617,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `collector.serviceAccount.create` | `true` | Create dedicated ServiceAccount for collector |
 | `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
 | `bedrockSubscription.enabled` | `true` | Pre/post install and upgrade hook Job that accepts the Bedrock model agreements |
-| `bedrockSubscription.image.repository` | `quay.io/duplocloud/awscli` | Hardened AWS CLI v2 (Docker Hardened Images `awscli:2-debian13`, multi-arch, mirrored to Quay). The image has no shell; the job's script runs on busybox copied in from `busyboxImage` |
+| `bedrockSubscription.image.repository` | `quay.io/duplocloud/dhi-awscli` | Hardened AWS CLI v2 (Docker Hardened Images `awscli:2-debian13`, multi-arch, mirrored to Quay under a `dhi-` name, so the source of a tag is clear from its name). The image has no shell; the job's script runs on busybox copied in from `busyboxImage` |
 | `bedrockSubscription.image.tag` / `digest` | `2-debian13` / `""` | AWS CLI image tag, or a digest pin that replaces it |
 | `frontend.customConfig.enabled` | `false` | Serve custom UI branding config at `/custom-config/config.json` |
 | `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |

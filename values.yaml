@@ -2,7 +2,7 @@ nameOverride: ''
 fullnameOverride: ''
 imagePullSecrets: []
 busyboxImage:
-  repository: quay.io/duplocloud/busybox
+  repository: quay.io/duplocloud/dhi-busybox
   tag: 1-debian13
   digest: ''
   pullPolicy: IfNotPresent
@@ -932,7 +932,7 @@ bedrockSubscription:
   - anthropic.claude-sonnet-4-20250514-v1:0
   - anthropic.claude-3-5-sonnet-20240620-v1:0
   image:
-    repository: quay.io/duplocloud/awscli
+    repository: quay.io/duplocloud/dhi-awscli
     tag: 2-debian13
     digest: ''
     pullPolicy: IfNotPresent

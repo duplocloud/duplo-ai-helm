@@ -137,8 +137,8 @@ assert_images "selfHosted: image=null inherits the selfHosted provider image" \
 echo
 echo "hardened helper images"
 
-BUSYBOX_IMAGE_DEFAULT="quay.io/duplocloud/busybox:1-debian13"
-AWSCLI_IMAGE_DEFAULT="quay.io/duplocloud/awscli:2-debian13"
+BUSYBOX_IMAGE_DEFAULT="quay.io/duplocloud/dhi-busybox:1-debian13"
+AWSCLI_IMAGE_DEFAULT="quay.io/duplocloud/dhi-awscli:2-debian13"
 BACKEND_DEPLOYMENT=templates/backend/deployment.yaml
 COLLECTOR_DEPLOYMENT=templates/collector/deployment.yaml
 BEDROCK_JOB=templates/bedrock-subscription/job.yaml
@@ -166,7 +166,7 @@ assert_contains "backend wait runs as the hardened image's nonroot uid" "runAsUs
 
 render backend-digest "$BACKEND_DEPLOYMENT" --set busyboxImage.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
 assert_uses "busyboxImage.digest replaces the tag" \
-  "quay.io/duplocloud/busybox@sha256:0000000000000000000000000000000000000000000000000000000000000000" backend-digest
+  "quay.io/duplocloud/dhi-busybox@sha256:0000000000000000000000000000000000000000000000000000000000000000" backend-digest
 
 render collector-incluster "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}"
 assert_uses "collector wait runs on the hardened busybox" "$BUSYBOX_IMAGE_DEFAULT" collector-incluster
