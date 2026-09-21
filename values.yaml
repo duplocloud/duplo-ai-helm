@@ -1586,13 +1586,7 @@ collector:
     annotations: {}
 
   # -- CPU/memory resource requests and limits for collector container.
-  #    Collector is a bursty, mostly-idle workload: it sleeps for LoopInterval (default 4h) and
-  #    does real work for ~15-20s per cycle. These defaults are sized from measured usage during
-  #    a full worst-case-tenant collection cycle (~44MiB RSS steady-state, ~26% of one core at
-  #    peak) with several times that as headroom -- not a sustained-throughput benchmark, which
-  #    doesn't fit this workload's duty cycle. CPU limit has generous padding since a breach only
-  #    throttles (never OOM-kills) and the timeout budget (AssignmentExecutionTimeout, default
-  #    10m) has ~30x headroom over a real cycle's wall-clock time even unthrottled.
+  #    Mostly idle between short collection bursts a few hours apart. Size requests for idle, limits for the burst.
   resources:
     requests:
       cpu: 100m
