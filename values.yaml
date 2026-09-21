@@ -1586,7 +1586,14 @@ collector:
     annotations: {}
 
   # -- CPU/memory resource requests and limits for collector container.
-  resources: {}
+  #    Mostly idle between short collection bursts a few hours apart. Size requests for idle, limits for the burst.
+  resources:
+    requests:
+      cpu: 10m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 
   # -- Additional raw environment variables injected into collector container.
   extraEnv: []
