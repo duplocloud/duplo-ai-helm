@@ -1589,7 +1589,7 @@ collector:
   #    Mostly idle between short collection bursts a few hours apart. Size requests for idle, limits for the burst.
   resources:
     requests:
-      cpu: 100m
+      cpu: 10m
       memory: 256Mi
     limits:
       cpu: 500m
