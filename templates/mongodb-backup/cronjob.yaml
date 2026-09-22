@@ -1,4 +1,23 @@
-{{- if and .Values.mongodb.enabled .Values.mongodbBackup.enabled }}
+{{- if and (include "duplo-ai-helpdesk.mongoInCluster" .) .Values.mongodbBackup.enabled }}
+{{- /*
+Backup CronJob supports both providers:
+  - Bitnami   (mongodb.enabled=true):            uses the Bitnami image + secret key "mongodb-root-password"
+  - self-hosted (mongodb.selfHosted.enabled=true): uses the multi-arch upstream image + secret key "MONGO_INITDB_ROOT_PASSWORD"
+Both dump against the corresponding <release>-mongodb[-selfhosted] Service.
+*/}}
+{{- $selfHosted := .Values.mongodb.selfHosted.enabled -}}
+{{- $backup := ternary
+      (dict "image"     (printf "%s:%s" .Values.mongodb.selfHosted.image.repository .Values.mongodb.selfHosted.image.tag)
+            "host"      (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .)
+            "secret"    (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .)
+            "secretKey" "MONGO_INITDB_ROOT_PASSWORD"
+            "runAsUser" 999)
+      (dict "image"     (printf "%s/%s:%s" .Values.mongodb.image.registry .Values.mongodb.image.repository .Values.mongodb.image.tag)
+            "host"      (include "duplo-ai-helpdesk.mongodb.fullname" .)
+            "secret"    (include "duplo-ai-helpdesk.mongodb.fullname" .)
+            "secretKey" "mongodb-root-password"
+            "runAsUser" 1001)
+      $selfHosted -}}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -35,10 +54,10 @@ spec:
           {{- end }}
           restartPolicy: OnFailure
           securityContext:
-            fsGroup: 1001
+            fsGroup: {{ $backup.runAsUser }}
             runAsNonRoot: true
-            runAsUser: 1001
-            runAsGroup: 1001
+            runAsUser: {{ $backup.runAsUser }}
+            runAsGroup: {{ $backup.runAsUser }}
           {{- $nodeSelector := merge (deepCopy .Values.mongodbBackup.nodeSelector) .Values.nodeSelector }}
           {{- with $nodeSelector }}
           nodeSelector:
@@ -55,18 +74,35 @@ spec:
           {{- end }}
           containers:
             - name: mongodump
-              image: {{ printf "%s/%s:%s" .Values.mongodb.image.registry .Values.mongodb.image.repository .Values.mongodb.image.tag | quote }}
-              imagePullPolicy: IfNotPresent
+              {{- /*
+              mongodbBackup.image, when set, overrides the provider default above — it is
+              the multi-arch MongoDB Inc build by default, which is correct for BOTH
+              providers. The Bitnami tag the sub-chart pins is linux/amd64 only, and this
+              pod (unlike mongod) has no PVC anchoring it to a node, so on a mixed or
+              Graviton cluster it lands on arm64 and the pull fails. Unset fields fall back
+              to mongodb.image.*; `mongodbBackup.image: null` falls back to the provider
+              default ($backup.image) entirely.
+              */}}
+              {{- $backupImage := .Values.mongodbBackup.image | default dict }}
+              {{- if $backupImage }}
+              {{- $registry := $backupImage.registry | default .Values.mongodb.image.registry }}
+              {{- $repository := $backupImage.repository | default .Values.mongodb.image.repository }}
+              {{- $tag := $backupImage.tag | default .Values.mongodb.image.tag }}
+              image: {{ printf "%s/%s:%s" $registry $repository $tag | quote }}
+              {{- else }}
+              image: {{ $backup.image | quote }}
+              {{- end }}
+              imagePullPolicy: {{ $backupImage.pullPolicy | default "IfNotPresent" }}
               env:
                 - name: MONGODB_ROOT_USER
                   value: {{ .Values.mongodb.auth.rootUser | quote }}
                 - name: MONGODB_ROOT_PASSWORD
                   valueFrom:
                     secretKeyRef:
-                      name: {{ include "duplo-ai-helpdesk.mongodb.fullname" . }}
-                      key: mongodb-root-password
+                      name: {{ $backup.secret }}
+                      key: {{ $backup.secretKey }}
                 - name: MONGODB_SERVICE_NAME
-                  value: {{ include "duplo-ai-helpdesk.mongodb.fullname" . }}
+                  value: {{ $backup.host }}
                 - name: MONGODB_PORT_NUMBER
                   value: "27017"
                 - name: MONGODUMP_DIR
@@ -92,7 +128,7 @@ spec:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
                 runAsNonRoot: true
-                runAsUser: 1001
+                runAsUser: {{ $backup.runAsUser }}
                 capabilities:
                   drop:
                     - ALL

@@ -33,7 +33,7 @@ spec:
       serviceAccountName: {{ include "duplo-ai-helpdesk.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.backend.podSecurityContext | nindent 8 }}
-      {{- if .Values.mongodb.enabled }}
+      {{- if include "duplo-ai-helpdesk.mongoInCluster" . }}
       initContainers:
         - name: wait-for-mongo
           image: busybox:1.36
@@ -41,7 +41,7 @@ spec:
             - sh
             - -c
             - |
-              until nc -z {{ .Release.Name }}-mongodb 27017; do
+              until nc -z {{ include "duplo-ai-helpdesk.mongoServiceHost" . }} 27017; do
                 echo "Waiting for MongoDB..."; sleep 2;
               done
               echo "MongoDB is available."

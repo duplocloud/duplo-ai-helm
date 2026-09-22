@@ -96,7 +96,20 @@ Name of the ConfigMap
 {{- end }}
 
 {{/*
-Fully-qualified name of the in-cluster MongoDB sub-chart release. Matches the
+Fails the render if both MongoDB providers are enabled at once. Included from
+the top of every mongodb template so the guard fires ahead of any `required`
+value checks in those same templates (Helm renders templates in path order, so
+templates/mongodb/*.yaml is emitted before templates/validate.yaml — a raw
+`required` there would pre-empt this guard's error message).
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.validate" -}}
+{{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled -}}
+{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the multi-arch StatefulSet (Graviton/arm64)." -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Fully-qualified name of the Bitnami MongoDB sub-chart release. Matches the
 Bitnami mongodb.fullname in the common case (<release>-mongodb) and is the name of
 both the MongoDB Service and the root-password Secret it creates.
 */}}
@@ -105,16 +118,51 @@ both the MongoDB Service and the root-password Secret it creates.
 {{- end }}
 
 {{/*
-MongoDB connection string.
-When mongodb.enabled=true, constructs the URI from sub-chart auth values.
-Otherwise, falls back to secrets.mongoDbConnectionString.
+Fully-qualified name of the self-hosted MongoDB StatefulSet, Service, and Secret.
+Deliberately distinct from the Bitnami sub-chart's name so the two providers can
+co-exist side by side during a mongodump/mongorestore migration and never collide
+on PVC, Service, StatefulSet, or Deployment names.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedFullname" -}}
+{{- printf "%s-mongodb-selfhosted" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+MongoDB connection string. Selects the correct in-cluster hostname based on which
+provider is enabled:
+  - mongodb.enabled=true            → <release>-mongodb              (Bitnami sub-chart)
+  - mongodb.selfHosted.enabled=true → <release>-mongodb-selfhosted   (self-hosted StatefulSet)
+Falls back to secrets.mongoDbConnectionString when neither is on (external MongoDB).
 */}}
 {{- define "duplo-ai-helpdesk.mongoConnectionString" -}}
-{{- if .Values.mongodb.enabled }}
-{{- printf "mongodb://%s:%s@%s-mongodb:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword .Release.Name }}
-{{- else }}
-{{- .Values.secrets.mongoDbConnectionString }}
+{{- if .Values.mongodb.enabled -}}
+{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.fullname" .) -}}
+{{- else if .Values.mongodb.selfHosted.enabled -}}
+{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
+{{- else -}}
+{{- .Values.secrets.mongoDbConnectionString -}}
+{{- end -}}
 {{- end }}
+
+{{/*
+The in-cluster MongoDB Service hostname the backend should wait on. Resolves to
+whichever provider is enabled; empty when running against external MongoDB.
+*/}}
+{{- define "duplo-ai-helpdesk.mongoServiceHost" -}}
+{{- if .Values.mongodb.enabled -}}
+{{- include "duplo-ai-helpdesk.mongodb.fullname" . -}}
+{{- else if .Values.mongodb.selfHosted.enabled -}}
+{{- include "duplo-ai-helpdesk.mongodb.selfHostedFullname" . -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Whether any in-cluster MongoDB provider is enabled. Use this to gate wait-for-mongo
+init containers, backup jobs, and any other template that only makes sense when
+we're running mongod inside the cluster (as opposed to pointing at external Atlas).
+*/}}
+{{- define "duplo-ai-helpdesk.mongoInCluster" -}}
+{{- if or .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled }}true{{- end }}
 {{- end }}
 
 {{/*

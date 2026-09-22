@@ -6,7 +6,7 @@ This chart deploys the **duplo-ai-helpdesk** application stack:
 
 - **Backend** — ASP.NET Core API server
 - **Frontend** — nginx-served React SPA
-- **MongoDB** — Bitnami subchart (StatefulSet or Deployment)
+- **MongoDB** — Bitnami subchart (StatefulSet or Deployment, amd64-only); opt-in self-hosted StatefulSet using the upstream multi-arch image for Graviton/arm64 (see [Self-hosted MongoDB (Graviton/arm64)](#self-hosted-mongodb-gravitonarm64))
 - **ClickHouse** — Bitnami subchart; single-node, indexed store shared by the self-service Audit Logs search screen and (when enabled) Langfuse's trace storage — one instance, not one per feature
 - **Langfuse** — optional LLM observability platform, fronted by an SSO auth proxy; uses the shared ClickHouse above rather than bundling its own
 - **XTerm terminal** — optional web-based terminal integration
@@ -538,6 +538,10 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodb.auth.rootPassword` | `""` | **Required.** MongoDB root password |
 | `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
+| `mongodb.persistence.resourcePolicy` | `"keep"` | PVC retention — `"keep"` preserves the volume on uninstall or provider switch; `""` deletes with the release |
+| `mongodb.selfHosted.enabled` | `false` | Opt-in self-hosted mongod StatefulSet for Graviton/arm64 (multi-arch upstream image). Mutually exclusive with `mongodb.enabled=true` |
+| `mongodb.selfHosted.image.repository` | `quay.io/duplocloud/mongodb` | Self-hosted image (multi-arch mirror of `docker.io/library/mongo`) |
+| `mongodb.selfHosted.image.tag` | `"7.0.14"` | Self-hosted image tag |
 | `clickhouse.enabled` | `false` | Deploy the shared ClickHouse instance. **Required** (along with `clickhouse.auth.password`) when Audit Logs is used, and always when `langfuse-stack.enabled=true` — Langfuse stores its traces in this same instance rather than bundling its own (enforced at render time) |
 | `clickhouse.auth.password` | `""` | **Required** when `clickhouse.enabled=true`. ClickHouse admin password |
 | `clickhouse.image.repository` | `duplocloud/langfuse-clickhouse` | Mirrored to `quay.io/duplocloud/` (`clickhouse.image.registry`), same pattern as MongoDB — the sub-chart's own default `bitnami/clickhouse` repository on Docker Hub is empty (Bitnami moved free-tier images to the archived, no-longer-updated `bitnamilegacy/` in 2025) |
@@ -546,6 +550,12 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `clickhouse.resourcesPreset` | `medium` | Bitnami sizing preset. The sub-chart default `small` was sized for Audit Logs alone; Langfuse shares this node for all trace storage |
 | `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
 | `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
+| `mongodbBackup.enabled` | `true` | Chart-managed nightly `mongodump` CronJob |
+| `mongodbBackup.image.registry` | `quay.io` | Registry for the mongodump image. Falls back to `mongodb.image.registry` when unset |
+| `mongodbBackup.image.repository` | `duplocloud/mongodb` | Repository for the mongodump image. Falls back to `mongodb.image.repository` |
+| `mongodbBackup.image.tag` | `7.0.14` | Tag for the mongodump image — multi-arch, see [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes). Falls back to `mongodb.image.tag` |
+| `mongodbBackup.image.pullPolicy` | `IfNotPresent` | Pull policy for the mongodump container |
+| `mongodbBackup.nodeSelector` | `{}` | nodeSelector for the backup pod (merged with the global `nodeSelector`; this wins) |
 | `ingress.enabled` | `false` | Enable ingress |
 | `ingress.className` | `alb` | Ingress class (`alb` / `nginx` / `azure-application-gateway`) |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
@@ -625,6 +635,57 @@ Requirements and caveats:
 - **Storage.** `/var/lib/docker` is a node-local `emptyDir` (overlay2 cannot run on the EFS PVC) and
   is wiped on pod restart. Bind mounts (`docker run -v /data/tickets/…`) work because the sidecar
   mounts the same `efs` volume at the same paths as the agent container.
+
+## Self-hosted MongoDB (Graviton/arm64)
+
+The Bitnami MongoDB sub-chart image is amd64-only. On Graviton/arm64 clusters,
+opt out of Bitnami and enable the chart-managed self-hosted StatefulSet, which
+uses the upstream MongoDB Inc image (multi-arch, mirrored to
+`quay.io/duplocloud/mongodb:7.0.14`):
+
+```yaml
+mongodb:
+  enabled: false                       # turn off the Bitnami sub-chart
+  selfHosted:
+    enabled: true                      # turn on the self-hosted StatefulSet
+  auth:
+    rootUser: authuser
+    rootPassword: <secret>
+  persistence:
+    storageClass: <cluster-storage-class>
+    size: 20Gi
+```
+
+`mongodb.enabled` and `mongodb.selfHosted.enabled` are mutually exclusive — the
+render fails clearly if both are true.
+
+The self-hosted StatefulSet, headless Service, and root-credentials Secret are
+named `<release>-mongodb-selfhosted` (distinct from Bitnami's `<release>-mongodb`)
+so the two providers never collide on PVC, Service, or workload names — both can
+co-exist during a migration.
+
+**Backup**: the chart-managed `mongodbBackup` CronJob works in both modes and
+transparently swaps to the upstream image + secret-key when self-hosted is on.
+The backup PVC (`<release>-mongodb-mongodump`) name is stable across a provider
+switch and defaults to `helm.sh/resource-policy: keep`.
+
+**Bitnami → self-hosted migration** (safe, non-destructive):
+
+1. `mongodump` from the Bitnami Service (`<release>-mongodb`) — the built-in
+   backup CronJob's most recent dump on the retained backup PVC is a good source.
+2. `helm upgrade` with `mongodb.enabled=false` and `mongodb.selfHosted.enabled=true`.
+   The self-hosted StatefulSet comes up empty on its own
+   `<release>-mongodb-selfhosted` PVC; the Bitnami data PVC is retained (chart
+   default `mongodb.persistence.resourcePolicy: keep` propagates through to the
+   Bitnami sub-chart) so a rollback is still possible.
+3. `mongorestore` the dump into the new Service (`<release>-mongodb-selfhosted`).
+4. Once verified, the Bitnami data PVC can be deleted manually to reclaim disk.
+
+**Credential rotation caveat** (self-hosted mode): `mongodb.auth.*` is
+effectively write-once — the upstream image only honours `MONGO_INITDB_ROOT_*`
+when `/data/db` is empty. Rotate by running `db.changeUserPassword()` on the
+server first, then `helm upgrade` with the new value.
+
 
 ## Agent API Authentication (DUPLOAI-2419)
 
@@ -714,6 +775,7 @@ through, but the safe sequence is:
 >
 > An audit scoped to only Slack / Teams / MCP misses the two default surfaces.
 
+
 ## Pod Scheduling — nodeSelector & tolerations
 
 Every component exposes `nodeSelector`, `tolerations`, and `affinity`. The top-level
@@ -744,4 +806,41 @@ mongodb:
   tolerations: *hdTolerations
 nfs-server:
   tolerations: *hdTolerations
+```
+
+## MongoDB backup on arm64 / Graviton nodes
+
+The Bitnami image the mongodb sub-chart runs (`mongodb.image`, `7.0.14-debian-12-r3`) is
+published for **linux/amd64 only**. mongod itself rarely notices — its PVC keeps it on one
+node — but the `mongodump` pod is recreated from scratch on every schedule and has no such
+anchor. On a mixed or Graviton cluster it eventually lands on an arm64 node and the pull
+fails:
+
+```
+Failed to pull image "quay.io/duplocloud/mongodb:7.0.14-debian-12-r3":
+  no match for platform in manifest: not found
+```
+
+DuploCloud surfaces that as the fault `Image '<image>' not found.`, which reads like a bad
+tag — the tag is fine, the architecture isn't. The Job stays `Active` and retries forever, so
+backups silently stop.
+
+The backup CronJob therefore has its **own** image, `mongodbBackup.image`, defaulting to the
+multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:7.0.14`, linux/amd64 +
+linux/arm64). It ships the same `mongodump` binary and takes the same flags, and the
+CronJob overrides the image entrypoint, so nothing else about the job changes.
+
+To pin the job back to the sub-chart image instead, unset the block:
+
+```yaml
+mongodbBackup:
+  image: null   # inherit mongodb.image
+```
+
+Pinning by node works too, and composes with the above:
+
+```yaml
+mongodbBackup:
+  nodeSelector:
+    kubernetes.io/arch: amd64
 ```

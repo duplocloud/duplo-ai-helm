@@ -67,6 +67,48 @@ jobs:
             --set backend.persistence.storageClass=standard \
             > /dev/null
 
+      # Bitnami mongo path (mongodb.enabled=true, mongodb.selfHosted.enabled=false)
+      # is covered by the default `Helm template (values)` step above. This step
+      # covers the alternate path (mongodb.enabled=false, mongodb.selfHosted.enabled=true)
+      # so a nil-pointer or bad-indent regression in templates/mongodb/*.yaml is
+      # caught in CI instead of shipping green.
+      - name: Helm template (selfHosted mongo path)
+        run: |
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set mongodb.enabled=false \
+            --set mongodb.selfHosted.enabled=true \
+            --set mongodb.auth.rootUser=ci-placeholder-user \
+            --set mongodb.auth.rootPassword=ci-placeholder-password \
+            > /dev/null
+
+      # Guard: mongodb.enabled and mongodb.selfHosted.enabled must be mutually
+      # exclusive. If this ever starts rendering successfully, the validate.yaml
+      # guard regressed.
+      - name: Helm template (mutual-exclusion guard fires)
+        run: |
+          set +e
+          out=$(helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set mongodb.enabled=true \
+            --set mongodb.selfHosted.enabled=true 2>&1)
+          rc=$?
+          set -e
+          if [ $rc -eq 0 ]; then
+            echo "::error::mutual-exclusion guard regressed — render succeeded when both mongodb.enabled and mongodb.selfHosted.enabled were true"
+            exit 1
+          fi
+          if ! echo "$out" | grep -q "mutually exclusive"; then
+            echo "::error::render failed but not with the expected mutual-exclusion message. Output:"
+            echo "$out"
+            exit 1
+          fi
+          echo "guard fired as expected"
+
       # The default render above exercises ZERO Langfuse objects -- langfuse-stack is default-off, so
       # its fail() guards, the nginx ConfigMap, the shared-ClickHouse wiring and the secret
       # aliasing across four subcharts never run in CI without this. Release name is `helpdesk`, not
@@ -150,6 +192,10 @@ jobs:
             echo "expected the clickhouse.nodeSelector guard to fail the audit-only render" >&2; exit 1
           fi
           grep -q 'clickhouse.nodeSelector must be set' <<<"$out" || { echo "wrong failure: $out" >&2; exit 1; }
+      # Renders individual templates and asserts on the result, so a values/template regression (e.g. the mongodump
+      # container silently reverting to the amd64-only Bitnami image) fails here instead of in a customer cluster.
+      - name: Template assertions
+        run: ./scripts/test-templates.sh
 
       # The default CI render sets secrets.existingSecret, which skips secret.yaml
       # entirely. These steps exercise the chart-managed Secret path instead.
