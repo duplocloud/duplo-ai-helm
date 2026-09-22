@@ -2,11 +2,14 @@
 {{- $proxy := .Values.xterm.proxy }}
 {{- $portal := $proxy.portalHost | default .Values.config.authFrontendBaseUrl }}
 {{- /* The proxy image's renderer accepts URL characters only, so a value that would carry nginx directives is refused
-       here first. An empty portal URL passes the template (CI renders the defaults) and stops the pod at the init
-       container with the value named. */}}
+       here first. The portal value is compared against an Origin header, which is scheme, host and port, so a path or
+       a trailing slash would render a rule nothing matches and drop the portal's CORS header with nothing logged; the
+       backend value is a proxy_pass target and may carry a path. An empty portal URL passes the template (CI renders
+       the defaults) and stops the pod at the init container with the value named. */}}
 {{- $urlRe := "^https?://[A-Za-z0-9._~:/?@%+=&,-]+$" }}
-{{- if and $portal (not (regexMatch $urlRe $portal)) }}
-{{- fail (printf "xterm.proxy.portalHost (or config.authFrontendBaseUrl) must be a plain http(s) URL, got %q" $portal) }}
+{{- $originRe := "^https?://[^/?#]+$" }}
+{{- if and $portal (not (regexMatch $originRe $portal)) }}
+{{- fail (printf "xterm.proxy.portalHost (or config.authFrontendBaseUrl) must be a plain http(s) origin with no path or trailing slash, got %q" $portal) }}
 {{- end }}
 {{- if not (regexMatch $urlRe $proxy.backendUrl) }}
 {{- fail (printf "xterm.proxy.backendUrl must be a plain http(s) URL, got %q" $proxy.backendUrl) }}
