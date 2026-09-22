@@ -7,7 +7,10 @@ fullnameOverride: ""
 imagePullSecrets: []
 
 # -- Global nodeSelector applied to all pods. Per-component nodeSelector is merged on top (component wins).
-nodeSelector: {}
+#    Also carries the YAML anchor `&hdNodeSelector` that clickhouse.nodeSelector aliases below (sub-chart values
+#    are a separate namespace and are not inherited, so the alias keeps the two in sync). An install that needs
+#    the ClickHouse pod on different nodes than this default can still override clickhouse.nodeSelector directly.
+nodeSelector: &hdNodeSelector {}
 
 # -- Global tolerations applied to all pods (including the mongodb and
 #    nfs-server-provisioner sub-charts). Per-component tolerations are appended on top.
@@ -507,6 +510,11 @@ clickhouse:
   #    inherited). Override with an explicit list if this pod needs different
   #    tolerations.
   tolerations: *hdTolerations
+  # -- nodeSelector for the ClickHouse pod. Aliases the global `nodeSelector` anchor,
+  #    same reasoning as tolerations above. A tenant-pinned install needs an explicit
+  #    override here, the same way it already sets mongodb.nodeSelector, since a
+  #    fleet-wide channel cannot carry a per-install node-selector value.
+  nodeSelector: *hdNodeSelector
   # -- Single shard, single replica: this feature needs one queryable node, not a
   #    cluster. Keeping both at 1 also lets ClickHouse Keeper (inter-node
   #    coordination, only meaningful for multi-replica clusters) stay disabled below.
