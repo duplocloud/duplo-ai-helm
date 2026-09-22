@@ -199,14 +199,13 @@ jobs:
 
       # The default CI render sets secrets.existingSecret, which skips secret.yaml
       # entirely. These steps exercise the chart-managed Secret path instead.
-      - name: Helm template (agent API auth enabled)
+      - name: Helm template (agent API auth enforcing)
         run: |
           set -euo pipefail
           helm template test . \
             -f ./values.yaml \
             --set secrets.jwtSharedSecret="ci-placeholder-jwt" \
             --set backend.persistence.storageClass=standard \
-            --set duploAgent.apiAuth.enabled=true \
             --set duploAgent.apiAuth.enforce=true \
             > "$RUNNER_TEMP/rendered.yaml"
 
@@ -218,11 +217,11 @@ jobs:
             "$RUNNER_TEMP/rendered.yaml" | grep -v '^null$' | head -1)
 
           if [ -z "$BACKEND_TOKEN" ] || [ "$BACKEND_TOKEN" = "null" ]; then
-            echo "Error: Agent__ApiAuthToken missing from Secret when duploAgent.apiAuth.enabled=true"
+            echo "Error: Agent__ApiAuthToken missing from Secret; the token must always be minted"
             exit 1
           fi
           if [ -z "$AGENT_TOKEN" ] || [ "$AGENT_TOKEN" = "null" ]; then
-            echo "Error: CCA_API_AUTH_TOKEN missing from Secret when duploAgent.apiAuth.enabled=true"
+            echo "Error: CCA_API_AUTH_TOKEN missing from Secret; the token must always be minted"
             exit 1
           fi
           if [ "$BACKEND_TOKEN" != "$AGENT_TOKEN" ]; then
@@ -231,7 +230,7 @@ jobs:
           fi
           echo "✓ Both token keys present and identical"
 
-      - name: Helm template (agent API auth defaults to no-op)
+      - name: Helm template (token minted by default, agent not enforcing)
         run: |
           set -euo pipefail
           helm template test . \
@@ -240,25 +239,39 @@ jobs:
             --set backend.persistence.storageClass=standard \
             > "$RUNNER_TEMP/rendered-default.yaml"
 
-          if grep -q 'CCA_API_AUTH_TOKEN\|Agent__ApiAuthToken' "$RUNNER_TEMP/rendered-default.yaml"; then
-            echo "Error: agent API auth keys rendered while both flags default to false"
+          # The token is minted unconditionally now: there is no configuration in which
+          # the pair is left unauthenticated because no secret exists.
+          for key in Agent__ApiAuthToken CCA_API_AUTH_TOKEN; do
+            if ! grep -q "$key" "$RUNNER_TEMP/rendered-default.yaml"; then
+              echo "Error: $key missing from the default render; the token must always be minted"
+              exit 1
+            fi
+          done
+
+          # ...but the agent must NOT receive it until enforce=true, so an upgrade never
+          # has the agent rejecting calls from backend pods that have not rolled yet.
+          if grep -q 'name: CCA_API_AUTH_TOKEN' "$RUNNER_TEMP/rendered-default.yaml"; then
+            echo "Error: agent env CCA_API_AUTH_TOKEN injected while enforce defaults to false"
             exit 1
           fi
-          echo "✓ Defaults render no agent API auth wiring"
+          echo "✓ Token always minted; agent env withheld until enforce=true"
 
-      - name: Helm template (enforce without enabled must fail)
+      - name: Helm template (enforce with an external secret must fail)
         run: |
           set -euo pipefail
+          # With secrets.existingSecret set the chart does not manage the Secret, so it
+          # cannot mint the token; enforcing would leave every agent pod in
+          # CreateContainerConfigError. The render must refuse instead.
           if helm template test . \
             -f ./values.yaml \
-            --set secrets.jwtSharedSecret="ci-placeholder-jwt" \
+            --set secrets.existingSecret="ci-external-secret" \
             --set backend.persistence.storageClass=standard \
             --set duploAgent.apiAuth.enforce=true \
             > /dev/null 2>&1; then
-            echo "Error: enforce=true without enabled=true rendered successfully; the guard is missing"
+            echo "Error: enforce=true with secrets.existingSecret rendered successfully; the guard is missing"
             exit 1
           fi
-          echo "✓ Guard rejects enforce=true without enabled=true"
+          echo "✓ Guard rejects enforce=true with an unmanaged external secret"
 
       # Packaged here purely to measure it. The release and dev-publish jobs package their own artifact from a fresh
       # checkout, so this copy is discarded with the runner.

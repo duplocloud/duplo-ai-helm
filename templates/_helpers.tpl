@@ -238,8 +238,13 @@ Fails if nfs-server is enabled alongside an explicit storageClass (conflicting c
 {{- if and .Values.backend.persistence.enabled (not $nfsServer.enabled) (not .Values.backend.persistence.storageClass) (not .Values.backend.persistence.existingClaim) }}
 {{- fail "backend.persistence is enabled but no storage is configured. Either set nfs-server.enabled=true for in-cluster NFS, set backend.persistence.storageClass to an external StorageClass (e.g. efs-sc), or set backend.persistence.existingClaim to use a pre-existing PVC." }}
 {{- end }}
-{{- if and .Values.duploAgent.apiAuth.enforce (not .Values.duploAgent.apiAuth.enabled) (not .Values.secrets.existingSecret) }}
-{{- fail "duploAgent.apiAuth.enforce=true requires duploAgent.apiAuth.enabled=true (or secrets.existingSecret containing CCA_API_AUTH_TOKEN). Without it no token is minted, the agent cannot resolve its secretKeyRef, and every agent pod stays in CreateContainerConfigError. To back the feature out, set enforce=false first and roll it out, THEN set enabled=false." }}
+{{- /* The chart always mints the shared token, so enforce no longer depends on a
+       second flag. The one remaining way to enforce without a token is an external
+       secret that does not carry the keys: the chart skips its own Secret entirely
+       in that case, the agent cannot resolve its secretKeyRef, and every agent pod
+       stays in CreateContainerConfigError. Fail the render instead. */}}
+{{- if and .Values.duploAgent.apiAuth.enforce .Values.secrets.existingSecret }}
+{{- fail "duploAgent.apiAuth.enforce=true with secrets.existingSecret set: the chart does not manage that Secret, so it cannot mint the shared token. Add BOTH Agent__ApiAuthToken and CCA_API_AUTH_TOKEN (same value) to your external secret, then re-run. Without them the agent cannot resolve its secretKeyRef and every agent pod stays in CreateContainerConfigError. To back enforcement out, set enforce=false and roll it out." }}
 {{- end }}
 {{- if .Values.internalIngress.enabled }}
 {{- range .Values.internalIngress.paths }}

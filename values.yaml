@@ -660,7 +660,6 @@ duploAgent:
       sizeLimit: 20Gi
     extraArgs: []
   apiAuth:
-    enabled: false
     enforce: false
   extraEnv: []
   nodeSelector: {}

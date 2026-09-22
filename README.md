@@ -612,9 +612,8 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
 | `frontend.customConfig.enabled` | `false` | Serve custom UI branding config at `/custom-config/config.json` |
 | `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |
-| `duploAgent.apiAuth.enabled` | `false` | Mint the shared bearer token into the Secret so the backend starts sending `Authorization: Bearer` to the agent (DUPLOAI-2419). Agent stays no-op until `enforce`. See [Agent API Authentication](#agent-api-authentication-duploai-2419). |
-| `duploAgent.apiAuth.enforce` | `false` | Inject `CCA_API_AUTH_TOKEN` into the agent so it **enforces** the bearer header (401 without it). Flip true only after `enabled` is live and the backend is confirmed sending. |
-| `secrets.agentApiAuthToken` | `""` | Explicit shared bearer token. Empty = auto-generate on first mint and reuse across upgrades. Ignored unless `duploAgent.apiAuth.enabled=true`. |
+| `duploAgent.apiAuth.enforce` | `false` | Inject `CCA_API_AUTH_TOKEN` into the agent so it **enforces** the bearer header (401 without it). The token itself is always minted; this only controls enforcement. Flip true once the backend is confirmed sending and every other agent caller has been audited. |
+| `secrets.agentApiAuthToken` | `""` | Explicit shared bearer token. Empty = auto-generate on first mint and reuse across upgrades. The token is always minted; set this to bring your own value or to rotate. |
 | `nodeSelector` | `{}` | Global nodeSelector applied to all pods (per-component `nodeSelector` merges on top and wins) |
 | `tolerations` | `[dedicated=hd:NoSchedule]` | Global tolerations applied to all pods, including the mongodb and nfs-server sub-charts (see note below) |
 
@@ -698,9 +697,14 @@ request, and the backend sends that header on every outbound agent call. Both re
 - backend → `Agent__ApiAuthToken` (via its existing secret `envFrom` — no wiring change)
 - agent → `CCA_API_AUTH_TOKEN` (injected only when `enforce` is true)
 
-The token is minted by the Secret template: set `secrets.agentApiAuthToken` explicitly,
-or leave it empty to auto-generate a 48-char token that persists across upgrades (the
-Secret carries `helm.sh/resource-policy: keep`, so the `lookup` reuses the stored value).
+**The token is always minted** — there is no configuration in which the pair is left
+unauthenticated because no secret exists. Set `secrets.agentApiAuthToken` explicitly, or
+leave it empty to auto-generate a 48-char token that persists across upgrades (the Secret
+carries `helm.sh/resource-policy: keep`, so the `lookup` reuses the stored value).
+
+`enforce` controls **enforcement only**, not whether the token exists. It is the one
+switch, and it is deliberately separate so that on an upgrade the backend is already
+sending and accepting the header before the agent starts rejecting anything.
 
 ### Minimum image versions
 
@@ -714,15 +718,17 @@ reports success.
 | `duploAgent.image.tag` | _TBD — must contain `ApiAuthMiddleware`_ | Reads `CCA_API_AUTH_TOKEN`, enforces the bearer header |
 | `backend.image.tag` | _TBD — backend PR #380 or later_ | Reads `Agent__ApiAuthToken`, sends the header on outbound agent calls |
 
-Confirm both before flipping either flag. `enforce: true` on an agent image without
+Confirm both before flipping `enforce`. `enforce: true` on an agent image without
 `ApiAuthMiddleware` gives you no protection and no error.
 
-### Two-flag staged rollout
+### Staged rollout
 
-Enforcement must never precede the sender, or every call 401s. Two flags stage it:
+Enforcement must never precede the sender, or every call 401s. The token is always
+present, so the stages are:
 
-1. **`enabled: true`, `enforce: false`** — token minted, backend sends the header, agent
-   still no-op.
+1. **Deploy the chart (`enforce: false`, the default)** — token minted, backend sends the
+   header on outbound calls and accepts it on the agent-callback route. The agent still
+   accepts everything.
 
    Do **not** verify this step with a plain request. The agent does not enforce yet, so
    *any* request returns `200` — including the failure case where the backend image
@@ -739,22 +745,24 @@ Enforcement must never precede the sender, or every call 401s. Two flags stage i
 
    Both must be non-empty. Only then proceed.
 
+   While the agent is not enforcing it logs every request that arrives **without** the
+   header, deduplicated by path. That list is the caller audit: anything in it besides the
+   backend (Slack, Teams, MCP, or anything reaching the agent through `internalIngress` or
+   the internal Gateway route) will start getting `401`s the moment you flip `enforce`.
+   Empty list, or backend-only, means you are clear.
+
 2. **`enforce: true`** — agent enforces; the backend is already sending. Zero-downtime.
 
-Setting both true in one release also works, but risks a brief `401` window while pods
-roll (the agent may enforce before the backend pod restarts sending). Both default
-`false`, so deploying the chart is a safe no-op until you opt in.
+Do not skip stage 1 on an existing install. Backend and agent Deployments roll
+independently, so an agent pod that enforces before the old backend pods have restarted
+will `401` their calls — and a streaming turn spanning that window fails in front of the
+user. Stage 1 removes that pairing entirely.
 
 ### Backing the feature out
 
-**Order matters, and the intuitive order is the broken one.** Setting `enabled: false`
-while `enforce` is still `true` stops minting the token but leaves the agent demanding
-it — the agent's `secretKeyRef` cannot resolve and every agent pod lands in
-`CreateContainerConfigError`. The chart now fails the render rather than let this
-through, but the safe sequence is:
-
-1. Set `enforce: false`, deploy, confirm agent pods are `Ready`.
-2. Then set `enabled: false`.
+Set `enforce: false` and deploy. The agent stops requiring the header; the backend keeps
+sending it, which is harmless. The token stays minted, so there is no second step and no
+ordering trap.
 
 > ⚠️ **`secrets.existingSecret`:** when set, the chart Secret is not rendered, so the
 > token keys are not injected. Add both `Agent__ApiAuthToken` and `CCA_API_AUTH_TOKEN`
