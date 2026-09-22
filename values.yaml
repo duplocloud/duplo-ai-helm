@@ -14,7 +14,7 @@ build:
 backend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk
-    tag: dev-1.0.6-f19cc785
+    tag: dev-1.0.6-37dc398d
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -55,11 +55,6 @@ backend:
     irsaRoleArn: ''
     annotations: {}
   podAnnotations: {}
-
-  # -- Pod-level security context for the backend pod. 1001 matches the hardened image, and keeps the existing
-  #    backend PVC and the shared /data volume the agent writes as appuser (uid 1001) on their ownership; nothing
-  #    in the image needs to be writable by the runtime uid. fsGroup gives newly provisioned volumes the same
-  #    group.
   podSecurityContext:
     runAsNonRoot: true
     runAsUser: 1001
@@ -67,16 +62,11 @@ backend:
     fsGroup: 1001
     seccompProfile:
       type: RuntimeDefault
-
-  # -- Container-level security context for the backend container (NIST SP 800-190): no privilege escalation and
-  #    no capabilities. Kestrel binds 60021, an unprivileged port, so none are needed.
   securityContext:
     allowPrivilegeEscalation: false
     capabilities:
       drop:
-        - ALL
-
-  # -- nodeSelector for backend pods (merged with global nodeSelector)
+      - ALL
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -99,7 +89,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: de1abfdefc1d1d0bec8d9e55708c32b2d6622c0a-linux-amd64
+    tag: fb9eb80218d26c233a5c60e84a826d4bbccdbbeb-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
