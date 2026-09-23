@@ -164,6 +164,7 @@ secrets:
   azureClientId: ''
   azureApiKey: ''
   agentApiAuthToken: ''
+  agentApiAuthTokenPrevious: ''
 nfs-server:
   enabled: false
   storageClass:

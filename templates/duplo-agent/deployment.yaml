@@ -98,6 +98,15 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.existingSecret | default (printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .)) }}
                   key: CCA_API_AUTH_TOKEN
+            {{- if .Values.secrets.agentApiAuthTokenPrevious }}
+            {{- /* Only while a rotation is in flight, so the agent keeps accepting the old
+                   token until every caller has rolled onto the new one. */}}
+            - name: CCA_API_AUTH_TOKEN_PREVIOUS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret | default (printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .)) }}
+                  key: CCA_API_AUTH_TOKEN_PREVIOUS
+            {{- end }}
             {{- end }}
             {{- with .Values.duploAgent.extraEnv }}
             {{- toYaml . | nindent 12 }}

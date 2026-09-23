@@ -256,6 +256,40 @@ jobs:
           fi
           echo "✓ Token always minted; agent env withheld until enforce=true"
 
+      - name: Verify rotation keys follow secrets.agentApiAuthTokenPrevious
+        run: |
+          set -euo pipefail
+          # Both sides accept the previous token INBOUND during a rotation, because backend and
+          # agent Deployments roll independently. The agent env must appear only while a
+          # rotation is actually in flight, so a normal upgrade carries no extra env.
+          helm template test ./ \
+            --set nfs-server.enabled=true \
+            --set duploAgent.apiAuth.enforce=true \
+            --set secrets.agentApiAuthTokenPrevious=rotating-old-value \
+            > "$RUNNER_TEMP/rendered-rotating.yaml"
+
+          for key in Agent__ApiAuthTokenPrevious CCA_API_AUTH_TOKEN_PREVIOUS; do
+            if ! grep -q "$key" "$RUNNER_TEMP/rendered-rotating.yaml"; then
+              echo "Error: $key missing while a rotation is configured"
+              exit 1
+            fi
+          done
+          if ! grep -q 'name: CCA_API_AUTH_TOKEN_PREVIOUS' "$RUNNER_TEMP/rendered-rotating.yaml"; then
+            echo "Error: agent env CCA_API_AUTH_TOKEN_PREVIOUS missing while a rotation is configured"
+            exit 1
+          fi
+
+          helm template test ./ \
+            --set nfs-server.enabled=true \
+            --set duploAgent.apiAuth.enforce=true \
+            > "$RUNNER_TEMP/rendered-enforce-only.yaml"
+
+          if grep -q 'name: CCA_API_AUTH_TOKEN_PREVIOUS' "$RUNNER_TEMP/rendered-enforce-only.yaml"; then
+            echo "Error: agent env CCA_API_AUTH_TOKEN_PREVIOUS injected with no rotation configured"
+            exit 1
+          fi
+          echo "✓ Rotation env present only while a rotation is configured"
+
       - name: Helm template (enforce with an external secret must fail)
         run: |
           set -euo pipefail
