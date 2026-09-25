@@ -35,7 +35,7 @@ spec:
           imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
           ports:
             - name: http
-              containerPort: 80
+              containerPort: {{ .Values.frontend.service.targetPort }}
               protocol: TCP
           livenessProbe:
             {{- toYaml .Values.frontend.livenessProbe | nindent 12 }}

@@ -95,8 +95,12 @@ frontend:
   service:
     type: ClusterIP
     port: 80
-    targetPort: 80
-    nodePort: ''
+    # -- Container port nginx listens on. 8080 since the hardened image (DUPLOAI-3212) runs nginx as a nonroot user,
+    #    which cannot bind 80; the Service port above stays 80 for callers.
+    targetPort: 8080
+    nodePort: ""
+
+  # -- CPU/memory resource requests and limits for the frontend container
   resources:
     requests:
       cpu: 50m
@@ -104,17 +108,21 @@ frontend:
     limits:
       cpu: 200m
       memory: 128Mi
+
+  # -- Liveness probe configuration for the frontend container
+  # Both probes target the named container port (http), which renders from service.targetPort above, so a port
+  # change cannot leave them behind.
   livenessProbe:
     httpGet:
       path: /
-      port: 80
+      port: http
     initialDelaySeconds: 10
     periodSeconds: 15
     failureThreshold: 3
   readinessProbe:
     httpGet:
       path: /
-      port: 80
+      port: http
     initialDelaySeconds: 5
     periodSeconds: 10
     failureThreshold: 3
