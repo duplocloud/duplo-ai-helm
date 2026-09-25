@@ -14,7 +14,7 @@ build:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.0.6-f13ef757
+    tag: dev-1.0.6-3d181d3c
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -89,18 +89,14 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: e9740aa692fa367f3b3de690a23435e1ccfc4e93-linux-amd64
+    tag: d86a853bdebcb59fca59d58a5e8bfd40db6f9000-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
     type: ClusterIP
     port: 80
-    # -- Container port nginx listens on. 8080 since the hardened image (DUPLOAI-3212) runs nginx as a nonroot user,
-    #    which cannot bind 80; the Service port above stays 80 for callers.
     targetPort: 8080
-    nodePort: ""
-
-  # -- CPU/memory resource requests and limits for the frontend container
+    nodePort: ''
   resources:
     requests:
       cpu: 50m
@@ -108,10 +104,6 @@ frontend:
     limits:
       cpu: 200m
       memory: 128Mi
-
-  # -- Liveness probe configuration for the frontend container
-  # Both probes target the named container port (http), which renders from service.targetPort above, so a port
-  # change cannot leave them behind.
   livenessProbe:
     httpGet:
       path: /
@@ -573,7 +565,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-4b7fcf1
+    tag: dev-0.1.2-5f65a4a
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 120
