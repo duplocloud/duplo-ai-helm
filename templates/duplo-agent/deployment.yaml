@@ -53,8 +53,25 @@ spec:
           resources:
             {{- toYaml .Values.duploAgent.resources | nindent 12 }}
           env:
+            {{- /* Two different hosts, deliberately.
+
+                   AGENT_CALLBACK_BASE_URL is what the agent hands to skills as DUPLO_HOST, so on an
+                   integrated install it has to be the portal — skills call Duplo APIs with the
+                   user's own duplo_token.
+
+                   The agentCallback goes somewhere else: straight to this release's backend
+                   Service. Through the portal the request meets the frontdoor's auth adapter,
+                   which trades any bearer that is not a JWT at OAuth and 401s when OAuth does not
+                   recognise it — and the shared token minted in secret.yaml is not a JWT, so it
+                   would be rejected there before the backend's own check saw it. A 401 on a
+                   callback is a fail-closed deny, so that would break every approval and
+                   ask_human the moment apiAuth.enforce was set. In-cluster there is no auth layer
+                   in front of the secret. The agent sends the secret ONLY to this host; anything
+                   else falls back to the per-ticket duplo_token. */}}
             - name: AGENT_CALLBACK_BASE_URL
               value: {{ if not .Values.config.aiStudioIsMasterDisabled }}{{ .Values.config.duploMasterUrl | quote }}{{ else }}{{ .Values.config.authFrontendBaseUrl | quote }}{{ end }}
+            - name: AGENT_CALLBACK_INTERNAL_BASE_URL
+              value: {{ printf "http://%s-backend:%v" (include "duplo-ai-helpdesk.fullname" .) .Values.backend.service.port | quote }}
             {{- if .Values.config.azureBaseUrl }}
             - name: AZURE_BASE_URL
               value: {{ .Values.config.azureBaseUrl | quote }}

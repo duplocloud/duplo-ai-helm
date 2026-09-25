@@ -290,6 +290,42 @@ jobs:
           fi
           echo "✓ Rotation env present only while a rotation is configured"
 
+      - name: Verify the agent callback goes in-cluster, not through the portal
+        run: |
+          set -euo pipefail
+          # The shared token is not a JWT, so the portal frontdoor's auth adapter would trade it at
+          # OAuth and 401 before the backend's own check saw it — a fail-closed deny on every
+          # approval. DUPLO_HOST still has to be the portal, because skills call Duplo APIs with the
+          # user's own token, so the two must stay different values.
+          helm template test ./ \
+            --set nfs-server.enabled=true \
+            --set config.aiStudioIsMasterDisabled=false \
+            --set config.duploMasterUrl=https://portal.example.com \
+            > "$RUNNER_TEMP/rendered-integrated.yaml"
+
+          CALLBACK=$(yq eval-all \
+            'select(.kind == "Deployment") | .spec.template.spec.containers[].env[]
+             | select(.name == "AGENT_CALLBACK_INTERNAL_BASE_URL") | .value' \
+            "$RUNNER_TEMP/rendered-integrated.yaml" | grep -v '^null$' | head -1)
+          PORTAL=$(yq eval-all \
+            'select(.kind == "Deployment") | .spec.template.spec.containers[].env[]
+             | select(.name == "AGENT_CALLBACK_BASE_URL") | .value' \
+            "$RUNNER_TEMP/rendered-integrated.yaml" | grep -v '^null$' | head -1)
+
+          if [ -z "$CALLBACK" ]; then
+            echo "Error: AGENT_CALLBACK_INTERNAL_BASE_URL missing; the agent would send the shared token through the portal"
+            exit 1
+          fi
+          case "$CALLBACK" in
+            http://*-backend:*) ;;
+            *) echo "Error: AGENT_CALLBACK_INTERNAL_BASE_URL is '$CALLBACK', expected the in-cluster backend Service"; exit 1 ;;
+          esac
+          if [ "$CALLBACK" = "$PORTAL" ]; then
+            echo "Error: the callback host equals DUPLO_HOST ('$PORTAL'); the shared token would traverse the portal frontdoor"
+            exit 1
+          fi
+          echo "✓ Callback goes to $CALLBACK while DUPLO_HOST stays $PORTAL"
+
       - name: Helm template (enforce with an external secret must fail)
         run: |
           set -euo pipefail
