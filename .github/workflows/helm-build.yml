@@ -67,6 +67,25 @@ jobs:
             --set backend.persistence.storageClass=standard \
             > /dev/null
 
+      # DUPLOAI-3676: Kubernetes merges a container's ports array on containerPort, so an upgrade that moves the
+      # port can leave the old entry behind, and two entries sharing a name are rejected. The frontend port name
+      # therefore carries its number, and both probes must reference that same name.
+      - name: Frontend container port name carries its number and the probes match
+        run: |
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --show-only templates/frontend/deployment.yaml > /tmp/frontend.yaml
+          port=$(yq '.spec.template.spec.containers[0].ports[0].containerPort' /tmp/frontend.yaml)
+          name=$(yq '.spec.template.spec.containers[0].ports[0].name' /tmp/frontend.yaml)
+          [ "$name" = "http-$port" ] || { echo "::error::frontend port is named '$name' but serves $port; expected http-$port"; exit 1; }
+          for probe in livenessProbe readinessProbe; do
+            got=$(yq ".spec.template.spec.containers[0].$probe.httpGet.port" /tmp/frontend.yaml)
+            [ "$got" = "$name" ] || { echo "::error::$probe targets '$got', not the container port name '$name'"; exit 1; }
+          done
+          echo "frontend port $name=$port, both probes target $name"
+
       # Bitnami mongo path (mongodb.enabled=true, mongodb.selfHosted.enabled=false)
       # is covered by the default `Helm template (values)` step above. This step
       # covers the alternate path (mongodb.enabled=false, mongodb.selfHosted.enabled=true)

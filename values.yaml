@@ -107,14 +107,14 @@ frontend:
   livenessProbe:
     httpGet:
       path: /
-      port: http
+      port: http-8080
     initialDelaySeconds: 10
     periodSeconds: 15
     failureThreshold: 3
   readinessProbe:
     httpGet:
       path: /
-      port: http
+      port: http-8080
     initialDelaySeconds: 5
     periodSeconds: 10
     failureThreshold: 3
