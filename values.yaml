@@ -14,7 +14,7 @@ build:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.0.6-6796f662
+    tag: dev-1.0.6-ccdfd064
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -89,7 +89,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: dce58b9f97f5ea8de3db2948a5aa6ace66da427a-linux-amd64
+    tag: 9be50b393b474a2b6e67292e7987b1108639935e-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
