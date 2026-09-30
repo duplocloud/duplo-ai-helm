@@ -42,6 +42,29 @@ backend:
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
+  # -- Init container configuration for the EXTERNAL database readiness check (used only when
+  #    mongodb.enabled=false, e.g. AWS DocumentDB). Bundled in-cluster MongoDB keeps its own
+  #    separate, unchanged TCP check below — this block does not affect that path at all.
+  #    Pings the real MongoDB__ConnectionString via mongosh (not just a TCP port check), so a
+  #    misconfigured external database (network, security group, credentials, TLS) is surfaced
+  #    as a clear "waiting" message instead of the backend container crash-looping on startup.
+  initContainer:
+    # -- Enable the init container that waits for the external database to be ready
+    enabled: true
+    image:
+      # -- Official MongoDB image repository. Includes the mongosh CLI used for the readiness check.
+      repository: mongo
+      # -- Pinned stable tag for reproducible installs.
+      tag: 8.3.4
+      # -- Image pull policy
+      pullPolicy: IfNotPresent
+    # -- Maximum number of attempts to connect to the database
+    maxAttempts: 30
+    # -- Delay in seconds between retry attempts
+    retryDelaySeconds: 10
+    # -- CPU/memory resource requests and limits for the init container
+    resources: {}
+
   # -- Number of backend pod replicas
   replicaCount: 1
 
