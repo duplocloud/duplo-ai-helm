@@ -1,14 +1,6 @@
 nameOverride: ''
 fullnameOverride: ''
 imagePullSecrets: []
-<<<<<<< HEAD
-nodeSelector: {}
-tolerations: &id001
-- key: dedicated
-  operator: Equal
-  value: hd
-  effect: NoSchedule
-=======
 
 # -- Global nodeSelector applied to all pods. Per-component nodeSelector is merged on top (component wins).
 #    Also carries the YAML anchor `&hdNodeSelector` that clickhouse.nodeSelector aliases below (sub-chart values
@@ -29,7 +21,6 @@ tolerations: &hdTolerations
     effect: "NoSchedule"
 
 # -- Build provenance metadata annotated on pods
->>>>>>> 4873678 (fix(clickhouse): alias nodeSelector to the global anchor, like tolerations)
 build:
   ref: ''
   sha: ''
@@ -274,14 +265,6 @@ clickhouse:
     security:
       allowInsecureImages: true
   enabled: false
-<<<<<<< HEAD
-  image:
-    registry: quay.io
-    repository: duplocloud/langfuse-clickhouse
-  nodeSelector: {}
-  tolerations: *id001
-  resourcesPreset: medium
-=======
   # -- Tolerations for the ClickHouse pod. Aliases the global `tolerations` anchor
   #    so it stays in sync (sub-chart values are a separate namespace and are not
   #    inherited). Override with an explicit list if this pod needs different
@@ -295,7 +278,6 @@ clickhouse:
   # -- Single shard, single replica: this feature needs one queryable node, not a
   #    cluster. Keeping both at 1 also lets ClickHouse Keeper (inter-node
   #    coordination, only meaningful for multi-replica clusters) stay disabled below.
->>>>>>> 4873678 (fix(clickhouse): alias nodeSelector to the global anchor, like tolerations)
   shards: 1
   replicaCount: 1
   keeper:
