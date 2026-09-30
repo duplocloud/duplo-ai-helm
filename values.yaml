@@ -193,10 +193,10 @@ nfs-server:
   enabled: false
   storageClass:
     name: nfs
-  tolerations: *id001
+  tolerations: *hdTolerations
 mongodb:
   enabled: true
-  tolerations: *id001
+  tolerations: *hdTolerations
   image:
     registry: quay.io
     repository: duplocloud/mongodb
@@ -265,6 +265,9 @@ clickhouse:
     security:
       allowInsecureImages: true
   enabled: false
+  image:
+    registry: quay.io
+    repository: duplocloud/langfuse-clickhouse
   # -- Tolerations for the ClickHouse pod. Aliases the global `tolerations` anchor
   #    so it stays in sync (sub-chart values are a separate namespace and are not
   #    inherited). Override with an explicit list if this pod needs different
@@ -275,6 +278,7 @@ clickhouse:
   #    override here, the same way it already sets mongodb.nodeSelector, since a
   #    fleet-wide channel cannot carry a per-install node-selector value.
   nodeSelector: *hdNodeSelector
+  resourcesPreset: medium
   # -- Single shard, single replica: this feature needs one queryable node, not a
   #    cluster. Keeping both at 1 also lets ClickHouse Keeper (inter-node
   #    coordination, only meaningful for multi-replica clusters) stay disabled below.
@@ -374,7 +378,7 @@ langfuse-stack:
           name: langfuse-secrets
           key: agentApiKeySecret
     nodeSelector: {}
-    tolerations: *id001
+    tolerations: *hdTolerations
     image:
       pullPolicy: IfNotPresent
     web:
@@ -411,7 +415,7 @@ langfuse-stack:
       networkPolicy:
         enabled: false
       nodeSelector: {}
-      tolerations: *id001
+      tolerations: *hdTolerations
   clickhouse:
     deploy: false
     host: helpdesk-clickhouse
@@ -436,7 +440,7 @@ langfuse-stack:
       enabled: false
     primary:
       nodeSelector: {}
-      tolerations: *id001
+      tolerations: *hdTolerations
   s3:
     deploy: true
     fullnameOverride: helpdesk-langfuse-stack-s3
@@ -450,7 +454,7 @@ langfuse-stack:
     networkPolicy:
       enabled: false
     nodeSelector: {}
-    tolerations: *id001
+    tolerations: *hdTolerations
 langfuseProxy:
   hostname: ''
   replicaCount: 1
