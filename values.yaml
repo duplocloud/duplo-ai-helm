@@ -14,7 +14,7 @@ build:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.0.6-9cb35434
+    tag: dev-1.0.6-66ac4b8e
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
