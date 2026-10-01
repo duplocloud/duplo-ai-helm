@@ -127,12 +127,38 @@ render selfhosted-override "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" --set mongodbBa
 assert_images "selfHosted: honours a mongodbBackup.image override" \
   "quay.io/duplocloud/mongodb:7.0.20" selfhosted-override
 
+# hardened=false: image.* is the fallback provider image, so an inherited backup follows it there.
 render selfhosted-inherit "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" \
+  --set mongodb.selfHosted.hardened=false \
   --set mongodbBackup.image=null \
   --set mongodb.selfHosted.image.repository=example.test/selfhosted-mongo \
   --set mongodb.selfHosted.image.tag=9.9.9
 assert_images "selfHosted: image=null inherits the selfHosted provider image" \
   "example.test/selfhosted-mongo:9.9.9" selfhosted-inherit
+
+# mongodb.selfHosted.hardened is on by default and swaps in the Docker Hardened Images tags, which
+# exist for linux/amd64 only. A backup on their tools image must carry the amd64 node requirement;
+# the default backup image is multi-arch and must not. Both cases set the flag explicitly so they
+# still say what they test if the default moves again.
+render selfhosted-hardened-inherit "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" \
+  --set mongodb.selfHosted.hardened=true \
+  --set mongodbBackup.image=null
+assert_images "selfHosted hardened: image=null runs on the hardened tools image" \
+  "quay.io/duplocloud/dhi-mongodb@sha256:70ec8495bc60dc1cced1e769cc59aea4e2d02661ccb144b60152461fc66ece41" selfhosted-hardened-inherit
+if grep -q 'key: kubernetes.io/arch' "$RENDER_DIR/selfhosted-hardened-inherit.yaml"; then
+  pass "selfHosted hardened: the tools-image backup requires amd64 nodes"
+else
+  fail "selfHosted hardened: the tools-image backup requires amd64 nodes" "no kubernetes.io/arch requirement in the render"
+fi
+
+render selfhosted-hardened-default "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" --set mongodb.selfHosted.hardened=true
+assert_images "selfHosted hardened: the backup still defaults to the multi-arch image" \
+  "$BACKUP_IMAGE_DEFAULT" selfhosted-hardened-default
+if grep -q 'key: kubernetes.io/arch' "$RENDER_DIR/selfhosted-hardened-default.yaml"; then
+  fail "selfHosted hardened: the multi-arch backup is not pinned to amd64" "found a kubernetes.io/arch requirement"
+else
+  pass "selfHosted hardened: the multi-arch backup is not pinned to amd64"
+fi
 
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"

@@ -199,10 +199,23 @@ mongodb:
     resourcePolicy: keep
   selfHosted:
     enabled: false
+    hardened: true
     image:
       repository: quay.io/duplocloud/mongodb
       tag: 7.0.14
+      toolsTag: ''
+      digest: ''
+      toolsDigest: ''
       pullPolicy: IfNotPresent
+    hardenedImage:
+      repository: quay.io/duplocloud/dhi-mongodb
+      tag: 8.0-debian13
+      toolsTag: 8.0-debian13-compat
+      # Pinned by digest, so a refresh of the mirror cannot change what a pod pulls when it lands on a node
+      # without the image cached. The tags above stay for readability and move together with these.
+      digest: sha256:ea2ce76965b9eccd83793d0ba9306eeef9ab2b2660cbf27fd2338b9a15b8ae4c
+      toolsDigest: sha256:70ec8495bc60dc1cced1e769cc59aea4e2d02661ccb144b60152461fc66ece41
+    extraArgs: []
     resources:
       requests:
         cpu: 500m
