@@ -37,6 +37,8 @@ spec:
       initContainers:
         - name: wait-for-mongo
           image: busybox:1.36
+          securityContext:
+            {{- toYaml .Values.backend.securityContext | nindent 12 }}
           command:
             - sh
             - -c
@@ -50,7 +52,13 @@ spec:
         - name: wait-for-external-db
           image: "{{ .Values.backend.initContainer.image.repository }}:{{ .Values.backend.initContainer.image.tag }}"
           imagePullPolicy: {{ .Values.backend.initContainer.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.backend.securityContext | nindent 12 }}
           env:
+            # mongosh keeps its history and config under $HOME, and the image's /data/db belongs to uid 999, so
+            # the pod's uid cannot write there and every attempt logs an EACCES warning over the real error.
+            - name: HOME
+              value: /tmp
             - name: HELPDESK_MONGO_CONNECTION_STRING
               valueFrom:
                 secretKeyRef:

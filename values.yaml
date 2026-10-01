@@ -133,6 +133,25 @@ backend:
   # -- Annotations added to backend pods
   podAnnotations: {}
 
+  # -- Pod-level security context for the backend pod. 1001 matches the image, which already runs as appuser
+  #    (uid 1001), and keeps the existing backend PVC and the shared /data volume on their ownership; nothing in
+  #    the image needs to be writable by the runtime uid. fsGroup gives newly provisioned volumes the same group.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+    runAsGroup: 1001
+    fsGroup: 1001
+    seccompProfile:
+      type: RuntimeDefault
+
+  # -- Container-level security context for the backend container (NIST SP 800-190): no privilege escalation and
+  #    no capabilities. Kestrel binds 60021, an unprivileged port, so none are needed.
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+
   # -- nodeSelector for backend pods (merged with global nodeSelector)
   nodeSelector: {}
   # -- Tolerations for backend pods
