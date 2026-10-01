@@ -3,7 +3,7 @@
 {{- end }}
 
 {{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled }}
-  {{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the multi-arch StatefulSet (Graviton/arm64)." }}
+  {{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the self-hosted StatefulSet." }}
 {{- end }}
 
 {{- if and .Values.externalClickhouse.connectionUrl .Values.externalClickhouse.existingSecret }}
