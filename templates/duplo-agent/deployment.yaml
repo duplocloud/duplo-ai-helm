@@ -11,6 +11,11 @@ spec:
   {{- if not .Values.duploAgent.hpa.enabled }}
   replicas: {{ .Values.duploAgent.replicaCount }}
   {{- end }}
+  # Never drop below the running replica count during a rolling update: surge a new pod,
+  # wait for it to become Ready, then terminate an old one (which drains its in-flight
+  # turns on SIGTERM). Matches slack-backend/teams-backend/xterm. Capacity/PVC caveats
+  # on the shared helper.
+  {{- include "duplo-ai-helpdesk.rolloutStrategy" (dict "root" $ "component" .Values.duploAgent) | nindent 2 }}
   selector:
     matchLabels:
       {{- include "duplo-ai-helpdesk.duploAgent.selectorLabels" . | nindent 6 }}
@@ -24,7 +29,9 @@ spec:
       labels:
         {{- include "duplo-ai-helpdesk.duploAgent.selectorLabels" . | nindent 8 }}
     spec:
-      terminationGracePeriodSeconds: {{ .Values.duploAgent.terminationGracePeriodSeconds }}
+      {{- /* Flag off: the agent's pre-feature grace period, hoisted to a value rather than
+             a magic literal (the backend omits the field instead — it never had one). */}}
+      terminationGracePeriodSeconds: {{ if .Values.gracefulDrain.enabled }}{{ .Values.duploAgent.terminationGracePeriodSeconds }}{{ else }}{{ int .Values.gracefulDrain.fallbackGracePeriodSeconds }}{{ end }}
       serviceAccountName: {{ include "duplo-ai-helpdesk.duploAgent.serviceAccountName" . }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -50,9 +57,19 @@ spec:
             {{- toYaml .Values.duploAgent.startupProbe | nindent 12 }}
           resources:
             {{- toYaml .Values.duploAgent.resources | nindent 12 }}
+          {{- if .Values.gracefulDrain.enabled }}
+          {{- include "duplo-ai-helpdesk.drainPreStop" .Values.duploAgent | nindent 10 }}
+          {{- end }}
           env:
             - name: AGENT_CALLBACK_BASE_URL
               value: {{ if not .Values.config.aiStudioIsMasterDisabled }}{{ .Values.config.duploMasterUrl | quote }}{{ else }}{{ .Values.config.authFrontendBaseUrl | quote }}{{ end }}
+            {{- if .Values.gracefulDrain.enabled }}
+            # Drain-budget arithmetic (DUPLOAI-225): bound uvicorn's graceful shutdown to
+            # (terminationGracePeriodSeconds - preStopSleepSeconds - 30s margin) so chart
+            # value changes can't silently exceed the pod's real drain budget.
+            - name: CCA_GRACEFUL_SHUTDOWN_TIMEOUT
+              value: {{ include "duplo-ai-helpdesk.drainBudget" (dict "component" .Values.duploAgent "kind" "shutdown") | quote }}
+            {{- end }}
             {{- if .Values.config.azureBaseUrl }}
             - name: AZURE_BASE_URL
               value: {{ .Values.config.azureBaseUrl | quote }}
@@ -95,6 +112,10 @@ spec:
       {{- $nodeSelector := merge .Values.duploAgent.nodeSelector .Values.nodeSelector }}
       {{- with $nodeSelector }}
       nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.duploAgent.topologySpreadConstraints }}
+      topologySpreadConstraints:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- with .Values.duploAgent.affinity }}

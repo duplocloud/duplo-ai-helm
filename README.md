@@ -44,6 +44,20 @@ helm upgrade --install <RELEASE_NAME> ./helm/duplo-ai-helpdesk \
 
 Add `--kubeconfig <PATH>` if not using the default kubeconfig.
 
+> **With `gracefulDrain.enabled=true`**, old pods may legitimately drain for up to
+> `terminationGracePeriodSeconds` (default 30 min) during a rollout. Raise `--timeout`
+> above that (e.g. `--timeout 35m`) — at `5m`, `--wait`/`--atomic` would declare a
+> mid-drain rollout failed and roll it back. The chart sets the Deployments'
+> `progressDeadlineSeconds` to grace + 600s for the same reason.
+
+> **Upgrade note — `duploAgent.terminationGracePeriodSeconds`.** It is now consumed *only*
+> when `gracefulDrain.enabled=true`. With the flag off (the default) the agent pod renders
+> `gracefulDrain.fallbackGracePeriodSeconds` (`120`, its pre-feature value) instead. An
+> install that had raised the agent knob must move that number to
+> `gracefulDrain.fallbackGracePeriodSeconds`; the render fails with that instruction rather
+> than dropping the value silently. `backend.terminationGracePeriodSeconds` is new in this
+> release, so nothing to carry over there.
+
 ---
 
 ## Versioning and Releases
@@ -512,6 +526,12 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
 | `ingress.enabled` | `false` | Enable ingress |
 | `ingress.className` | `alb` | Ingress class (`alb` / `nginx` / `azure-application-gateway`) |
+| `gracefulDrain.enabled` | `false` | Rolling-deploy drain: elevated grace periods, preStop hooks, derived app drain budgets. Enable only with drain-capable images (see values.yaml) |
+| `gracefulDrain.fallbackGracePeriodSeconds` | `120` | Agent grace period while `gracefulDrain.enabled=false` (its pre-feature value); the backend omits the field (k8s default 30s) |
+| `backend.terminationGracePeriodSeconds` / `duploAgent.terminationGracePeriodSeconds` | `1800` | Drain grace per component — consumed only when `gracefulDrain.enabled`. With the flag off, an agent value that is neither the chart default nor `fallbackGracePeriodSeconds` fails the render (see the upgrade note under [Deploy](#deploy)) |
+| `backend.preStopSleepSeconds` / `duploAgent.preStopSleepSeconds` | `30` | preStop endpoint-propagation sleep (only when `gracefulDrain.enabled`) |
+| `backend.podDisruptionBudget.enabled` / `duploAgent.podDisruptionBudget.enabled` | `false` | PDBs (`maxUnavailable: 1`); enable only with `replicaCount >= 2` |
+| `backend.topologySpreadConstraints` / `duploAgent.topologySpreadConstraints` | `[]` | Optional pod spread (raw k8s syntax); recommended with gracefulDrain + `replicaCount >= 2` |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
 | `config.googleCloudProject` | `""` | GCP project ID for Vertex AI calls. Required when `config.cloudProvider=GCP` |
 | `gateway.enabled` | `false` | Enable Gateway API resources (Gateway + HTTPRoute) — GCP GKE only |

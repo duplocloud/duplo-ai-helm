@@ -11,6 +11,11 @@ spec:
   {{- if not .Values.backend.hpa.enabled }}
   replicas: {{ .Values.backend.replicaCount }}
   {{- end }}
+  # Never drop below the running replica count during a rolling update: surge a new pod,
+  # wait for it to become Ready, then terminate an old one (which drains its in-flight
+  # turns on SIGTERM). Matches slack-backend/teams-backend/xterm. Capacity/PVC caveats
+  # on the shared helper.
+  {{- include "duplo-ai-helpdesk.rolloutStrategy" (dict "root" $ "component" .Values.backend) | nindent 2 }}
   selector:
     matchLabels:
       {{- include "duplo-ai-helpdesk.backend.selectorLabels" . | nindent 6 }}
@@ -26,6 +31,9 @@ spec:
       labels:
         {{- include "duplo-ai-helpdesk.backend.selectorLabels" . | nindent 8 }}
     spec:
+      {{- if .Values.gracefulDrain.enabled }}
+      terminationGracePeriodSeconds: {{ .Values.backend.terminationGracePeriodSeconds }}
+      {{- end }}{{/* flag off: omitted entirely — the k8s default 30s, exactly the pre-feature render */}}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -102,9 +110,24 @@ spec:
                 name: {{ include "duplo-ai-helpdesk.configMapName" . }}
             - secretRef:
                 name: {{ include "duplo-ai-helpdesk.secretName" . }}
-          {{- with .Values.backend.extraEnv }}
+          {{- if or .Values.gracefulDrain.enabled .Values.backend.extraEnv }}
           env:
+            {{- if .Values.gracefulDrain.enabled }}
+            # Drain-budget arithmetic (DUPLOAI-225): the app's shutdown ceiling derives from
+            # the SAME values that set the pod's grace period, so raising preStopSleepSeconds
+            # or lowering the grace period shrinks the app's drain wait automatically instead
+            # of silently violating budget = terminationGracePeriodSeconds - preStopSleep.
+            # ShutdownTimeout = budget - 30s (margin for the rest of host shutdown);
+            # MaxWait = budget - 70s (stays under ShutdownTimeout; matches app defaults at
+            # the chart's default values: 1740 / 1700).
+            - name: GracefulDrain__ShutdownTimeoutSeconds
+              value: {{ include "duplo-ai-helpdesk.drainBudget" (dict "component" .Values.backend "kind" "shutdown") | quote }}
+            - name: GracefulDrain__MaxWaitSeconds
+              value: {{ include "duplo-ai-helpdesk.drainBudget" (dict "component" .Values.backend "kind" "maxwait") | quote }}
+            {{- end }}
+            {{- with .Values.backend.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
           livenessProbe:
             {{- toYaml .Values.backend.livenessProbe | nindent 12 }}
@@ -112,6 +135,9 @@ spec:
             {{- toYaml .Values.backend.readinessProbe | nindent 12 }}
           resources:
             {{- toYaml .Values.backend.resources | nindent 12 }}
+          {{- if .Values.gracefulDrain.enabled }}
+          {{- include "duplo-ai-helpdesk.drainPreStop" .Values.backend | nindent 10 }}
+          {{- end }}
           {{- if .Values.backend.persistence.enabled }}
           volumeMounts:
             {{- if .Values.backend.persistence.volumeMounts }}
@@ -142,6 +168,10 @@ spec:
       {{- $nodeSelector := merge .Values.backend.nodeSelector .Values.nodeSelector }}
       {{- with $nodeSelector }}
       nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.backend.topologySpreadConstraints }}
+      topologySpreadConstraints:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- with .Values.backend.affinity }}
