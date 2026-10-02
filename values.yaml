@@ -14,7 +14,7 @@ build:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.0.6-5408e01f
+    tag: dev-1.0.6-9616d4fb
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -89,7 +89,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 7c0dc02f180aa9f3faec9c4055e9ea1a651fddc4-linux-amd64
+    tag: 03a7723b055aa013d0a00d33555a8719cc37ef94-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -577,7 +577,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-7467d83
+    tag: dev-0.1.2-9b7838d
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 120
@@ -897,7 +897,7 @@ collector:
   enabled: false
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: dev-2a5bb79672c9632a4177e7965c97c6ea5bd0f961
+    tag: dev-866988f908ff871e4a7306c6acc4c58549b6f445
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
