@@ -61,11 +61,3 @@
    sub-chart(s) above, or their pods will stay Pending on tainted nodes. The chart defaults keep these in sync via a YAML anchor
    (`&hdTolerations`); this warning means an override has diverged from the global list.
 {{- end }}
-
-{{- if include "duplo-ai-helpdesk.clickHouseConnStringFromEnv" . }}
-
-ℹ️  NOTE: clickhouse.enabled=true WITH secrets.existingSecret SET
-   The backend builds Audit__ClickHouse__ConnectionString from the bundled ClickHouse's
-   admin password Secret ('{{ include "duplo-ai-helpdesk.clickHouseAdminSecretName" . }}'), so any
-   Audit__ClickHouse__ConnectionString key in '{{ .Values.secrets.existingSecret }}' is ignored.
-{{- end }}

@@ -110,22 +110,20 @@ spec:
                 name: {{ include "duplo-ai-helpdesk.configMapName" . }}
             - secretRef:
                 name: {{ include "duplo-ai-helpdesk.secretName" . }}
-          {{- if or .Values.gracefulDrain.enabled .Values.backend.extraEnv (include "duplo-ai-helpdesk.clickHouseConnStringFromEnv" .) }}
+          {{- $chSecretName := include "duplo-ai-helpdesk.clickHouseEnvSecretName" . }}
+          {{- if or .Values.gracefulDrain.enabled .Values.backend.extraEnv $chSecretName }}
           env:
-            {{- if include "duplo-ai-helpdesk.clickHouseConnStringFromEnv" . }}
-            # secrets.existingSecret skips this chart's Secret, so Audit__ClickHouse__ConnectionString is
-            # assembled here from the sub-chart's own admin-password Secret instead. Kubernetes expands
-            # $(HELPDESK_CLICKHOUSE_PASSWORD) from the entry above it, and an explicit env entry takes
-            # precedence over the same key in the envFrom Secret. The password is substituted unquoted, so
-            # one containing ; ' or " breaks the string (generated ones never do, and base64 '=' padding is
-            # fine inside an unquoted value).
-            - name: HELPDESK_CLICKHOUSE_PASSWORD
+            {{- if $chSecretName }}
+            # Read explicitly rather than through envFrom's Secret: when clickhouse.enabled, this
+            # key only ever lands in the dedicated clickhouse-secret.yaml, not in secrets.existingSecret
+            # or this chart's own Secret, and an externalClickhouse.existingSecret install is never
+            # the same Secret as envFrom's either. An explicit env entry takes precedence over the
+            # same key in envFrom regardless.
+            - name: Audit__ClickHouse__ConnectionString
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "duplo-ai-helpdesk.clickHouseAdminSecretName" . }}
-                  key: {{ include "duplo-ai-helpdesk.clickHouseAdminSecretKey" . }}
-            - name: Audit__ClickHouse__ConnectionString
-              value: {{ printf "Host=%s-clickhouse;Port=8123;Database=audit;Username=%s;Password=$(HELPDESK_CLICKHOUSE_PASSWORD)" .Release.Name (include "duplo-ai-helpdesk.clickHouseConnStringValue" .Values.clickhouse.auth.username) | quote }}
+                  name: {{ $chSecretName }}
+                  key: {{ include "duplo-ai-helpdesk.clickHouseEnvSecretKey" . }}
             {{- end }}
             {{- if .Values.gracefulDrain.enabled }}
             # Drain-budget arithmetic (DUPLOAI-225): the app's shutdown ceiling derives from

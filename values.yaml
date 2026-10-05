@@ -420,10 +420,10 @@ secrets:
   # -- MongoDB connection string (only used when mongodb.enabled=false)
   mongoDbConnectionString: ""
 
-  # -- ClickHouse connection string (only used when clickhouse.enabled=false).
-  #    ADO.NET-style, e.g. Host=my-clickhouse;Port=8123;Database=audit;Username=audit;Password=...
-  #    Note the key is Username, not User — ClickHouse.Client silently ignores an unrecognized
-  #    User key and falls back to the default account instead of erroring.
+  # -- Deprecated: use externalClickhouse.connectionUrl instead. Kept as a fallback alias
+  #    for one or two releases; this field is ignored once that one is set. Also ignored
+  #    entirely when secrets.existingSecret is set, which externalClickhouse.connectionUrl
+  #    cannot help either — use externalClickhouse.existingSecret for that case instead.
   clickHouseConnectionString: ""
 
   # -- Random secret for internal JWT signing (background job callbacks, local login).
@@ -610,10 +610,8 @@ mongodbBackup:
 clickhouse:
   # -- Enable the Bitnami ClickHouse sub-chart. Defaults to false (opt-in): the
   #    upstream docker.io/bitnami/clickhouse image isn't mirrored yet (see the TODO
-  #    above), and enabling this on an existing deployment without also setting
-  #    clickhouse.auth.password breaks `helm upgrade` (see clickHouseConnectionString
-  #    in _helpers.tpl). Set to false to use an external ClickHouse instance and
-  #    provide secrets.clickHouseConnectionString instead.
+  #    above). Set to false to use an external ClickHouse instance instead — see
+  #    externalClickhouse below.
   enabled: false
   # -- Tolerations for the ClickHouse pod. Aliases the global `tolerations` anchor
   #    so it stays in sync (sub-chart values are a separate namespace and are not
@@ -637,10 +635,24 @@ clickhouse:
   auth:
     # -- ClickHouse admin username
     username: audit
-    # -- ClickHouse admin password. Required when clickhouse.enabled=true, unless
-    #    secrets.existingSecret is set: the backend then reads the password from the
-    #    sub-chart's own Secret at runtime (see templates/backend/deployment.yaml).
+    # -- ClickHouse admin password. Leave empty to have the chart generate one and
+    #    persist it across upgrades (same pattern as secrets.jwtSharedSecret) — see
+    #    duplo-ai-helpdesk.clickHouseAdminPassword in _helpers.tpl. Set explicitly
+    #    only to pin a known value.
     password: ""
+    # -- Points the sub-chart at the dedicated Secret templates/clickhouse-secret.yaml
+    #    creates, rather than letting the sub-chart generate and store its own separate
+    #    admin password. The `tpl` call is the sub-chart's own mechanism (clickhouse.secretName)
+    #    for templating this string — do not change it to a literal value, or the sub-chart's
+    #    password and this chart's Secret can drift out of sync.
+    #
+    #    Deliberately built from .Release.Name alone, not duplo-ai-helpdesk.fullname: tpl
+    #    evaluates this string with the sub-chart's OWN context, where .Chart.Name is
+    #    "clickhouse", not "helpdesk" — fullname would silently resolve to the wrong
+    #    secret name there. .Release.Name is the one thing guaranteed identical in every
+    #    (sub)chart's context within one release, so it's the only safe ingredient here.
+    existingSecret: '{{ .Release.Name }}-clickhouse-auth'
+    existingSecretKey: admin-password
   # Unlike the MongoDB sub-chart, this chart has no auth.database equivalent to
   # pre-create the database — do it via a startdb script instead.
   #
@@ -671,6 +683,22 @@ clickhouse:
     # -- StorageClass for the ClickHouse PVC. Leave empty to use the cluster default.
     storageClass: ""
     existingClaim: ""
+
+# -----------------------------------------------------------------------------
+# External ClickHouse — only read when clickhouse.enabled=false, for an install that
+# points the backend's Audit Logs search at a ClickHouse instance this chart doesn't own.
+# -----------------------------------------------------------------------------
+externalClickhouse:
+  # -- ADO.NET-style connection string, e.g.
+  #    Host=my-clickhouse;Port=8123;Database=audit;Username=audit;Password=...
+  #    Mutually exclusive with existingSecret below (validated in templates/validate.yaml).
+  connectionUrl: ""
+  # -- Name of a pre-existing Secret holding the connection string. Read by the backend
+  #    as an explicit env var the same way the bundled clickhouse.enabled=true case is,
+  #    so — unlike connectionUrl — this works regardless of secrets.existingSecret.
+  existingSecret: ""
+  # -- Key inside existingSecret holding the connection string.
+  existingSecretKey: Audit__ClickHouse__ConnectionString
 
 # -----------------------------------------------------------------------------
 # xterm (terminal + SSO-proxy sidecar)
