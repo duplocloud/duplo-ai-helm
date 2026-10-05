@@ -770,9 +770,11 @@ ordering trap.
 
 > ⚠️ **`secrets.existingSecret`:** when set, the chart Secret is not rendered, so the
 > token keys are not injected. Add both `Agent__ApiAuthToken` and `CCA_API_AUTH_TOKEN`
-> (same value) to your external secret yourself. The chart cannot validate this — an
-> `existingSecret` missing `CCA_API_AUTH_TOKEN` renders cleanly and the agent pods fail
-> to start.
+> (same value) to your external secret yourself, then `kubectl rollout restart` the
+> backend Deployment, since its pods load these keys only at start and a change to
+> that Secret does not roll them. With `enforce` on, the render fails when Helm can
+> read that Secret and it lacks `CCA_API_AUTH_TOKEN` or the two keys disagree, and
+> otherwise the agent pods fail to start.
 >
 > ⚠️ **Non-backend callers:** the backend change wires only the backend's outbound
 > calls. **Every** other caller 401s the moment `enforce` is true. Audit and wire them

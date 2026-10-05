@@ -241,8 +241,11 @@ jobs:
 
           # The token is minted unconditionally now: there is no configuration in which
           # the pair is left unauthenticated because no secret exists.
+          # Anchored on the key: an unanchored grep also matches the *_PREVIOUS keys,
+          # which this Secret always renders, so it would pass even if the current
+          # token stopped being minted.
           for key in Agent__ApiAuthToken CCA_API_AUTH_TOKEN; do
-            if ! grep -q "$key" "$RUNNER_TEMP/rendered-default.yaml"; then
+            if ! grep -q "^  $key:" "$RUNNER_TEMP/rendered-default.yaml"; then
               echo "Error: $key missing from the default render; the token must always be minted"
               exit 1
             fi
