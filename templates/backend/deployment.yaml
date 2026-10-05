@@ -117,7 +117,8 @@ spec:
             # assembled here from the sub-chart's own admin-password Secret instead. Kubernetes expands
             # $(HELPDESK_CLICKHOUSE_PASSWORD) from the entry above it, and an explicit env entry takes
             # precedence over the same key in the envFrom Secret. The password is substituted unquoted, so
-            # one containing ; = ' or " breaks the string (the generated ones never do).
+            # one containing ; ' or " breaks the string (generated ones never do, and base64 '=' padding is
+            # fine inside an unquoted value).
             - name: HELPDESK_CLICKHOUSE_PASSWORD
               valueFrom:
                 secretKeyRef:
