@@ -59,8 +59,12 @@ spec:
                    integrated install it has to be the portal — skills call Duplo APIs with the
                    user's own duplo_token.
 
-                   The agentCallback goes somewhere else: straight to this release's backend
-                   Service. Through the portal the request meets the frontdoor's auth adapter,
+                   The agentCallback goes somewhere else: once apiAuth.enforce hands the agent
+                   the secret, it goes straight to this release's backend Service, and to
+                   AGENT_CALLBACK_BASE_URL until then (the agent half picks this host only when
+                   it holds the secret — claude-code-generic-ai-agent#126). So before enforce is
+                   on, do not look for the callback at the backend Service; it is not there yet.
+                   Through the portal the request meets the frontdoor's auth adapter,
                    which trades any bearer that is not a JWT at OAuth and 401s when OAuth does not
                    recognise it — and the shared token minted in secret.yaml is not a JWT, so it
                    would be rejected there before the backend's own check saw it. A 401 on a

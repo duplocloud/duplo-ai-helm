@@ -737,14 +737,17 @@ present, so the stages are:
    next step would then 401 every call. Verify the header is actually flowing:
 
    ```bash
-   # 1. Backend has the token in its environment
-   kubectl exec -n <NAMESPACE> deploy/<RELEASE>-backend -- printenv Agent__ApiAuthToken
+   # 1. Fingerprint of the token the backend holds
+   kubectl exec -n <NAMESPACE> deploy/<RELEASE>-backend -- printenv Agent__ApiAuthToken | tr -d '\n' | shasum -a 256 | cut -c1-12
 
-   # 2. Agent is actually receiving Authorization: Bearer on inbound requests
-   kubectl logs -n <NAMESPACE> deploy/<RELEASE>-duplo-agent | grep -i "authorization: bearer"
+   # 2. The agent logs each bearer it sees once, by fingerprint. One line must carry the value from 1
+   kubectl logs -n <NAMESPACE> deploy/<RELEASE>-duplo-agent | grep "bearer fingerprint"
    ```
 
-   Both must be non-empty. Only then proceed.
+   The agent never logs the header itself, so do not grep for `Authorization`. It logs a
+   `request with bearer fingerprint` line once per distinct bearer — the first 12 hex of the
+   token's SHA-256 — so the fingerprint from step 1 must appear in step 2's output. A caller
+   presenting some other token shows up as a second, different fingerprint. Only then proceed.
 
    While the agent is not enforcing it logs every request that arrives **without** the
    header, deduplicated by path. That list is the caller audit: anything in it besides the

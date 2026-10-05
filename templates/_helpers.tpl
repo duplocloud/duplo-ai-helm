@@ -242,8 +242,16 @@ Fails if nfs-server is enabled alongside an explicit storageClass (conflicting c
        second flag. The one remaining way to enforce without a token is an external
        secret that does not carry the keys: the chart skips its own Secret entirely
        in that case, the agent cannot resolve its secretKeyRef, and every agent pod
-       stays in CreateContainerConfigError. Fail the render instead. */}}
+       stays in CreateContainerConfigError. Fail the render instead -- but only once
+       the live Secret is visible and the key is genuinely absent, so an install that
+       adds the keys and re-runs gets through. A lookup miss (helm template with no
+       cluster, or RBAC that cannot read the Secret) yields an empty dict and the
+       guard stays quiet rather than blocking a deploy it cannot verify. */}}
+{{- $extSecret := dict }}
 {{- if and .Values.duploAgent.apiAuth.enforce .Values.secrets.existingSecret }}
+{{- $extSecret = lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret }}
+{{- end }}
+{{- if and $extSecret (not (hasKey ($extSecret.data | default dict) "CCA_API_AUTH_TOKEN")) }}
 {{- fail "duploAgent.apiAuth.enforce=true with secrets.existingSecret set: the chart does not manage that Secret, so it cannot mint the shared token. Add BOTH Agent__ApiAuthToken and CCA_API_AUTH_TOKEN (same value) to your external secret, then re-run. (Agent__ApiAuthTokenPrevious and CCA_API_AUTH_TOKEN_PREVIOUS are optional, and only needed while rotating.) Without them the agent cannot resolve its secretKeyRef and every agent pod stays in CreateContainerConfigError. To back enforcement out, set enforce=false and roll it out." }}
 {{- end }}
 {{- if .Values.internalIngress.enabled }}
