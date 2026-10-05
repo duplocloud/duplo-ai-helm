@@ -159,6 +159,39 @@ fail silently instead of at `helm install` time.
 {{- end }}
 
 {{/*
+True when the backend must build Audit__ClickHouse__ConnectionString itself: the
+bundled ClickHouse is enabled but secrets.existingSecret skips this chart's
+Secret template, which is otherwise the only place that key is rendered. See the
+backend Deployment's env block.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseConnStringFromEnv" -}}
+{{- if and .Values.clickhouse.enabled .Values.secrets.existingSecret }}true{{- end }}
+{{- end }}
+
+{{/*
+Name and key of the Secret holding the ClickHouse sub-chart's admin password,
+mirroring the sub-chart's own clickhouse.secretName / clickhouse.secretKey
+helpers so the backend reads the same password ClickHouse starts with. The
+default name follows the same <release>-clickhouse assumption as the Host in
+clickHouseConnectionString above.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseAdminSecretName" -}}
+{{- if .Values.clickhouse.auth.existingSecret }}
+{{- tpl .Values.clickhouse.auth.existingSecret . }}
+{{- else }}
+{{- printf "%s-clickhouse" .Release.Name }}
+{{- end }}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.clickHouseAdminSecretKey" -}}
+{{- if .Values.clickhouse.auth.existingSecret }}
+{{- tpl .Values.clickhouse.auth.existingSecretKey . }}
+{{- else }}
+{{- print "admin-password" }}
+{{- end }}
+{{- end }}
+
+{{/*
 Build provenance annotations (omitted when values are empty)
 */}}
 {{- define "duplo-ai-helpdesk.buildAnnotations" -}}

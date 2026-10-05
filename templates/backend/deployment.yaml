@@ -110,8 +110,22 @@ spec:
                 name: {{ include "duplo-ai-helpdesk.configMapName" . }}
             - secretRef:
                 name: {{ include "duplo-ai-helpdesk.secretName" . }}
-          {{- if or .Values.gracefulDrain.enabled .Values.backend.extraEnv }}
+          {{- if or .Values.gracefulDrain.enabled .Values.backend.extraEnv (include "duplo-ai-helpdesk.clickHouseConnStringFromEnv" .) }}
           env:
+            {{- if include "duplo-ai-helpdesk.clickHouseConnStringFromEnv" . }}
+            # secrets.existingSecret skips this chart's Secret, so Audit__ClickHouse__ConnectionString is
+            # assembled here from the sub-chart's own admin-password Secret instead. Kubernetes expands
+            # $(HELPDESK_CLICKHOUSE_PASSWORD) from the entry above it, and an explicit env entry takes
+            # precedence over the same key in the envFrom Secret. The password is substituted unquoted, so
+            # one containing ; = ' or " breaks the string (the generated ones never do).
+            - name: HELPDESK_CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.clickHouseAdminSecretName" . }}
+                  key: {{ include "duplo-ai-helpdesk.clickHouseAdminSecretKey" . }}
+            - name: Audit__ClickHouse__ConnectionString
+              value: {{ printf "Host=%s-clickhouse;Port=8123;Database=audit;Username=%s;Password=$(HELPDESK_CLICKHOUSE_PASSWORD)" .Release.Name (include "duplo-ai-helpdesk.clickHouseConnStringValue" .Values.clickhouse.auth.username) | quote }}
+            {{- end }}
             {{- if .Values.gracefulDrain.enabled }}
             # Drain-budget arithmetic (DUPLOAI-225): the app's shutdown ceiling derives from
             # the SAME values that set the pod's grace period, so raising preStopSleepSeconds

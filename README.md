@@ -521,7 +521,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodb.auth.rootPassword` | `""` | **Required.** MongoDB root password |
 | `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
-| `clickhouse.auth.password` | `""` | **Required.** ClickHouse admin password |
+| `clickhouse.auth.password` | `""` | **Required**, unless `secrets.existingSecret` is set (the backend then reads the password from the ClickHouse sub-chart's Secret). ClickHouse admin password |
 | `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
 | `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
 | `ingress.enabled` | `false` | Enable ingress |

@@ -637,7 +637,9 @@ clickhouse:
   auth:
     # -- ClickHouse admin username
     username: audit
-    # -- ClickHouse admin password. Required when clickhouse.enabled=true.
+    # -- ClickHouse admin password. Required when clickhouse.enabled=true, unless
+    #    secrets.existingSecret is set: the backend then reads the password from the
+    #    sub-chart's own Secret at runtime (see templates/backend/deployment.yaml).
     password: ""
   # Unlike the MongoDB sub-chart, this chart has no auth.database equivalent to
   # pre-create the database — do it via a startdb script instead.
