@@ -1,26 +1,12 @@
 nameOverride: ''
 fullnameOverride: ''
 imagePullSecrets: []
-
-# -- Global nodeSelector applied to all pods. Per-component nodeSelector is merged on top (component wins).
-#    Also carries the YAML anchor `&hdNodeSelector` that clickhouse.nodeSelector aliases below (sub-chart values
-#    are a separate namespace and are not inherited, so the alias keeps the two in sync). An install that needs
-#    the ClickHouse pod on different nodes than this default can still override clickhouse.nodeSelector directly.
-nodeSelector: &hdNodeSelector {}
-
-# -- Global tolerations applied to all pods (including the mongodb and
-#    nfs-server-provisioner sub-charts). Per-component tolerations are appended on top.
-#    This list is the SINGLE SOURCE OF TRUTH: it carries the YAML anchor `&hdTolerations`
-#    that mongodb.tolerations and nfs-server.tolerations alias below (sub-chart values are
-#    a separate namespace and are not inherited, so the alias keeps all three in sync).
-#    Edit the toleration here and every pod — including the sub-charts — follows.
-tolerations: &hdTolerations
-  - key: "dedicated"
-    operator: "Equal"
-    value: "hd"
-    effect: "NoSchedule"
-
-# -- Build provenance metadata annotated on pods
+nodeSelector: &id002 {}
+tolerations: &id001
+- key: dedicated
+  operator: Equal
+  value: hd
+  effect: NoSchedule
 build:
   ref: ''
   sha: ''
@@ -103,7 +89,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: rc-0.2.23-13f6b70
+    tag: rc-0.2.23-991cc39
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -194,10 +180,10 @@ nfs-server:
   enabled: false
   storageClass:
     name: nfs
-  tolerations: *hdTolerations
+  tolerations: *id001
 mongodb:
   enabled: true
-  tolerations: *hdTolerations
+  tolerations: *id001
   image:
     registry: quay.io
     repository: duplocloud/mongodb
@@ -269,20 +255,9 @@ clickhouse:
   image:
     registry: quay.io
     repository: duplocloud/langfuse-clickhouse
-  # -- Tolerations for the ClickHouse pod. Aliases the global `tolerations` anchor
-  #    so it stays in sync (sub-chart values are a separate namespace and are not
-  #    inherited). Override with an explicit list if this pod needs different
-  #    tolerations.
-  tolerations: *hdTolerations
-  # -- nodeSelector for the ClickHouse pod. Aliases the global `nodeSelector` anchor,
-  #    same reasoning as tolerations above. A tenant-pinned install needs an explicit
-  #    override here, the same way it already sets mongodb.nodeSelector, since a
-  #    fleet-wide channel cannot carry a per-install node-selector value.
-  nodeSelector: *hdNodeSelector
+  tolerations: *id001
+  nodeSelector: *id002
   resourcesPreset: medium
-  # -- Single shard, single replica: this feature needs one queryable node, not a
-  #    cluster. Keeping both at 1 also lets ClickHouse Keeper (inter-node
-  #    coordination, only meaningful for multi-replica clusters) stay disabled below.
   shards: 1
   replicaCount: 1
   keeper:
@@ -379,7 +354,7 @@ langfuse-stack:
           name: langfuse-secrets
           key: agentApiKeySecret
     nodeSelector: {}
-    tolerations: *hdTolerations
+    tolerations: *id001
     image:
       pullPolicy: IfNotPresent
     web:
@@ -416,7 +391,7 @@ langfuse-stack:
       networkPolicy:
         enabled: false
       nodeSelector: {}
-      tolerations: *hdTolerations
+      tolerations: *id001
   clickhouse:
     deploy: false
     host: helpdesk-clickhouse
@@ -441,7 +416,7 @@ langfuse-stack:
       enabled: false
     primary:
       nodeSelector: {}
-      tolerations: *hdTolerations
+      tolerations: *id001
   s3:
     deploy: true
     fullnameOverride: helpdesk-langfuse-stack-s3
@@ -455,7 +430,7 @@ langfuse-stack:
     networkPolicy:
       enabled: false
     nodeSelector: {}
-    tolerations: *hdTolerations
+    tolerations: *id001
 langfuseProxy:
   hostname: ''
   replicaCount: 1
