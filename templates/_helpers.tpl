@@ -134,27 +134,74 @@ field instead of failing loudly.
 {{- end -}}
 
 {{/*
-ClickHouse connection string (ADO.NET style, consumed by Duplo.Ai.Common's
-ClickHouseAuditOptions). When clickhouse.enabled=true, constructs it from the
-sub-chart's own auth values and Service name (Bitnami's default HTTP port is
-8123). Otherwise, falls back to secrets.clickHouseConnectionString.
-
-An empty clickhouse.auth.password is deliberately rejected here (via `required`)
-rather than rendered as-is: the sub-chart auto-generates and stores its own
-random admin password when auth.password is left empty (Bitnami's
-common.secrets.passwords.manage), so a literal empty password here would embed
-a connection string that never matches the real one — and ClickHouseAuditSink
-only logs a warning on a failed connection, so that mismatch would otherwise
-fail silently instead of at `helm install` time.
+Fully qualified name the ClickHouse sub-chart gives its own resources (Service,
+Secret, StatefulSet). Mirrors common.names.fullname (vendored in the sub-chart)
+exactly, by calling that same shared named template with a context shaped the
+way the sub-chart's own templates call it — rather than re-guessing the
+<release>-clickhouse convention, which diverges the moment clickhouse.
+fullnameOverride is set.
 */}}
-{{- define "duplo-ai-helpdesk.clickHouseConnectionString" -}}
-{{- if .Values.clickhouse.enabled }}
-{{- $password := required "clickhouse.auth.password is required when clickhouse.enabled=true — the sub-chart auto-generates its own random password when this is left empty, which this connection string can't know" .Values.clickhouse.auth.password }}
-{{- $username := include "duplo-ai-helpdesk.clickHouseConnStringValue" .Values.clickhouse.auth.username }}
-{{- $escapedPassword := include "duplo-ai-helpdesk.clickHouseConnStringValue" $password }}
-{{- printf "Host=%s-clickhouse;Port=8123;Database=audit;Username=%s;Password=%s" .Release.Name $username $escapedPassword }}
+{{- define "duplo-ai-helpdesk.clickHouseFullname" -}}
+{{- include "common.names.fullname" (dict "Values" .Values.clickhouse "Chart" (dict "Name" "clickhouse") "Release" .Release) -}}
+{{- end -}}
+
+{{/*
+ClickHouse admin password: clickhouse.auth.password if set, else generated once
+and persisted across upgrades by reading it back from this release's own
+Secret — same lookup-then-randAlphaNum pattern secret.yaml already uses for
+Authentication__JwtSharedSecret and Encryption__MasterKey. This is the single
+source of truth for the password: clickhouse.auth.existingSecret (values.yaml)
+points the sub-chart at the Secret this value is rendered into, so the
+sub-chart never generates a password of its own to drift out of sync with it.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseAdminPassword" -}}
+{{- if .Values.clickhouse.auth.password }}
+{{- .Values.clickhouse.auth.password }}
 {{- else }}
-{{- .Values.secrets.clickHouseConnectionString }}
+{{- (lookup "v1" "Secret" .Release.Namespace (printf "%s-clickhouse-auth" .Release.Name)) | dig "data" "admin-password" "" | b64dec | default (randAlphaNum 32) }}
+{{- end }}
+{{- end }}
+
+{{/*
+ClickHouse connection string (ADO.NET style, consumed by Duplo.Ai.Common's
+ClickHouseAuditOptions), built from explicit host/username/password rather than
+deriving the password itself — templates/clickhouse-secret.yaml computes the
+password exactly once via clickHouseAdminPassword and passes that same string
+in here, so the admin-password key and this connection string's Password=
+field can never diverge. (They did during development: calling
+clickHouseAdminPassword a second time here, independently, meant its
+randAlphaNum fallback generated a different value each call, since nothing
+caches it between calls within one render.) Escapes both fields via
+clickHouseConnStringValue so a value containing ';', '=', '"' or "'" is still
+handled correctly.
+Takes a dict: host, username, password.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseConnStringFor" -}}
+{{- $username := include "duplo-ai-helpdesk.clickHouseConnStringValue" .username }}
+{{- $password := include "duplo-ai-helpdesk.clickHouseConnStringValue" .password }}
+{{- printf "Host=%s;Port=8123;Database=audit;Username=%s;Password=%s" .host $username $password }}
+{{- end }}
+
+{{/*
+Name and key of the Secret the backend should read Audit__ClickHouse__ConnectionString
+from as an explicit env var, bypassing envFrom entirely — empty when neither
+case applies, meaning the backend relies on envFrom's Secret instead (which only
+ever carries this key via secrets.clickHouseConnectionString/externalClickhouse.connectionUrl,
+and only when secrets.existingSecret is unset). See the backend Deployment's env block.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseEnvSecretName" -}}
+{{- if .Values.clickhouse.enabled }}
+{{- printf "%s-clickhouse-auth" .Release.Name }}
+{{- else if .Values.externalClickhouse.existingSecret }}
+{{- tpl .Values.externalClickhouse.existingSecret . }}
+{{- end }}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.clickHouseEnvSecretKey" -}}
+{{- if .Values.clickhouse.enabled }}
+{{- print "Audit__ClickHouse__ConnectionString" }}
+{{- else if .Values.externalClickhouse.existingSecret }}
+{{- tpl .Values.externalClickhouse.existingSecretKey . }}
 {{- end }}
 {{- end }}
 
