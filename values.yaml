@@ -555,7 +555,10 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-4b7fcf1
+    # -- Minimum for duploAgent.apiAuth.enforce: this is the first image carrying
+    #    ApiAuthMiddleware (claude-code-generic-ai-agent#126, merge commit eefc34d).
+    #    Enforcement is image-side, so an older tag renders green and enforces nothing.
+    tag: dev-0.1.2-eefc34d
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 120

@@ -716,11 +716,18 @@ reports success.
 
 | Component | Minimum tag | Provides |
 | --- | --- | --- |
-| `duploAgent.image.tag` | _TBD — must contain `ApiAuthMiddleware`_ | Reads `CCA_API_AUTH_TOKEN`, enforces the bearer header |
+| `duploAgent.image.tag` | `dev-0.1.2-eefc34d` | Reads `CCA_API_AUTH_TOKEN`, enforces the bearer header (`ApiAuthMiddleware`), and logs each inbound bearer by fingerprint |
 | `backend.image.tag` | _TBD — backend PR #380 or later_ | Reads `Agent__ApiAuthToken`, sends the header on outbound agent calls |
 
+The agent minimum is the image built from `claude-code-generic-ai-agent` PR #126
+(merge commit `eefc34d`), and it is this chart's default `duploAgent.image.tag`. The
+backend row stays TBD until `duplo-ai-helpdesk` PR #380 merges and publishes an image —
+fill it in before relying on `enforce` in an environment you care about.
+
 Confirm both before flipping `enforce`. `enforce: true` on an agent image without
-`ApiAuthMiddleware` gives you no protection and no error.
+`ApiAuthMiddleware` gives you no protection and no error. Until the backend minimum
+exists, no backend image sends the header at all, so `enforce: true` `401`s every
+backend call instead of failing open — loud, but still an outage.
 
 ### Staged rollout
 
