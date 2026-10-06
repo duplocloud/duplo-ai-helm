@@ -3,5 +3,11 @@
 {{- end }}
 
 {{- if and .Values.externalClickhouse.connectionUrl .Values.externalClickhouse.existingSecret }}
-  {{- fail "externalClickhouse.connectionUrl and externalClickhouse.existingSecret are mutually exclusive — set only one" }}
+  {{- fail "externalClickhouse.connectionUrl and externalClickhouse.existingSecret are mutually exclusive. Set only one" }}
+{{- end }}
+
+{{- if and .Values.secrets.existingSecret (or .Values.externalClickhouse.connectionUrl .Values.secrets.clickHouseConnectionString) }}
+  {{- fail (printf "%s %s"
+      "secrets.existingSecret is set, so externalClickhouse.connectionUrl and secrets.clickHouseConnectionString are not applied."
+      "Use externalClickhouse.existingSecret") }}
 {{- end }}

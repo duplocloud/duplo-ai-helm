@@ -420,10 +420,8 @@ secrets:
   # -- MongoDB connection string (only used when mongodb.enabled=false)
   mongoDbConnectionString: ""
 
-  # -- Deprecated: use externalClickhouse.connectionUrl instead. Kept as a fallback alias
-  #    for one or two releases; this field is ignored once that one is set. Also ignored
-  #    entirely when secrets.existingSecret is set, which externalClickhouse.connectionUrl
-  #    cannot help either — use externalClickhouse.existingSecret for that case instead.
+  # -- Deprecated alias for externalClickhouse.connectionUrl. Ignored once that field is set. A non-empty value fails
+  #    the render when secrets.existingSecret is set. Use externalClickhouse.existingSecret, which the backend reads.
   clickHouseConnectionString: ""
 
   # -- Random secret for internal JWT signing (background job callbacks, local login).
@@ -691,7 +689,8 @@ clickhouse:
 externalClickhouse:
   # -- ADO.NET-style connection string, e.g.
   #    Host=my-clickhouse;Port=8123;Database=audit;Username=audit;Password=...
-  #    Mutually exclusive with existingSecret below (validated in templates/validate.yaml).
+  #    Mutually exclusive with existingSecret below (templates/validate.yaml). A non-empty value also fails the
+  #    render when secrets.existingSecret is set. Use existingSecret below for that case.
   connectionUrl: ""
   # -- Name of a pre-existing Secret holding the connection string. Read by the backend
   #    as an explicit env var the same way the bundled clickhouse.enabled=true case is,
