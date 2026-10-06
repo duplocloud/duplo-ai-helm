@@ -416,29 +416,23 @@ assert_has "the global nodeSelector merges into the installer's, and the install
         pool: installer
         tenantname: duploservices-t1
 "
-assert_has "a node that stops heartbeating does not drop the pod at 300s" installer-statefulset "
-      tolerations:
-        - effect: NoExecute
-          key: node.kubernetes.io/not-ready
-          operator: Exists
-        - effect: NoExecute
-          key: node.kubernetes.io/unreachable
-          operator: Exists"
-assert_lacks "those tolerations set no tolerationSeconds, so the 300s default does not apply" installer-statefulset "tolerationSeconds"
 assert_has "the global tolerations follow the installer's" installer-placed "
       tolerations:
-        - effect: NoExecute
-          key: node.kubernetes.io/not-ready
-          operator: Exists
-        - effect: NoExecute
-          key: node.kubernetes.io/unreachable
-          operator: Exists
         - key: extra
           operator: Exists
         - effect: NoSchedule
           key: dedicated
           operator: Equal
           value: hd"
+
+# fullname here is release-helpdesk, 51 characters. Truncating to 42 before -installer leaves 52, which with the
+# revision hash still fits the 63-character controller-revision-hash label.
+helm template customer-acme-production-tenant-01-eu-west "$CHART_DIR" "${BASE_ARGS[@]}" \
+  --show-only "$INSTALLER_DIR/statefulset.yaml" > "$RENDER_DIR/installer-long-release.yaml"
+assert_has "a long release name stays short enough for the StatefulSet to create its pod" installer-long-release "
+  name: customer-acme-production-tenant-01-eu-west-installer"
+assert_lacks "a long release name is not left at the length that never creates a pod" installer-long-release \
+  'customer-acme-production-tenant-01-eu-west-helpdesk-installer'
 
 render installer-sa "$INSTALLER_DIR/serviceaccount.yaml"
 assert_lacks "the IRSA annotation is absent by default" installer-sa 'eks.amazonaws.com/role-arn'

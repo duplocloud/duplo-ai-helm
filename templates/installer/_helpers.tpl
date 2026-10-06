@@ -8,10 +8,12 @@ app.kubernetes.io/component: installer
 {{- end }}
 
 {{/*
-Name shared by the installer's StatefulSet, Service, Role and RoleBinding, and its ServiceAccount's default
+Name shared by the installer's StatefulSet, Service, Role and RoleBinding, and its ServiceAccount's default.
+The StatefulSet labels its pod controller-revision-hash with this name plus a revision hash, and that value has to
+fit in 63 characters, so the name stops at 52. fullname is already cut to 63, and -installer would push past that.
 */}}
 {{- define "duplo-ai-helpdesk.installer.name" -}}
-{{- printf "%s-installer" (include "duplo-ai-helpdesk.fullname" .) }}
+{{- printf "%s-installer" (include "duplo-ai-helpdesk.fullname" . | trunc 42 | trimSuffix "-") }}
 {{- end }}
 
 {{/*

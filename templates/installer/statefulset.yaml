@@ -114,13 +114,7 @@ spec:
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- /* No tolerationSeconds, so a node that stops heartbeating does not drop this pod at 300s and start
-             another installer while the first process is still running. Kubernetes adds that 300s when these
-             keys are absent. */}}
-      {{- $nodeDown := list
-            (dict "key" "node.kubernetes.io/not-ready" "operator" "Exists" "effect" "NoExecute")
-            (dict "key" "node.kubernetes.io/unreachable" "operator" "Exists" "effect" "NoExecute") }}
-      {{- $tolerations := concat $nodeDown (default (list) .Values.installer.tolerations) (default (list) .Values.tolerations) }}
+      {{- $tolerations := concat (default (list) .Values.installer.tolerations) (default (list) .Values.tolerations) }}
       {{- with $tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}
