@@ -969,3 +969,80 @@ bedrockSubscription:
   ttlSecondsAfterFinished: 3600
   nodeSelector: {}
   tolerations: []
+installer:
+  enabled: true
+  image:
+    repository: quay.io/duplocloud/helpdesk-installer
+    tag: main-088c6fc7
+    pullPolicy: IfNotPresent
+  # The port the backend calls the installer on, through Extensions__InstallerUrl. The container names it http-[port],
+  # the installer's ClusterIP Service exposes it on the same number, and INSTALLER_PORT carries it to the installer.
+  port: 8080
+  # The license server host the installer reads the extension catalog from, under /api/licenses/extensions/.
+  licenseServerUrl: https://console.duplocloud.com
+  # The route that signs bundle URLs, with its /urls path. An unenrolled install posts to it, an enrolled one to
+  # [base]/[eid].
+  urlRouteUrl: https://results.prod-apps.duplocloud.net/urls
+  # The channels CDN the installer downloads bundles from, which every signed URL has to be on.
+  channelsBaseUrl: https://channels.prod-apps.duplocloud.net
+  # The bucket the installer requires every catalog entry's s3_path to name.
+  channelsBucket: duplo-helpdesk-channels
+  # Off where whoever applies the chart cannot create a Role. The installer then holds only the grant of the
+  # ServiceAccount it runs as.
+  rbac:
+    create: true
+  serviceAccount:
+    # false runs the installer as the existing ServiceAccount that name gives, which is then required, and
+    # irsaRoleArn and annotations do not apply.
+    create: true
+    name: ''
+    irsaRoleArn: ''
+    annotations: {}
+  # Bundles stream from /tmp to the backend, so memory stays bounded while one bundle at a time, at most 256 MiB, sits
+  # on disk.
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+      ephemeral-storage: 512Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+      ephemeral-storage: 1Gi
+  livenessProbe:
+    exec:
+      command:
+      - /app/installer
+      - -probe
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+  # The liveness check, which also needs the endpoints answering, so the Service routes the backend's calls only to an
+  # installer serving them.
+  readinessProbe:
+    exec:
+      command:
+      - /app/installer
+      - -probe
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  # LICENSE_SERVER_URL, URL_ROUTE_URL, CHANNELS_BASE_URL, CHANNELS_BUCKET and INSTALLER_PORT are set through the values
+  # above, never here, since a name rendered twice loses both entries on the upgrade that drops one.
+  extraEnv: []
+  podAnnotations: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+      - ALL
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}

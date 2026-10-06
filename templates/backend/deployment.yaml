@@ -61,9 +61,15 @@ spec:
                 name: {{ include "duplo-ai-helpdesk.configMapName" . }}
             - secretRef:
                 name: {{ include "duplo-ai-helpdesk.secretName" . }}
-          {{- with .Values.backend.extraEnv }}
+          {{- if or .Values.installer.enabled .Values.backend.extraEnv }}
           env:
+            {{- if .Values.installer.enabled }}
+            - name: Extensions__InstallerUrl
+              value: {{ include "duplo-ai-helpdesk.installer.url" . | quote }}
+            {{- end }}
+            {{- with .Values.backend.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
           livenessProbe:
             {{- toYaml .Values.backend.livenessProbe | nindent 12 }}
