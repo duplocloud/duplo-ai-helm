@@ -666,7 +666,7 @@ duploAgent:
       - SYS_ADMIN
       - NET_ADMIN
   dind:
-    enabled: false
+    enabled: true
     image:
       repository: docker
       tag: 27-dind
