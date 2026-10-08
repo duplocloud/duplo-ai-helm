@@ -124,6 +124,14 @@ spec:
                 secretKeyRef:
                   name: {{ $chSecretName }}
                   key: {{ include "duplo-ai-helpdesk.clickHouseEnvSecretKey" . }}
+            {{- if .Values.clickhouse.enabled }}
+            # Same dedicated Secret, same generated password — so it also works with secrets.existingSecret.
+            - name: Langfuse__ClickHouse__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chSecretName }}
+                  key: Langfuse__ClickHouse__ConnectionString
+            {{- end }}
             {{- end }}
             {{- if .Values.gracefulDrain.enabled }}
             # Drain-budget arithmetic (DUPLOAI-225): the app's shutdown ceiling derives from

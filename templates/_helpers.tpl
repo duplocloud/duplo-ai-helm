@@ -222,12 +222,13 @@ randAlphaNum fallback generated a different value each call, since nothing
 caches it between calls within one render.) Escapes both fields via
 clickHouseConnStringValue so a value containing ';', '=', '"' or "'" is still
 handled correctly.
-Takes a dict: host, username, password.
+Takes a dict: host, username, password, and optionally database (default "audit"; the Langfuse
+session-search string passes "langfuse" — same instance and admin credentials, another database).
 */}}
 {{- define "duplo-ai-helpdesk.clickHouseConnStringFor" -}}
 {{- $username := include "duplo-ai-helpdesk.clickHouseConnStringValue" .username }}
 {{- $password := include "duplo-ai-helpdesk.clickHouseConnStringValue" .password }}
-{{- printf "Host=%s;Port=8123;Database=audit;Username=%s;Password=%s" .host $username $password }}
+{{- printf "Host=%s;Port=8123;Database=%s;Username=%s;Password=%s" .host (.database | default "audit") $username $password }}
 {{- end }}
 
 {{/*
@@ -251,63 +252,6 @@ and only when secrets.existingSecret is unset). See the backend Deployment's env
 {{- else if .Values.externalClickhouse.existingSecret }}
 {{- tpl .Values.externalClickhouse.existingSecretKey . }}
 {{- end }}
-{{- end }}
-
-{{/*
-Shared ClickHouse connection-string builder (ADO.NET style), parametrized by database name
-and fallback value. duplo-ai-helpdesk.clickHouseConnectionString (consumed by
-ClickHouseAuditOptions) and duplo-ai-helpdesk.langfuseClickHouseConnectionString (consumed by
-LangfuseClickHouseOptions) are thin wrappers around this — same shared instance and admin
-credentials, just pointed at different databases on it, so the two can't drift apart by
-accident. When clickhouse.enabled=true, constructs it from the sub-chart's own auth values
-and Service name (Bitnami's default HTTP port is 8123). Otherwise, falls back to the given
-`fallback` value.
-
-Expects a dict:
-  root:     the top-level template context (`.` from the caller — needed here for
-            .Values/.Release since `include` doesn't inherit the caller's dot)
-  database: ClickHouse database name to embed (e.g. "audit", "langfuse")
-  fallback: connection string to use when clickhouse.enabled=false
-
-An empty clickhouse.auth.password is deliberately rejected here (via `required`)
-rather than rendered as-is: the sub-chart auto-generates and stores its own
-random admin password when auth.password is left empty (Bitnami's
-common.secrets.passwords.manage), so a literal empty password here would embed
-a connection string that never matches the real one — and ClickHouseAuditSink
-only logs a warning on a failed connection, so that mismatch would otherwise
-fail silently instead of at `helm install` time.
-*/}}
-{{- define "duplo-ai-helpdesk.clickHouseConnectionStringFor" -}}
-{{- $root := .root }}
-{{- if $root.Values.clickhouse.enabled }}
-{{- $password := required "clickhouse.auth.password is required when clickhouse.enabled=true — the sub-chart auto-generates its own random password when this is left empty, which this connection string can't know" $root.Values.clickhouse.auth.password }}
-{{- $username := include "duplo-ai-helpdesk.clickHouseConnStringValue" $root.Values.clickhouse.auth.username }}
-{{- $escapedPassword := include "duplo-ai-helpdesk.clickHouseConnStringValue" $password }}
-{{- printf "Host=%s-clickhouse;Port=8123;Database=%s;Username=%s;Password=%s" $root.Release.Name .database $username $escapedPassword }}
-{{- else }}
-{{- .fallback }}
-{{- end }}
-{{- end }}
-
-{{/*
-ClickHouse connection string consumed by Duplo.Ai.Common's ClickHouseAuditOptions. See
-duplo-ai-helpdesk.clickHouseConnectionStringFor for the shared implementation — this just
-supplies the "audit" database name and Audit's own fallback value.
-*/}}
-{{- define "duplo-ai-helpdesk.clickHouseConnectionString" -}}
-{{- include "duplo-ai-helpdesk.clickHouseConnectionStringFor" (dict "root" . "database" "audit" "fallback" .Values.secrets.clickHouseConnectionString) }}
-{{- end }}
-
-{{/*
-ClickHouse connection string for the Langfuse observability dashboard's session-search
-endpoint, consumed by Duplo.Ai.Common's LangfuseClickHouseOptions — same shared instance and
-admin credentials as duplo-ai-helpdesk.clickHouseConnectionString above, just pointed at the
-"langfuse" database instead of "audit" (the same database langfuse.clickhouse.database
-already points Langfuse's own internal storage at, on this same shared instance). See
-duplo-ai-helpdesk.clickHouseConnectionStringFor for the shared implementation.
-*/}}
-{{- define "duplo-ai-helpdesk.langfuseClickHouseConnectionString" -}}
-{{- include "duplo-ai-helpdesk.clickHouseConnectionStringFor" (dict "root" . "database" "langfuse" "fallback" .Values.secrets.langfuseClickHouseConnectionString) }}
 {{- end }}
 
 {{/*
@@ -554,8 +498,9 @@ Fail at render time instead. */}}
 {{- if ne $langfuse.clickhouse.host $sharedCh }}
 {{- fail (printf "langfuse-stack.clickhouse.host (%s) must be %q -- the shared ClickHouse Service is named <release>-clickhouse and this release is %q. values.yaml cannot reference .Release.Name, so set this explicitly when installing under a non-default release name." $langfuse.clickhouse.host $sharedCh .Release.Name) }}
 {{- end }}
-{{- if ne $langfuse.clickhouse.auth.existingSecret $sharedCh }}
-{{- fail (printf "langfuse-stack.clickhouse.auth.existingSecret (%s) must be %q -- the shared ClickHouse sub-chart stores its admin password in a Secret named <release>-clickhouse and this release is %q." $langfuse.clickhouse.auth.existingSecret $sharedCh .Release.Name) }}
+{{- $chAuthSecret := printf "%s-clickhouse-auth" .Release.Name }}
+{{- if ne $langfuse.clickhouse.auth.existingSecret $chAuthSecret }}
+{{- fail (printf "langfuse-stack.clickhouse.auth.existingSecret (%s) must be %q -- the shared ClickHouse admin password lives in the chart's own Secret <release>-clickhouse-auth (templates/clickhouse-secret.yaml) and this release is %q." $langfuse.clickhouse.auth.existingSecret $chAuthSecret .Release.Name) }}
 {{- end }}
 {{- if ne $langfuse.clickhouse.auth.username .Values.clickhouse.auth.username }}
 {{- fail (printf "langfuse-stack.clickhouse.auth.username (%s) must equal clickhouse.auth.username (%s). Both authenticate against the same shared instance, whose admin user is created from clickhouse.auth.username; the Audit Logs connection string follows that value, and Langfuse must too." $langfuse.clickhouse.auth.username .Values.clickhouse.auth.username) }}

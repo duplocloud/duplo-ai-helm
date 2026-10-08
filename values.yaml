@@ -689,7 +689,9 @@ langfuse-stack:
     clusterEnabled: false
     auth:
       username: audit
-      existingSecret: helpdesk-clickhouse
+      # The chart's dedicated ClickHouse Secret (templates/clickhouse-secret.yaml): the sub-chart no longer creates
+      # its own `helpdesk-clickhouse` Secret now that clickhouse.auth.existingSecret points it here.
+      existingSecret: helpdesk-clickhouse-auth
       existingSecretKey: admin-password
   redis:
     deploy: true
