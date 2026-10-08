@@ -58,7 +58,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: rc-0.2.23-6cac610
+    tag: 0.2.23
     pullPolicy: IfNotPresent
 
   # -- Init container configuration for the EXTERNAL database readiness check (used only when
@@ -218,7 +218,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: rc-0.2.23-629d31f
+    tag: 0.2.23
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -580,7 +580,7 @@ xterm:
     port: 80
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: rc-0.2.23-6cdf181
+    tag: 0.2.23
     pullPolicy: IfNotPresent
   resources: {}
   nodeSelector: {}
@@ -859,7 +859,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: rc-0.2.23-07d143f
+    tag: 0.2.23
     pullPolicy: IfNotPresent
   replicaCount: 1
 
@@ -1017,7 +1017,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: rc-0.2.23-5cc39dd
+    tag: 0.2.23
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -1068,7 +1068,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: rc-0.2.23-5cc39dd
+    tag: 0.2.23
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1130,7 +1130,7 @@ helpdeskMcp:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: rc-0.2.23-6d8a758
+    tag: 0.2.23
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1224,7 +1224,7 @@ collector:
   enabled: false
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: rc-0.2.23-2a5bb79
+    tag: 0.2.23
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
