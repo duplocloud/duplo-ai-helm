@@ -11,6 +11,11 @@ spec:
   {{- if not .Values.backend.hpa.enabled }}
   replicas: {{ .Values.backend.replicaCount }}
   {{- end }}
+  # Never drop below the running replica count during a rolling update: surge a new pod,
+  # wait for it to become Ready, then terminate an old one (which drains its in-flight
+  # turns on SIGTERM). Matches slack-backend/teams-backend/xterm. Capacity/PVC caveats
+  # on the shared helper.
+  {{- include "duplo-ai-helpdesk.rolloutStrategy" (dict "root" $ "component" .Values.backend) | nindent 2 }}
   selector:
     matchLabels:
       {{- include "duplo-ai-helpdesk.backend.selectorLabels" . | nindent 6 }}
@@ -26,6 +31,9 @@ spec:
       labels:
         {{- include "duplo-ai-helpdesk.backend.selectorLabels" . | nindent 8 }}
     spec:
+      {{- if .Values.gracefulDrain.enabled }}
+      terminationGracePeriodSeconds: {{ .Values.backend.terminationGracePeriodSeconds }}
+      {{- end }}{{/* flag off: omitted entirely — the k8s default 30s, exactly the pre-feature render */}}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -37,6 +45,8 @@ spec:
       initContainers:
         - name: wait-for-mongo
           image: busybox:1.36
+          securityContext:
+            {{- toYaml .Values.backend.securityContext | nindent 12 }}
           command:
             - sh
             - -c
@@ -45,6 +55,45 @@ spec:
                 echo "Waiting for MongoDB..."; sleep 2;
               done
               echo "MongoDB is available."
+      {{- else if .Values.backend.initContainer.enabled }}
+      initContainers:
+        - name: wait-for-external-db
+          image: "{{ .Values.backend.initContainer.image.repository }}:{{ .Values.backend.initContainer.image.tag }}"
+          imagePullPolicy: {{ .Values.backend.initContainer.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.backend.securityContext | nindent 12 }}
+          env:
+            # mongosh keeps its history and config under $HOME, and the image's /data/db belongs to uid 999, so
+            # the pod's uid cannot write there and every attempt logs an EACCES warning over the real error.
+            - name: HOME
+              value: /tmp
+            - name: HELPDESK_MONGO_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.secretName" . }}
+                  key: MongoDB__ConnectionString
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              attempt=1
+              max_attempts={{ .Values.backend.initContainer.maxAttempts }}
+              while [ $attempt -le $max_attempts ]; do
+                echo "Checking external database readiness (attempt $attempt/$max_attempts)..."
+                if mongosh "$HELPDESK_MONGO_CONNECTION_STRING" --eval "db.adminCommand('ping')" --quiet 2>/dev/null; then
+                  echo "External database is ready!"
+                  exit 0
+                fi
+                if [ $attempt -lt $max_attempts ]; then
+                  sleep {{ .Values.backend.initContainer.retryDelaySeconds }}
+                fi
+                attempt=$((attempt + 1))
+              done
+              echo "External database failed to become ready after $max_attempts attempts"
+              exit 1
+          resources:
+            {{- toYaml .Values.backend.initContainer.resources | nindent 12 }}
       {{- end }}
       containers:
         - name: backend
@@ -61,9 +110,37 @@ spec:
                 name: {{ include "duplo-ai-helpdesk.configMapName" . }}
             - secretRef:
                 name: {{ include "duplo-ai-helpdesk.secretName" . }}
-          {{- with .Values.backend.extraEnv }}
+          {{- $chSecretName := include "duplo-ai-helpdesk.clickHouseEnvSecretName" . }}
+          {{- if or .Values.gracefulDrain.enabled .Values.backend.extraEnv $chSecretName }}
           env:
+            {{- if $chSecretName }}
+            # Read explicitly rather than through envFrom's Secret: when clickhouse.enabled, this
+            # key only ever lands in the dedicated clickhouse-secret.yaml, not in secrets.existingSecret
+            # or this chart's own Secret, and an externalClickhouse.existingSecret install is never
+            # the same Secret as envFrom's either. An explicit env entry takes precedence over the
+            # same key in envFrom regardless.
+            - name: Audit__ClickHouse__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chSecretName }}
+                  key: {{ include "duplo-ai-helpdesk.clickHouseEnvSecretKey" . }}
+            {{- end }}
+            {{- if .Values.gracefulDrain.enabled }}
+            # Drain-budget arithmetic (DUPLOAI-225): the app's shutdown ceiling derives from
+            # the SAME values that set the pod's grace period, so raising preStopSleepSeconds
+            # or lowering the grace period shrinks the app's drain wait automatically instead
+            # of silently violating budget = terminationGracePeriodSeconds - preStopSleep.
+            # ShutdownTimeout = budget - 30s (margin for the rest of host shutdown);
+            # MaxWait = budget - 70s (stays under ShutdownTimeout; matches app defaults at
+            # the chart's default values: 1740 / 1700).
+            - name: GracefulDrain__ShutdownTimeoutSeconds
+              value: {{ include "duplo-ai-helpdesk.drainBudget" (dict "component" .Values.backend "kind" "shutdown") | quote }}
+            - name: GracefulDrain__MaxWaitSeconds
+              value: {{ include "duplo-ai-helpdesk.drainBudget" (dict "component" .Values.backend "kind" "maxwait") | quote }}
+            {{- end }}
+            {{- with .Values.backend.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
           livenessProbe:
             {{- toYaml .Values.backend.livenessProbe | nindent 12 }}
@@ -71,6 +148,9 @@ spec:
             {{- toYaml .Values.backend.readinessProbe | nindent 12 }}
           resources:
             {{- toYaml .Values.backend.resources | nindent 12 }}
+          {{- if .Values.gracefulDrain.enabled }}
+          {{- include "duplo-ai-helpdesk.drainPreStop" .Values.backend | nindent 10 }}
+          {{- end }}
           {{- if .Values.backend.persistence.enabled }}
           volumeMounts:
             {{- if .Values.backend.persistence.volumeMounts }}
@@ -101,6 +181,10 @@ spec:
       {{- $nodeSelector := merge .Values.backend.nodeSelector .Values.nodeSelector }}
       {{- with $nodeSelector }}
       nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.backend.topologySpreadConstraints }}
+      topologySpreadConstraints:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- with .Values.backend.affinity }}

@@ -67,6 +67,88 @@ jobs:
             --set backend.persistence.storageClass=standard \
             > /dev/null
 
+      # Default values leave gracefulDrain.enabled=false, so the preStop blocks, derived
+      # drain env, and both PDB documents are dead code to the render above — a syntax
+      # error inside those conditionals would merge green. Render the flag-on shape too,
+      # and assert the load-bearing facts rather than only parse success: a render that
+      # emitted a negative drain budget or dropped the grace period would otherwise pass.
+      - name: Helm template (gracefulDrain enabled)
+        run: |
+          set -euo pipefail
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set gracefulDrain.enabled=true \
+            --set backend.replicaCount=2 \
+            --set duploAgent.replicaCount=2 \
+            --set backend.podDisruptionBudget.enabled=true \
+            --set duploAgent.podDisruptionBudget.enabled=true \
+            --set backend.terminationGracePeriodSeconds=1000 \
+            --set backend.preStopSleepSeconds=20 \
+            --set duploAgent.terminationGracePeriodSeconds=1000 \
+            --set duploAgent.preStopSleepSeconds=20 \
+            --set 'backend.topologySpreadConstraints[0].maxSkew=1' \
+            --set 'backend.topologySpreadConstraints[0].topologyKey=kubernetes.io/hostname' \
+            --set 'backend.topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway' \
+            > /tmp/flag-on.yaml
+          # Inputs are PINNED above (grace 1000, preStop 20 — deliberately NOT the chart
+          # defaults), so these assert the derivation invariants, not values.yaml defaults:
+          #   progressDeadline = grace + 600; ShutdownTimeout = grace - preStop - 30;
+          #   MaxWait = grace - preStop - 70; preStop sleep = preStopSleepSeconds.
+          # A default retune in values.yaml cannot break or vacuously satisfy this step.
+          grep -q 'terminationGracePeriodSeconds: 1000' /tmp/flag-on.yaml
+          grep -q 'progressDeadlineSeconds: 1600' /tmp/flag-on.yaml
+          grep -q '"/bin/sh", "-c", "sleep 20"' /tmp/flag-on.yaml
+          grep -A1 'name: GracefulDrain__ShutdownTimeoutSeconds' /tmp/flag-on.yaml | grep -q 'value: "950"'
+          grep -A1 'name: GracefulDrain__MaxWaitSeconds' /tmp/flag-on.yaml | grep -q 'value: "910"'
+          grep -A1 'name: CCA_GRACEFUL_SHUTDOWN_TIMEOUT' /tmp/flag-on.yaml | grep -q 'value: "950"'
+          # Count only this chart's PDBs — the mongodb subchart renders its own.
+          test "$(grep -c '# Source: helpdesk/templates/pdb.yaml' /tmp/flag-on.yaml)" -eq 2
+          grep -q 'topologySpreadConstraints' /tmp/flag-on.yaml
+
+      # An undersized grace period must FAIL the render (validateRequired floor), not
+      # silently emit a zero/negative drain budget.
+      - name: Helm template (undersized grace period must fail)
+        run: |
+          set -euo pipefail
+          if helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set gracefulDrain.enabled=true \
+            --set backend.terminationGracePeriodSeconds=60 \
+            > /dev/null 2>/tmp/low-grace.err; then
+            echo "expected the low-grace render to fail, but it succeeded" >&2
+            exit 1
+          fi
+          grep -q 'must exceed' /tmp/low-grace.err
+
+      # duploAgent.terminationGracePeriodSeconds was a live knob before this feature, but with
+      # the flag off the pod renders gracefulDrain.fallbackGracePeriodSeconds instead. An upgrade
+      # carrying an old override must FAIL rather than silently shrink the agent's drain window;
+      # moving the value to the fallback is the prescribed fix and must render it.
+      - name: Helm template (ignored flag-off agent grace must fail)
+        run: |
+          set -euo pipefail
+          if helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set duploAgent.terminationGracePeriodSeconds=300 \
+            > /dev/null 2>/tmp/ignored-grace.err; then
+            echo "expected the flag-off agent grace override to fail, but it succeeded" >&2
+            exit 1
+          fi
+          grep -q 'is set but IGNORED while gracefulDrain.enabled=false' /tmp/ignored-grace.err
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set gracefulDrain.fallbackGracePeriodSeconds=300 \
+            > /tmp/flag-off-fallback.yaml
+          grep -q 'terminationGracePeriodSeconds: 300' /tmp/flag-off-fallback.yaml
+
       # DUPLOAI-3676: Kubernetes merges a container's ports array on containerPort, so an upgrade that moves the
       # port can leave the old entry behind, and two entries sharing a name are rejected. The frontend port name
       # therefore carries its number, and both probes must reference that same name.

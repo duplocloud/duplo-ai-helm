@@ -1,22 +1,131 @@
 nameOverride: ''
 fullnameOverride: ''
 imagePullSecrets: []
-nodeSelector: &id002 {}
-tolerations: &id001
-- key: dedicated
-  operator: Equal
-  value: hd
-  effect: NoSchedule
+
+# -- Global nodeSelector applied to all pods. Per-component nodeSelector is merged on top (component wins).
+#    Also carries the YAML anchor `&hdNodeSelector` that clickhouse.nodeSelector aliases below (sub-chart values
+#    are a separate namespace and are not inherited, so the alias keeps the two in sync). An install that needs
+#    the ClickHouse pod on different nodes than this default can still override clickhouse.nodeSelector directly.
+nodeSelector: &hdNodeSelector {}
+
+# -- Global tolerations applied to all pods (including the mongodb and
+#    nfs-server-provisioner sub-charts). Per-component tolerations are appended on top.
+#    This list is the SINGLE SOURCE OF TRUTH: it carries the YAML anchor `&hdTolerations`
+#    that mongodb.tolerations and nfs-server.tolerations alias below (sub-chart values are
+#    a separate namespace and are not inherited, so the alias keeps all three in sync).
+#    Edit the toleration here and every pod — including the sub-charts — follows.
+tolerations: &hdTolerations
+  - key: "dedicated"
+    operator: "Equal"
+    value: "hd"
+    effect: "NoSchedule"
+
+# -- Build provenance metadata annotated on pods
 build:
-  ref: ''
-  sha: ''
-  tag: ''
+  ref: ""
+  sha: ""
+  tag: ""
+
+# -----------------------------------------------------------------------------
+# Graceful drain (rolling-deploy / node-drain safety)
+# -----------------------------------------------------------------------------
+# Master switch for the *image-coupled* parts of graceful drain: the elevated
+# terminationGracePeriodSeconds and the preStop hook on the backend + agent.
+#
+# These are only SAFE with a drain-capable app image that bounds its own shutdown:
+#   - duplo-agent  >= PR #134 (pins uvicorn timeout_graceful_shutdown)
+#   - backend      >= PR #311 (GracefulDrainService drains in-flight ticket work)
+# Against an older image, uvicorn's shutdown is unbounded (timeout_graceful_shutdown
+# defaults to None = wait forever), so a large grace period turns a node drain / ASG
+# rotation into a ~30-min-per-pod stall instead of protecting anything.
+#
+# Keep this false until those images are the deployed tags, then flip it on in the
+# SAME change that bumps backend.image.tag / duploAgent.image.tag. When false, the
+# rendered chart matches the pre-feature shape exactly: no preStop, no drain env, the
+# backend omits terminationGracePeriodSeconds (k8s default 30s) and the agent keeps
+# fallbackGracePeriodSeconds. (The maxUnavailable:0 rollout strategy is applied
+# regardless — it is safe with any image.)
+gracefulDrain:
+  enabled: false
+  # -- Agent grace period used while enabled=false — the agent's pre-feature value.
+  #    Only the agent consumes this: the backend historically set no grace period at all,
+  #    so with the flag off it renders none (k8s default 30s).
+  fallbackGracePeriodSeconds: 120
+
+# -----------------------------------------------------------------------------
+# Backend (duplo-ai-studio ASP.NET Core)
+# -----------------------------------------------------------------------------
 backend:
   image:
     repository: quay.io/duplocloud/backend
     tag: rc-0.2.23-6cac610
     pullPolicy: IfNotPresent
+
+  # -- Init container configuration for the EXTERNAL database readiness check (used only when
+  #    mongodb.enabled=false, e.g. AWS DocumentDB). Bundled in-cluster MongoDB keeps its own
+  #    separate, unchanged TCP check below — this block does not affect that path at all.
+  #    Pings the real MongoDB__ConnectionString via mongosh (not just a TCP port check), so a
+  #    misconfigured external database (network, security group, credentials, TLS) is surfaced
+  #    as a clear "waiting" message instead of the backend container crash-looping on startup.
+  initContainer:
+    # -- Enable the init container that waits for the external database to be ready
+    enabled: true
+    image:
+      # -- Official MongoDB image repository. Includes the mongosh CLI used for the readiness check.
+      repository: mongo
+      # -- Pinned stable tag for reproducible installs.
+      tag: 8.3.4
+      # -- Image pull policy
+      pullPolicy: IfNotPresent
+    # -- Maximum number of attempts to connect to the database
+    maxAttempts: 30
+    # -- Delay in seconds between retry attempts
+    retryDelaySeconds: 10
+    # -- CPU/memory resource requests and limits for the init container
+    resources: {}
+
+  # -- Number of backend pod replicas
   replicaCount: 1
+
+  # -- Seconds Kubernetes waits for in-flight requests to finish before force-killing the pod.
+  #    Applied ONLY when gracefulDrain.enabled=true (else omitted — the k8s default 30s, exactly
+  #    the pre-feature behavior) — a large grace period is only safe with a drain-capable image
+  #    (see gracefulDrain above). Must exceed preStopSleepSeconds by at least 100s (validated at
+  #    render time: the app's drain budget derives from grace - preStop). Should match
+  #    duploAgent.terminationGracePeriodSeconds since requests flow through both services.
+  terminationGracePeriodSeconds: 1800
+
+  # -- Seconds to sleep in the preStop hook before SIGTERM (only when gracefulDrain.enabled).
+  #    Endpoint-propagation only: gives kube-proxy / the LB controller time to stop routing
+  #    new traffic to the pod before shutdown begins. In-flight requests are protected by the
+  #    grace period and the app's own drain, not by this sleep.
+  preStopSleepSeconds: 30
+
+  # -- PodDisruptionBudget for the backend. DISABLED by default: at replicaCount 1 a PDB gives
+  #    no protection (disruptionsAllowed is 1, so the sole pod is always evictable). Enable it
+  #    only with replicaCount >= 2. When active it caps concurrent *voluntary* disruptions
+  #    (node drain, spot reclaim) — NOT HPA scale-in, which deletes pods directly, bypassing PDBs. NOTE: terminationGracePeriodSeconds
+  #    DOES apply to HPA-deleted pods — with gracefulDrain on, a scale-in can pin each drained
+  #    pod's full resource requests for up to 30 minutes, making aggressive HPA scale-down a
+  #    cost amplifier that can wedge the autoscaler. Prefer conservative scale-down
+  #    stabilization windows when combining HPA with gracefulDrain.
+  podDisruptionBudget:
+    enabled: false
+    maxUnavailable: 1
+
+  # -- Optional pod topology spread constraints (raw k8s syntax, like affinity/tolerations).
+  #    Recommended with gracefulDrain + replicaCount >= 2 so a single node drain doesn't
+  #    serialize replicaCount x the drain wait, e.g.:
+  #      - maxSkew: 1
+  #        topologyKey: kubernetes.io/hostname
+  #        whenUnsatisfiable: ScheduleAnyway
+  #        labelSelector:
+  #          matchLabels:
+  #            app.kubernetes.io/component: backend
+  #            app.kubernetes.io/instance: <release name>   # scope to THIS release — component
+  #                                                          # alone matches other releases' pods too
+  topologySpreadConstraints: []
+
   service:
     type: ClusterIP
     port: 60021
@@ -55,6 +164,10 @@ backend:
     irsaRoleArn: ''
     annotations: {}
   podAnnotations: {}
+
+  # -- Pod-level security context for the backend pod. 1001 matches the image, which already runs as appuser
+  #    (uid 1001), and keeps the existing backend PVC and the shared /data volume on their ownership; nothing in
+  #    the image needs to be writable by the runtime uid. fsGroup gives newly provisioned volumes the same group.
   podSecurityContext:
     runAsNonRoot: true
     runAsUser: 1001
@@ -62,19 +175,35 @@ backend:
     fsGroup: 1001
     seccompProfile:
       type: RuntimeDefault
+
+  # -- Container-level security context for the backend container (NIST SP 800-190): no privilege escalation and
+  #    no capabilities. Kestrel binds 60021, an unprivileged port, so none are needed.
   securityContext:
     allowPrivilegeEscalation: false
     capabilities:
       drop:
-      - ALL
+        - ALL
+
+  # -- nodeSelector for backend pods (merged with global nodeSelector)
   nodeSelector: {}
   tolerations: []
   affinity: {}
   extraEnv: []
   persistence:
     enabled: true
-    existingClaim: ''
-    storageClass: ''
+    # -- Reference a pre-existing PVC instead of creating one. Skips PVC creation when set.
+    existingClaim: ""
+    # -- StorageClass to use for the PVC.
+    #    AWS EFS:          "efs-sc"
+    #    GCP Filestore:    "filestore-rwx"
+    #    Azure Files NFS:  "azurefile-csi-nfs"
+    #    In-cluster NFS:   "nfs"  (requires nfsServer.enabled=true)
+    #    Leave empty to use the cluster default StorageClass.
+    storageClass: ""
+    # -- Access modes. ReadWriteMany is required when replicaCount > 1 — and also for
+    #    zero-downtime rollouts at ANY replica count: the maxUnavailable:0 strategy has the
+    #    surge pod mount this claim while the old pod still holds it, so a ReadWriteOnce
+    #    class hard-deadlocks the rollout until the progress deadline.
     accessModes:
     - ReadWriteMany
     size: 10Gi
@@ -152,38 +281,87 @@ config:
   auditClickHouseTableName: audit_events
   auditClickHouseRetentionDays: '90'
 secrets:
-  existingSecret: ''
-  mongoDbConnectionString: ''
-  clickHouseConnectionString: ''
-  langfuseClickHouseConnectionString: ''
-  jwtSharedSecret: ''
-  encryptionMasterKey: ''
-  googleClientId: ''
-  googleClientSecret: ''
-  microsoftClientId: ''
-  microsoftClientSecret: ''
-  microsoftTenantId: ''
-  keycloakAuthority: ''
-  keycloakClientId: ''
-  keycloakClientSecret: ''
-  keycloakRealm: ''
-  keycloakHost: ''
-  oktaClientId: ''
-  oktaClientSecret: ''
-  oktaDomain: ''
-  idpSyncOktaApiToken: ''
-  authProvisioningToken: ''
-  licensingToken: ''
-  azureClientId: ''
-  azureApiKey: ''
+  # -- If set, use this pre-existing Secret instead of creating one.
+  #    The existing secret must contain all required keys.
+  existingSecret: ""
+
+  # -- MongoDB connection string (only used when mongodb.enabled=false)
+  mongoDbConnectionString: ""
+
+  # -- Deprecated alias for externalClickhouse.connectionUrl. Ignored once that field is set. A non-empty value fails
+  #    the render when secrets.existingSecret is set. Use externalClickhouse.existingSecret, which the backend reads.
+  clickHouseConnectionString: ""
+
+  # -- ClickHouse connection string for Langfuse session-search (only used when clickhouse.enabled=false).
+  #    ADO.NET-style, pointed at the "langfuse" database on the same ClickHouse instance.
+  langfuseClickHouseConnectionString: ""
+
+  # -- Random secret for internal JWT signing (background job callbacks, local login).
+  #    Leave empty to auto-generate on first install and reuse on upgrades.
+  #    Not applicable when secrets.existingSecret is set — you must provide this key yourself
+  #    in that Secret, since the chart never manages its contents.
+  jwtSharedSecret: ""
+
+  # -- 96-byte base64-encoded master key for secrets encryption (CSFLE).
+  #    Leave empty to auto-generate on first install and reuse on upgrades.
+  #    To manually generate: openssl rand -base64 96
+  encryptionMasterKey: ""
+
+  # -- Google OAuth
+  googleClientId: ""
+  googleClientSecret: ""
+
+  # -- Microsoft OAuth
+  microsoftClientId: ""
+  microsoftClientSecret: ""
+  microsoftTenantId: ""
+
+  # -- Keycloak OAuth
+  keycloakAuthority: ""
+  keycloakClientId: ""
+  keycloakClientSecret: ""
+  keycloakRealm: ""
+  keycloakHost: ""
+
+  # -- Okta OAuth
+  oktaClientId: ""
+  oktaClientSecret: ""
+  oktaDomain: ""
+
+  # -- Okta IdP Sync API token (SSWS token for Groups API)
+  idpSyncOktaApiToken: ""
+
+  # -- Provisioning token
+  authProvisioningToken: ""
+
+  # -- Licensing token
+  licensingToken: ""
+
+  # -- Azure AI Foundry Managed Identity Client ID (optional; for user-assigned MI auth)
+  #    Required when using Azure AI Foundry with user-assigned managed identity.
+  #    Leave empty for system-assigned MI or API key authentication.
+  azureClientId: ""
+  # -- Azure AI Foundry API Key (optional; for API key authentication)
+  #    Required when using Azure AI Foundry API key authentication.
+  #    Leave empty for managed identity authentication.
+  azureApiKey: ""
+
+# -----------------------------------------------------------------------------
+# In-cluster NFS server provisioner
+# Enable when no external RWX StorageClass (EFS, Filestore, Azure Files) is available.
+# When enabled, a StorageClass named by nfs-server.storageClass.name is created and
+# the backend PVC will automatically use it (unless backend.persistence.storageClass
+# is explicitly set to something else).
+# Set to false when providing an external StorageClass via backend.persistence.storageClass.
+# -----------------------------------------------------------------------------
 nfs-server:
   enabled: false
   storageClass:
     name: nfs
-  tolerations: *id001
+  tolerations: *hdTolerations
 mongodb:
   enabled: true
-  tolerations: *id001
+  tolerations: *hdTolerations
   image:
     registry: quay.io
     repository: duplocloud/mongodb
@@ -251,38 +429,148 @@ clickhouse:
   global:
     security:
       allowInsecureImages: true
-  enabled: false
   image:
     registry: quay.io
     repository: duplocloud/langfuse-clickhouse
-  tolerations: *id001
-  nodeSelector: *id002
+  # -- Enable the Bitnami ClickHouse sub-chart. Defaults to false (opt-in): the
+  #    upstream docker.io/bitnami/clickhouse image isn't mirrored yet (see the TODO
+  #    above). Set to false to use an external ClickHouse instance instead — see
+  #    externalClickhouse below.
+  enabled: false
+  # -- Tolerations for the ClickHouse pod. Aliases the global `tolerations` anchor
+  #    so it stays in sync (sub-chart values are a separate namespace and are not
+  #    inherited). Override with an explicit list if this pod needs different
+  #    tolerations.
+  tolerations: *hdTolerations
+  # -- nodeSelector for the ClickHouse pod. Aliases the global `nodeSelector` anchor,
+  #    same reasoning as tolerations above. A tenant-pinned install needs an explicit
+  #    override here, the same way it already sets mongodb.nodeSelector, since a
+  #    fleet-wide channel cannot carry a per-install node-selector value.
+  nodeSelector: *hdNodeSelector
   resourcesPreset: medium
+  # -- Single shard, single replica: this feature needs one queryable node, not a
+  #    cluster. Keeping both at 1 also lets ClickHouse Keeper (inter-node
+  #    coordination, only meaningful for multi-replica clusters) stay disabled below.
   shards: 1
   replicaCount: 1
   keeper:
     enabled: false
   auth:
     username: audit
-    password: ''
+    # -- ClickHouse admin password. Leave empty to have the chart generate one and
+    #    persist it across upgrades (same pattern as secrets.jwtSharedSecret) — see
+    #    duplo-ai-helpdesk.clickHouseAdminPassword in _helpers.tpl. Set explicitly
+    #    only to pin a known value.
+    password: ""
+    # -- Points the sub-chart at the dedicated Secret templates/clickhouse-secret.yaml
+    #    creates, rather than letting the sub-chart generate and store its own separate
+    #    admin password. The `tpl` call is the sub-chart's own mechanism (clickhouse.secretName)
+    #    for templating this string — do not change it to a literal value, or the sub-chart's
+    #    password and this chart's Secret can drift out of sync.
+    #
+    #    Deliberately built from .Release.Name alone, not duplo-ai-helpdesk.fullname: tpl
+    #    evaluates this string with the sub-chart's OWN context, where .Chart.Name is
+    #    "clickhouse", not "helpdesk" — fullname would silently resolve to the wrong
+    #    secret name there. .Release.Name is the one thing guaranteed identical in every
+    #    (sub)chart's context within one release, so it's the only safe ingredient here.
+    existingSecret: '{{ .Release.Name }}-clickhouse-auth'
+    existingSecretKey: admin-password
+  # Unlike the MongoDB sub-chart, this chart has no auth.database equivalent to
+  # pre-create the database — do it via a startdb script instead.
+  #
+  # Two things that don't work here, confirmed against a live cluster:
+  # - A plain .sql file under initdbScripts is never executed. Unlike Bitnami's
+  #   MySQL/Postgres images, this ClickHouse image's entrypoint only runs .sh
+  #   scripts from /docker-entrypoint-initdb.d — it does not auto-run raw SQL.
+  # - Even a correctly-formatted .sh script under initdbScripts is unreliable:
+  #   it's only run on a genuine first boot, and Bitnami's first-boot detection
+  #   is based on the server's own data-directory state, not on whether this
+  #   script actually succeeded. A first attempt that silently no-ops (as above)
+  #   permanently looks like "already initialized" to every later restart, even
+  #   after fixing the script.
+  #
+  # startdbScripts avoids both: it's an actual shell script, and it runs on
+  # every container start rather than depending on first-boot detection. Since
+  # the SQL itself is idempotent (CREATE DATABASE IF NOT EXISTS), running it
+  # every start is harmless and self-healing rather than a fragile one-shot.
   startdbScripts:
-    01-create-audit-database.sh: '#!/bin/bash
-
-      clickhouse-client --user "$CLICKHOUSE_ADMIN_USER" --password "$CLICKHOUSE_ADMIN_PASSWORD"
-      --query "CREATE DATABASE IF NOT EXISTS audit"
-
-      '
-    02-create-langfuse-database.sh: '#!/bin/bash
-
-      clickhouse-client --user "$CLICKHOUSE_ADMIN_USER" --password "$CLICKHOUSE_ADMIN_PASSWORD"
-      --query "CREATE DATABASE IF NOT EXISTS langfuse"
-
-      '
+    01-create-audit-database.sh: |
+      #!/bin/bash
+      clickhouse-client --user "$CLICKHOUSE_ADMIN_USER" --password "$CLICKHOUSE_ADMIN_PASSWORD" --query "CREATE DATABASE IF NOT EXISTS audit"
+    02-create-langfuse-database.sh: |
+      #!/bin/bash
+      clickhouse-client --user "$CLICKHOUSE_ADMIN_USER" --password "$CLICKHOUSE_ADMIN_PASSWORD" --query "CREATE DATABASE IF NOT EXISTS langfuse"
+  # -- Server config mounted at config.d. ClickHouse sizes its mark cache and background merge pool for a large
+  #    server, which exhausts this bundled audit node and Audit Logs searches fail with the memory limit. A pool of 2
+  #    has to ship with the three merge_tree thresholds, or the server refuses to start. System log tables are removed
+  #    because their own merges reserve memory.
+  configdFiles:
+    low-memory.xml: |
+      <clickhouse>
+        <mark_cache_size>67108864</mark_cache_size>
+        <uncompressed_cache_size>0</uncompressed_cache_size>
+        <background_pool_size>2</background_pool_size>
+        <merge_tree>
+          <number_of_free_entries_in_pool_to_execute_mutation>2</number_of_free_entries_in_pool_to_execute_mutation>
+          <number_of_free_entries_in_pool_to_lower_max_size_of_merge>2</number_of_free_entries_in_pool_to_lower_max_size_of_merge>
+          <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>
+            2
+          </number_of_free_entries_in_pool_to_execute_optimize_entire_partition>
+        </merge_tree>
+        <query_log remove="1"/>
+        <query_thread_log remove="1"/>
+        <query_views_log remove="1"/>
+        <trace_log remove="1"/>
+        <metric_log remove="1"/>
+        <asynchronous_metric_log remove="1"/>
+        <part_log remove="1"/>
+        <processors_profile_log remove="1"/>
+        <text_log remove="1"/>
+        <error_log remove="1"/>
+        <latency_log remove="1"/>
+        <query_metric_log remove="1"/>
+      </clickhouse>
+  # -- User profile mounted at users.d. Each query gets one thread and a 512Mi cap so a search cannot take the rest of
+  #    the pod. Sorts and groupings spill to disk past 256Mi.
+  usersdFiles:
+    low-memory.xml: |
+      <clickhouse>
+        <profiles>
+          <default>
+            <max_threads>1</max_threads>
+            <max_memory_usage>536870912</max_memory_usage>
+            <max_bytes_before_external_sort>268435456</max_bytes_before_external_sort>
+            <max_bytes_before_external_group_by>268435456</max_bytes_before_external_group_by>
+          </default>
+        </profiles>
+      </clickhouse>
   persistence:
     enabled: true
     size: 20Gi
-    storageClass: ''
-    existingClaim: ''
+    # -- StorageClass for the ClickHouse PVC. Leave empty to use the cluster default.
+    storageClass: ""
+    existingClaim: ""
+
+# -----------------------------------------------------------------------------
+# External ClickHouse — only read when clickhouse.enabled=false, for an install that
+# points the backend's Audit Logs search at a ClickHouse instance this chart doesn't own.
+# -----------------------------------------------------------------------------
+externalClickhouse:
+  # -- ADO.NET-style connection string, e.g.
+  #    Host=my-clickhouse;Port=8123;Database=audit;Username=audit;Password=...
+  #    Mutually exclusive with existingSecret below (templates/validate.yaml). A non-empty value also fails the
+  #    render when secrets.existingSecret is set. Use existingSecret below for that case.
+  connectionUrl: ""
+  # -- Name of a pre-existing Secret holding the connection string. Read by the backend
+  #    as an explicit env var the same way the bundled clickhouse.enabled=true case is,
+  #    so — unlike connectionUrl — this works regardless of secrets.existingSecret.
+  existingSecret: ""
+  # -- Key inside existingSecret holding the connection string.
+  existingSecretKey: Audit__ClickHouse__ConnectionString
+
+# -----------------------------------------------------------------------------
+# xterm (terminal + SSO-proxy sidecar)
+# -----------------------------------------------------------------------------
 xterm:
   enabled: true
   hostname: ''
@@ -354,7 +642,7 @@ langfuse-stack:
           name: langfuse-secrets
           key: agentApiKeySecret
     nodeSelector: {}
-    tolerations: *id001
+    tolerations: *hdTolerations
     image:
       pullPolicy: IfNotPresent
     web:
@@ -391,7 +679,7 @@ langfuse-stack:
       networkPolicy:
         enabled: false
       nodeSelector: {}
-      tolerations: *id001
+      tolerations: *hdTolerations
   clickhouse:
     deploy: false
     host: helpdesk-clickhouse
@@ -416,7 +704,7 @@ langfuse-stack:
       enabled: false
     primary:
       nodeSelector: {}
-      tolerations: *id001
+      tolerations: *hdTolerations
   s3:
     deploy: true
     fullnameOverride: helpdesk-langfuse-stack-s3
@@ -430,7 +718,7 @@ langfuse-stack:
     networkPolicy:
       enabled: false
     nodeSelector: {}
-    tolerations: *id001
+    tolerations: *hdTolerations
 langfuseProxy:
   hostname: ''
   replicaCount: 1
@@ -537,6 +825,11 @@ internalIngress:
   annotations:
     alb.ingress.kubernetes.io/scheme: internal
     alb.ingress.kubernetes.io/target-type: ip
+    # NOTE: deregistration_delay is deliberately left at the ALB default (300s). It governs
+    # how long EXISTING connections may finish after deregistration — new requests stop
+    # immediately either way — so capping it low would cut long in-flight turns short,
+    # the opposite of the drain goal. If config.agentBaseUrl is pointed at this ALB,
+    # consider RAISING it toward the agent drain budget instead.
   paths:
   - path: /
     pathType: Prefix
@@ -569,7 +862,36 @@ duploAgent:
     tag: rc-0.2.23-07d143f
     pullPolicy: IfNotPresent
   replicaCount: 1
-  terminationGracePeriodSeconds: 120
+
+  # -- Seconds Kubernetes waits for in-flight agent tasks to finish before force-killing the pod.
+  #    Applied ONLY when gracefulDrain.enabled=true (else gracefulDrain.fallbackGracePeriodSeconds,
+  #    the agent's pre-feature 120s). Set high (30 min) to accommodate long-running agent turns —
+  #    safe only with a drain-capable image that bounds its own uvicorn shutdown (see gracefulDrain
+  #    above). Must exceed preStopSleepSeconds by at least 100s (validated at render time).
+  #    UPGRADE: this knob was live before the gracefulDrain feature. With the flag off it is now
+  #    ignored, so setting it to anything but this default or fallbackGracePeriodSeconds fails the
+  #    render rather than silently shrinking the agent's drain window — move the value to
+  #    gracefulDrain.fallbackGracePeriodSeconds instead. Changing this default also requires
+  #    updating duplo-ai-helpdesk.duploAgent.defaultGracePeriodSeconds in _helpers.tpl.
+  terminationGracePeriodSeconds: 1800
+
+  # -- Seconds to sleep in the preStop hook before SIGTERM (only when gracefulDrain.enabled).
+  #    Endpoint-propagation only: gives kube-proxy / the ALB controller time to stop routing
+  #    new traffic to the pod before shutdown begins. In-flight requests are protected by the
+  #    grace period and uvicorn's bounded shutdown, not by this sleep.
+  preStopSleepSeconds: 30
+
+  # -- PodDisruptionBudget for the agent — same semantics, defaults, and HPA caveats as
+  #    backend.podDisruptionBudget (one authoritative comment there).
+  podDisruptionBudget:
+    enabled: false
+    maxUnavailable: 1
+
+  # -- Optional pod topology spread constraints (raw k8s syntax, like affinity/tolerations).
+  #    Recommended with gracefulDrain + replicaCount >= 2 — see backend.topologySpreadConstraints.
+  topologySpreadConstraints: []
+
+  # -- Horizontal Pod Autoscaler settings for the DuploAgent
   hpa:
     enabled: false
     minReplicas: 1
@@ -617,31 +939,47 @@ duploAgent:
     periodSeconds: 5
     timeoutSeconds: 5
   persistence:
-    enabled: true
-    existingClaim: ''
-    storageClass: ''
-    accessModes:
-    - ReadWriteMany
-    size: 10Gi
-    volumeMounts:
-    - mountPath: /data/tickets
-      name: efs
-      subPath: tickets
-    - mountPath: /data/projects
-      name: efs
-      subPath: projects
-    - mountPath: /data/skills
-      name: efs
-      subPath: skills
-      readOnly: true
-    - mountPath: /home/appuser/.claude/projects
-      name: efs
-      subPath: agents
-    - mountPath: /data/workspaces
-      name: efs
-      subPath: workspaces
-    mountPath: /data
-    subPath: ''
+      # -- Enable the volume mount for the DuploAgent container.
+      enabled: true
+      # -- Name of a pre-existing PersistentVolumeClaim to mount.
+      #    When set, the chart skips PVC creation and uses this claim directly.
+      #    Leave empty to have the chart create a PVC automatically.
+      existingClaim: ""
+      # -- StorageClass for the auto-created PVC (only used when existingClaim is empty).
+      #    Leave empty to use the cluster default StorageClass.
+      storageClass: ""
+      # -- Access modes for the auto-created PVC. ReadWriteMany is required for
+      #    zero-downtime rollouts: with maxUnavailable:0 the surge pod mounts the claim
+      #    while the old pod still holds it (see backend.persistence.accessModes).
+      accessModes:
+        - ReadWriteMany
+      # -- Storage size for the auto-created PVC.
+      size: 10Gi
+      # -- List of volume mounts for the DuploAgent container.
+      #    Each entry maps to a mountPath within the container using the shared EFS volume.
+      #    When set, mountPath and subPath below are ignored.
+      volumeMounts:
+        - mountPath: /data/tickets
+          name: efs
+          subPath: tickets
+        - mountPath: /data/projects
+          name: efs
+          subPath: projects
+        - mountPath: /data/skills
+          name: efs
+          subPath: skills
+          readOnly: true
+        - mountPath: /home/appuser/.claude/projects
+          name: efs
+          subPath: agents
+        - mountPath: /data/workspaces
+          name: efs
+          subPath: workspaces
+      # -- Path inside the DuploAgent container where the volume is mounted (used when volumeMounts is not set).
+      mountPath: /data
+      # -- Sub-path within the volume to mount (used when volumeMounts is not set).
+      subPath: ""
+
   serviceAccount:
     create: true
     name: ''
@@ -908,12 +1246,23 @@ collector:
     features:
     - reporting
     - billing
+
   serviceAccount:
     create: true
     name: ''
     irsaRoleArn: ''
     annotations: {}
-  resources: {}
+  # -- CPU/memory resource requests and limits for collector container.
+  #    Mostly idle between short collection bursts a few hours apart. Size requests for idle, limits for the burst.
+  resources:
+    requests:
+      cpu: 10m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  # -- Additional raw environment variables injected into collector container.
   extraEnv: []
   podAnnotations: {}
   podSecurityContext: {}
