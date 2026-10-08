@@ -67,7 +67,7 @@ spec:
             - name: RELEASE_NAME
               value: {{ .Release.Name | quote }}
             - name: LICENSE_SERVER_URL
-              value: {{ .Values.installer.licenseServerUrl | quote }}
+              value: {{ include "duplo-ai-helpdesk.consoleUrl" . | trim | quote }}
             - name: URL_ROUTE_URL
               value: {{ .Values.installer.urlRouteUrl | quote }}
             - name: CHANNELS_BASE_URL

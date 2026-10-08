@@ -66,9 +66,24 @@ spec:
             {{- if .Values.installer.enabled }}
             - name: Extensions__InstallerUrl
               value: {{ include "duplo-ai-helpdesk.installer.url" . | quote }}
+            {{- $console := include "duplo-ai-helpdesk.consoleUrl" . | trim }}
+            {{- if $console }}
+            - name: Licensing__ConsoleUrl
+              value: {{ $console | quote }}
             {{- end }}
+            {{- $rest := list }}
+            {{- range .Values.backend.extraEnv }}
+            {{- if ne (include "duplo-ai-helpdesk.isConsoleEnvName" .) "true" }}
+            {{- $rest = append $rest . }}
+            {{- end }}
+            {{- end }}
+            {{- with $rest }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- else }}
             {{- with .Values.backend.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
             {{- end }}
           {{- end }}
           livenessProbe:

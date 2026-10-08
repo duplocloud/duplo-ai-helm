@@ -553,6 +553,8 @@ assert_has "the backend gets the installer Service's URL as Extensions__Installe
           env:
             - name: Extensions__InstallerUrl
               value: \"http://test-helpdesk-installer:8080\"
+            - name: Licensing__ConsoleUrl
+              value: \"https://console.duplocloud.com\"
           livenessProbe:"
 render installer-backend-extra templates/backend/deployment.yaml \
   --set 'backend.extraEnv[0].name=EXTRA' --set 'backend.extraEnv[0].value=on-call'
@@ -560,9 +562,88 @@ assert_has "backend.extraEnv follows Extensions__InstallerUrl" installer-backend
           env:
             - name: Extensions__InstallerUrl
               value: \"http://test-helpdesk-installer:8080\"
+            - name: Licensing__ConsoleUrl
+              value: \"https://console.duplocloud.com\"
             - name: EXTRA
               value: on-call
 "
+DEV_CONSOLE=https://dev-console.prod-apps.duplocloud.net
+render installer-console-follow templates/backend/deployment.yaml \
+  --set "installer.licenseServerUrl=$DEV_CONSOLE"
+assert_has "the backend follows installer.licenseServerUrl when extraEnv sets no console URL" installer-console-follow "
+            - name: Licensing__ConsoleUrl
+              value: \"$DEV_CONSOLE\""
+render installer-console-follow-sts "$INSTALLER_DIR/statefulset.yaml" \
+  --set "installer.licenseServerUrl=$DEV_CONSOLE"
+assert_has "the installer follows the same installer.licenseServerUrl" installer-console-follow-sts "
+            - name: LICENSE_SERVER_URL
+              value: \"$DEV_CONSOLE\""
+render installer-console-match templates/backend/deployment.yaml \
+  --set "installer.licenseServerUrl=$DEV_CONSOLE" \
+  --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE" \
+  --set 'backend.extraEnv[1].name=EXTRA' --set 'backend.extraEnv[1].value=on-call'
+console_count="$(grep -c 'name: Licensing__ConsoleUrl' "$RENDER_DIR/installer-console-match.yaml" || true)"
+if [ "$console_count" = 1 ]; then
+  pass "one Licensing__ConsoleUrl when extraEnv names the same URL"
+else
+  fail "one Licensing__ConsoleUrl when extraEnv names the same URL" "found $console_count"
+fi
+assert_has "the matching extraEnv console URL is the one the backend gets" installer-console-match "
+            - name: Licensing__ConsoleUrl
+              value: \"$DEV_CONSOLE\"
+            - name: EXTRA
+              value: on-call"
+render installer-console-match-sts "$INSTALLER_DIR/statefulset.yaml" \
+  --set "installer.licenseServerUrl=$DEV_CONSOLE" \
+  --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE"
+assert_has "the installer gets that same console URL" installer-console-match-sts "
+            - name: LICENSE_SERVER_URL
+              value: \"$DEV_CONSOLE\""
+render_fails "a different Licensing__ConsoleUrl and installer.licenseServerUrl fails the render" \
+  "must be the same URL" templates/backend/deployment.yaml \
+  --set installer.licenseServerUrl=https://console.duplocloud.com \
+  --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE"
+render_fails "the installer template fails on that same split" \
+  "must be the same URL" "$INSTALLER_DIR/statefulset.yaml" \
+  --set installer.licenseServerUrl=https://console.duplocloud.com \
+  --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE"
+render installer-console-case templates/backend/deployment.yaml \
+  --set "installer.licenseServerUrl=$DEV_CONSOLE" \
+  --set 'backend.extraEnv[0].name=licensing__consoleurl' --set "backend.extraEnv[0].value=$DEV_CONSOLE"
+assert_has "another spelling of Licensing__ConsoleUrl is still the one canonical entry" installer-console-case "
+            - name: Licensing__ConsoleUrl
+              value: \"$DEV_CONSOLE\""
+assert_lacks "that spelling is not a second env entry" installer-console-case 'name: licensing__consoleurl'
+render_fails "another spelling with a different URL fails the render" \
+  "must be the same URL" templates/backend/deployment.yaml \
+  --set installer.licenseServerUrl=https://console.duplocloud.com \
+  --set 'backend.extraEnv[0].name=licensing__consoleurl' --set "backend.extraEnv[0].value=$DEV_CONSOLE"
+render_fails "two Licensing__ConsoleUrl values fail the render" \
+  "more than once" templates/backend/deployment.yaml \
+  --set "installer.licenseServerUrl=$DEV_CONSOLE" \
+  --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE" \
+  --set 'backend.extraEnv[1].name=LICENSING__CONSOLEURL' --set 'backend.extraEnv[1].value=https://console.duplocloud.com'
+render_fails "Licensing__ConsoleUrl with no value fails the render" \
+  "needs a value" templates/backend/deployment.yaml \
+  --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set 'backend.extraEnv[0].value='
+render_fails "Licensing__ConsoleUrl from a secret fails the render" \
+  "needs a value" templates/backend/deployment.yaml \
+  --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' \
+  --set 'backend.extraEnv[0].valueFrom.secretKeyRef.name=license' \
+  --set 'backend.extraEnv[0].valueFrom.secretKeyRef.key=url'
+render installer-extra "$INSTALLER_DIR/statefulset.yaml" \
+  --set 'installer.extraEnv[0].name=EXTRA' --set 'installer.extraEnv[0].value=on-call'
+assert_has "installer.extraEnv still appends a name the chart does not set" installer-extra "
+            - name: EXTRA
+              value: on-call"
+render_fails "installer.extraEnv cannot set LICENSE_SERVER_URL" \
+  "cannot set LICENSE_SERVER_URL" "$INSTALLER_DIR/statefulset.yaml" \
+  --set 'installer.extraEnv[0].name=LICENSE_SERVER_URL' --set 'installer.extraEnv[0].value=https://console.duplocloud.com'
+render installer-console-off templates/backend/deployment.yaml --set installer.enabled=false \
+  --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE"
+assert_has "installer.enabled=false still passes a console URL through extraEnv" installer-console-off "
+            - name: Licensing__ConsoleUrl
+              value: $DEV_CONSOLE"
 render installer-backend-off templates/backend/deployment.yaml --set installer.enabled=false
 assert_lacks "without the installer, the backend renders no env" installer-backend-off '^          env:'
 render installer-backend-off-extra templates/backend/deployment.yaml --set installer.enabled=false \
