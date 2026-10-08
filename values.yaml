@@ -665,6 +665,41 @@ duploAgent:
       add:
       - SYS_ADMIN
       - NET_ADMIN
+  # Network egress allowlist (DUPLOAI-2420). Bounds where the agent's shell commands may connect,
+  # using Claude Code's own sandbox for the network only; the agent's bwrap wrapper keeps the
+  # filesystem and tenant boundary. Deterministic complement to the auto-mode classifier: that one
+  # reasons about what a command means, this one about where it can reach.
+  #
+  # Default OFF, matching the agent's own default: an allowlist that is too narrow fails agent
+  # commands mid-run rather than at configuration time, so widen the lists before enabling it.
+  #
+  # Enabling this sets procMount: Unmasked on the agent container, which is REQUIRED and comes from
+  # nesting rather than from the sandbox itself. The sandbox runs bwrap with `--unshare-pid --proc
+  # /proc`; Kubernetes masks /proc paths by default, so the kernel refuses the fresh procfs and
+  # EVERY sandboxed Bash command fails at setup with
+  #   bwrap: Can't mount proc on /proc: Operation not permitted
+  # before the command runs — which reads as a broken allowlist rather than a mount problem.
+  #
+  # Pod Security Admission "baseline" and "restricted" both forbid procMount: Unmasked, so the
+  # namespace must be "privileged" (or carry an exemption) for this to schedule. Leave it off
+  # otherwise; the agent keeps its approval gate, bwrap isolation and path guard regardless.
+  networkEgress:
+    enabled: false
+    # Extra hosts to allow, on top of the agent's built-in list and the ticket's own bound hosts.
+    # A domain covers its subdomains; a URL or host:port is reduced to its hostname. An IP address
+    # matches exactly, and CIDR ranges are NOT supported (the allowlist matches hostname patterns,
+    # so a range would be logged and skipped).
+    allowedDomains: []
+    # Hosts to deny outright. Denials win over allows.
+    deniedDomains: []
+    # Include the agent's built-in allowlist: the cloud control planes it holds credentials for,
+    # the source forges, and the package indexes its scripts install from. Turning this off breaks
+    # aws/kubectl/pip/gh on the first command unless allowedDomains covers what they need.
+    allowDefaults: true
+    # Also allow the hosts a ticket's own configuration binds it to — a Kubernetes scope's cluster
+    # API endpoint, an MCP server URL, the HelpDesk callback host (approvals and ask_human fail
+    # closed without it). Derived from platform configuration, never from the chat message.
+    deriveHosts: true
   dind:
     enabled: true
     image:

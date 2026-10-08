@@ -34,8 +34,19 @@ spec:
         {{- toYaml .Values.duploAgent.podSecurityContext | nindent 8 }}
       containers:
         - name: duplo-agent
+          {{- /* procMount: Unmasked is added by the chart rather than left to the operator,
+                 because it is not a preference — the network sandbox cannot start without it.
+                 The sandbox runs bwrap with `--unshare-pid --proc /proc` and k8s masks /proc
+                 paths by default, so every sandboxed Bash command would fail at setup with
+                 "bwrap: Can't mount proc on /proc: Operation not permitted" and the allowlist
+                 would look broken instead of the mount. Only set when the feature is on, since
+                 PSA baseline/restricted reject it. */}}
+          {{- $agentSecurityContext := deepCopy .Values.duploAgent.securityContext }}
+          {{- if .Values.duploAgent.networkEgress.enabled }}
+          {{- $agentSecurityContext = merge (dict "procMount" "Unmasked") $agentSecurityContext }}
+          {{- end }}
           securityContext:
-            {{- toYaml .Values.duploAgent.securityContext | nindent 12 }}
+            {{- toYaml $agentSecurityContext | nindent 12 }}
           image: "{{ .Values.duploAgent.image.repository }}:{{ .Values.duploAgent.image.tag }}"
           imagePullPolicy: {{ .Values.duploAgent.image.pullPolicy }}
           ports:
@@ -92,6 +103,27 @@ spec:
             {{- end }}
             {{- with .Values.duploAgent.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- if .Values.duploAgent.networkEgress.enabled }}
+            {{- /* These five are the deployment's own policy, and the FLOOR beneath every
+                   admin-authored scope: an allowlist can be enforced before anyone opens the
+                   settings page, and break-glass does not depend on the backend being reachable.
+                   An authored policy can only narrow this — allow lists intersect, deny lists
+                   union, and the flags are one-way. */}}
+            - name: CCA_SANDBOX_NETWORK
+              value: "1"
+            {{- with .Values.duploAgent.networkEgress.allowedDomains }}
+            - name: CCA_SANDBOX_ALLOWED_DOMAINS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .Values.duploAgent.networkEgress.deniedDomains }}
+            - name: CCA_SANDBOX_DENIED_DOMAINS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            - name: CCA_SANDBOX_ALLOW_DEFAULTS
+              value: {{ ternary "1" "0" .Values.duploAgent.networkEgress.allowDefaults | quote }}
+            - name: CCA_SANDBOX_DERIVE_HOSTS
+              value: {{ ternary "1" "0" .Values.duploAgent.networkEgress.deriveHosts | quote }}
             {{- end }}
             {{- if .Values.duploAgent.dind.enabled }}
             - name: DOCKER_HOST

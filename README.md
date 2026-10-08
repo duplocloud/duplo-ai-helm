@@ -610,6 +610,11 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `duploAgent.dind.port` | `2375` | TCP port dockerd listens on (pod-localhost only) |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
+| `duploAgent.networkEgress.enabled` | `false` | Bound where the agent's shell commands may connect (see [Network egress allowlist](#network-egress-allowlist)). Sets `procMount: Unmasked` on the agent container, which PodSecurity `baseline`/`restricted` forbid |
+| `duploAgent.networkEgress.allowedDomains` | `[]` | Extra hosts to allow, on top of the built-in list and the ticket's own bound hosts. A domain covers its subdomains; CIDR ranges are not supported |
+| `duploAgent.networkEgress.deniedDomains` | `[]` | Hosts to deny outright. Denials win over allows |
+| `duploAgent.networkEgress.allowDefaults` | `true` | Include the agent's built-in allowlist (cloud control planes, source forges, package indexes) |
+| `duploAgent.networkEgress.deriveHosts` | `true` | Also allow hosts a ticket's own configuration binds it to (cluster API endpoint, MCP server URLs, the callback host) |
 | `collector.enabled` | `false` | Enable analytics collector deployment + bootstrap ConfigMap |
 | `collector.controlPlaneUrl` | `https://controlplane.prod-apps.duplocloud.net/` | Control plane base URL used by collector |
 | `collector.product.name` | `AiHelpdeskV2` | Product identifier included in collector bootstrap |
@@ -641,6 +646,47 @@ Requirements and caveats:
 - **Storage.** `/var/lib/docker` is a node-local `emptyDir` (overlay2 cannot run on the EFS PVC) and
   is wiped on pod restart. Bind mounts (`docker run -v /data/tickets/…`) work because the sidecar
   mounts the same `efs` volume at the same paths as the agent container.
+
+### Network egress allowlist
+
+`duploAgent.networkEgress.enabled=true` bounds where the agent's shell commands may connect, using
+Claude Code's own sandbox for the **network only** — the agent's bwrap wrapper keeps the filesystem
+and tenant boundary, one owner per concern. It is the deterministic complement to the agent's
+auto-mode classifier: that one reasons about what a command *means*, this one about where it can
+actually reach, so an exfiltration phrased convincingly enough still has nowhere to send anything.
+
+The chart's five values are the deployment's own policy and the **floor** beneath every
+admin-authored scope: an allowlist can be enforced before anyone opens Admin → Agent Policies, and
+break-glass does not depend on the backend being reachable. An authored policy can only narrow this
+— allow lists intersect, deny lists union, and the flags are one-way (a narrower scope may turn one
+off, never on).
+
+Requirements and caveats:
+
+- **Unmasked `/proc`, which the chart sets for you.** Enabling the feature adds
+  `procMount: Unmasked` to the agent container. This is not a preference: the sandbox runs bwrap
+  with `--unshare-pid --proc /proc`, Kubernetes masks `/proc` paths by default, and the kernel then
+  refuses the fresh procfs — so **every** sandboxed Bash command fails at setup with
+  `bwrap: Can't mount proc on /proc: Operation not permitted`, before the command runs, which reads
+  as a broken allowlist rather than a mount problem. The requirement comes from *nesting*, not from
+  the native sandbox: it is our inner bwrap that breaks on a bound-but-stale `/proc`.
+- **PodSecurity.** `baseline` and `restricted` both forbid `procMount: Unmasked`, so the agent's
+  namespace must be `privileged` or carry an exemption. It already must permit privileged
+  containers for the `dind` sidecar.
+- **Agent image.** Needs `socat` (the sandbox runs commands in an empty network namespace and
+  bridges allowed traffic out over a unix socket) and Claude CLI ≥ 2.1.220.
+- **Off by default, deliberately.** An allowlist that is too narrow fails agent commands mid-run
+  rather than at configuration time. Widen `allowedDomains` before enabling it, and leave
+  `allowDefaults` on unless you have listed what `aws`/`kubectl`/`pip`/`gh` need — those break on
+  the first command otherwise.
+- **Hostnames only.** A URL or `host:port` is reduced to its hostname. An IP address matches
+  exactly (dotted quads share suffixes by arithmetic accident, so `0.1` must not admit `10.0.0.1`),
+  and a CIDR range is logged and skipped rather than honoured — the allowlist also guards
+  `WebFetch`, and a range there would let `WebFetch` reach what the Bash sandbox still blocks.
+
+Verified on CLI 2.1.220 with `/proc` unmasked: an allowlisted host returns 200, a non-allowlisted
+one fails with `CONNECT tunnel failed, response 403`, and the agent's bwrap still hides sibling
+thread dirs, `/app` and `/tmp`.
 
 ## Self-hosted MongoDB
 
