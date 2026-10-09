@@ -325,6 +325,8 @@ jobs:
             enabled: false
           bedrockSubscription:
             enabled: false
+          installer:
+            enabled: false
           EOF
 
       - name: Namespace, pull secret and the one-shot pod helper
