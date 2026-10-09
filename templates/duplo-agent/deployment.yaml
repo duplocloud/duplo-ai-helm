@@ -1,4 +1,19 @@
 {{- if .Values.duploAgent.enabled }}
+{{- /* The network egress sandbox needs procMount: Unmasked, and the API server accepts that
+       only on a pod that also sets hostUsers: false. Both fields are gated, and the gates
+       (ProcMountType, UserNamespacesSupport) only default on from 1.33 — below that the API
+       server strips BOTH, leaving the agent running with a masked /proc, where every
+       sandboxed Bash command dies at setup ("bwrap: Can't mount proc on /proc") and the
+       failure reads as a broken allowlist rather than a dropped field. Refusing the render is
+       the only honest outcome: the alternative is an upgrade that reports success and an
+       agent whose egress boundary is silently absent. */}}
+{{- if .Values.duploAgent.networkEgress.enabled }}
+{{- $kubeMajor := .Capabilities.KubeVersion.Major | regexFind "[0-9]+" | int }}
+{{- $kubeMinor := .Capabilities.KubeVersion.Minor | regexFind "[0-9]+" | int }}
+{{- if not (or (gt $kubeMajor 1) (ge $kubeMinor 33)) }}
+{{- fail (printf "duploAgent.networkEgress.enabled requires Kubernetes 1.33 or newer (found %s). Below 1.33 the ProcMountType and UserNamespacesSupport feature gates default off, so the API server drops procMount: Unmasked and hostUsers: false and the sandbox cannot start. Either upgrade the cluster, enable both gates on the API server and kubelet, or leave networkEgress disabled." .Capabilities.KubeVersion.Version) }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -32,6 +47,17 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.duploAgent.podSecurityContext | nindent 8 }}
+      {{- if .Values.duploAgent.networkEgress.enabled }}
+      {{- /* Required by procMount: Unmasked below — the API server rejects the pod otherwise
+             ("`hostUsers` must be false to use `Unmasked`"). It is a POD-level field, so the
+             whole pod runs in a user namespace, the dind sidecar and the efs mount included.
+             Two consequences to know about before turning this on against a real cluster:
+             dind runs privileged, and privileged under a user namespace is not something we
+             have verified; and a user namespace remaps uids, which is the same ground as
+             DUPLOAI-1877 (the /data volume already stamps a different owner uid per
+             environment — prod NFS 1001, QA EFS 1008). Keep dind off, or verify it. */}}
+      hostUsers: false
+      {{- end }}
       containers:
         - name: duplo-agent
           {{- /* procMount: Unmasked is added by the chart rather than left to the operator,
@@ -41,7 +67,7 @@ spec:
                  "bwrap: Can't mount proc on /proc: Operation not permitted" and the allowlist
                  would look broken instead of the mount. Only set when the feature is on, since
                  PSA baseline/restricted reject it. */}}
-          {{- $agentSecurityContext := deepCopy .Values.duploAgent.securityContext }}
+          {{- $agentSecurityContext := deepCopy (.Values.duploAgent.securityContext | default dict) }}
           {{- if .Values.duploAgent.networkEgress.enabled }}
           {{- $agentSecurityContext = merge (dict "procMount" "Unmasked") $agentSecurityContext }}
           {{- end }}

@@ -610,7 +610,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `duploAgent.dind.port` | `2375` | TCP port dockerd listens on (pod-localhost only) |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
-| `duploAgent.networkEgress.enabled` | `false` | Bound where the agent's shell commands may connect (see [Network egress allowlist](#network-egress-allowlist)). Sets `procMount: Unmasked` on the agent container, which PodSecurity `baseline`/`restricted` forbid |
+| `duploAgent.networkEgress.enabled` | `false` | Bound where the agent's shell commands may connect (see [Network egress allowlist](#network-egress-allowlist)). Sets `procMount: Unmasked` on the agent container and `hostUsers: false` on the pod. Requires Kubernetes ≥ 1.33 (the render fails below it) and a `privileged` PodSecurity level |
 | `duploAgent.networkEgress.allowedDomains` | `[]` | Extra hosts to allow, on top of the built-in list and the ticket's own bound hosts. A domain covers its subdomains; CIDR ranges are not supported |
 | `duploAgent.networkEgress.deniedDomains` | `[]` | Hosts to deny outright. Denials win over allows |
 | `duploAgent.networkEgress.allowDefaults` | `true` | Include the agent's built-in allowlist (cloud control planes, source forges, package indexes) |
@@ -670,9 +670,26 @@ Requirements and caveats:
   `bwrap: Can't mount proc on /proc: Operation not permitted`, before the command runs, which reads
   as a broken allowlist rather than a mount problem. The requirement comes from *nesting*, not from
   the native sandbox: it is our inner bwrap that breaks on a bound-but-stale `/proc`.
+- **A user namespace, which the chart also sets.** The API server accepts `procMount: Unmasked`
+  only on a pod that sets `hostUsers: false` (otherwise: ``` `hostUsers` must be false to use
+  `Unmasked` ```), so enabling the feature puts the agent pod in a user namespace. The two fields
+  go together; neither is an operator choice.
+- **Kubernetes ≥ 1.33.** Both fields sit behind feature gates — `ProcMountType` and
+  `UserNamespacesSupport` — that only default on from 1.33. Below that the API server **strips
+  both silently**: the upgrade reports success and the agent runs with a masked `/proc`, so every
+  sandboxed command hits the `bwrap` error above and the egress boundary is simply absent. The
+  template therefore refuses to render below 1.33 rather than ship that. An older cluster with both
+  gates turned on by hand works, but has to drop the guard.
 - **PodSecurity.** `baseline` and `restricted` both forbid `procMount: Unmasked`, so the agent's
   namespace must be `privileged` or carry an exemption. It already must permit privileged
   containers for the `dind` sidecar.
+- **`dind` and the `efs` mount are in that user namespace too**, because `hostUsers` is pod-level.
+  Two things are **not verified here** and want one install against a real cluster before this is
+  enabled anywhere that matters: `dind` runs `privileged`, and privileged under a user namespace is
+  untested; and a user namespace remaps uids, which is the ground DUPLOAI-1877 was fought on — the
+  `/data` volume already stamps a different owner uid per environment (prod NFS 1001, QA EFS 1008)
+  and the Claude CLI refuses a temp dir it does not own. If `dind` is on, verify it or turn it off.
+  The chart does not refuse the combination, since that would block the install needed to settle it.
 - **Agent image.** Needs `socat` (the sandbox runs commands in an empty network namespace and
   bridges allowed traffic out over a unix socket) and Claude CLI ≥ 2.1.220.
 - **Off by default, deliberately.** An allowlist that is too narrow fails agent commands mid-run
@@ -684,9 +701,11 @@ Requirements and caveats:
   and a CIDR range is logged and skipped rather than honoured — the allowlist also guards
   `WebFetch`, and a range there would let `WebFetch` reach what the Bash sandbox still blocks.
 
-Verified on CLI 2.1.220 with `/proc` unmasked: an allowlisted host returns 200, a non-allowlisted
-one fails with `CONNECT tunnel failed, response 403`, and the agent's bwrap still hides sibling
-thread dirs, `/app` and `/tmp`.
+Verified on CLI 2.1.220 with `/proc` unmasked **in Docker** (`--security-opt
+systempaths=unconfined`): an allowlisted host returns 200, a non-allowlisted one fails with
+`CONNECT tunnel failed, response 403`, and the agent's bwrap still hides sibling thread dirs,
+`/app` and `/tmp`. The Kubernetes shape — `procMount: Unmasked` with `hostUsers: false`, and the
+`dind`/`efs` behaviour under the user namespace — has **not** been verified on a cluster.
 
 ## Self-hosted MongoDB
 

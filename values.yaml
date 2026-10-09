@@ -680,9 +680,35 @@ duploAgent:
   #   bwrap: Can't mount proc on /proc: Operation not permitted
   # before the command runs — which reads as a broken allowlist rather than a mount problem.
   #
-  # Pod Security Admission "baseline" and "restricted" both forbid procMount: Unmasked, so the
-  # namespace must be "privileged" (or carry an exemption) for this to schedule. Leave it off
-  # otherwise; the agent keeps its approval gate, bwrap isolation and path guard regardless.
+  # procMount: Unmasked in turn requires hostUsers: false on the pod — the API server rejects the
+  # pod otherwise ("`hostUsers` must be false to use `Unmasked`") — so enabling this also puts the
+  # agent pod in a user namespace. The chart sets both together; neither is an operator choice.
+  #
+  # Three preconditions follow, all checked or documented rather than left to be discovered:
+  #
+  #  1. Kubernetes 1.33 or newer. Both fields sit behind feature gates (ProcMountType,
+  #     UserNamespacesSupport) that only default on from 1.33. Below that the API server silently
+  #     STRIPS both, so the agent runs with a masked /proc and every sandboxed Bash command fails
+  #     at setup with
+  #       bwrap: Can't mount proc on /proc: Operation not permitted
+  #     before the command runs — which reads as a broken allowlist rather than a dropped field.
+  #     The template refuses to render below 1.33 instead of shipping that. An older cluster with
+  #     both gates enabled by hand works, but has to drop this guard.
+  #
+  #  2. Pod Security Admission "baseline" and "restricted" both forbid procMount: Unmasked, so the
+  #     namespace must be "privileged" (or carry an exemption) for this to schedule.
+  #
+  #  3. hostUsers is POD-level, so the dind sidecar and the efs mount land in the user namespace
+  #     too. Two things to settle on a real cluster before enabling this anywhere that matters:
+  #     dind runs privileged, and privileged under a user namespace is NOT verified here; and a
+  #     user namespace remaps uids, which is the ground DUPLOAI-1877 was fought on (the /data
+  #     volume already stamps a different owner uid per environment — prod NFS 1001, QA EFS 1008,
+  #     and the Claude CLI refuses a temp dir it does not own). If dind is on, verify it or turn
+  #     it off; the chart does not refuse the combination, because that would block the very
+  #     install needed to settle it.
+  #
+  # Leave this off otherwise; the agent keeps its approval gate, bwrap isolation and path guard
+  # regardless.
   networkEgress:
     enabled: false
     # Extra hosts to allow, on top of the agent's built-in list and the ticket's own bound hosts.
