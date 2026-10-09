@@ -89,7 +89,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 4213da103757c96546169420e1ac786f1403f246-linux-amd64
+    tag: dfe444618963deaff620c67d0beca9a84a3ec7fe-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
