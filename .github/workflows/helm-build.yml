@@ -30,6 +30,9 @@ jobs:
       - name: Add nfs repo
         run: helm repo add nfs-ganesha-server-and-external-provisioner https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner
 
+      # No `helm repo add` for langfuse: Chart.yaml pulls it from oci://quay.io/duplocloud
+      # (a public repo, anonymous pull), which `helm dependency build` resolves directly.
+
       - name: Update helm repos
         run: helm repo update
 
@@ -145,6 +148,155 @@ jobs:
             --set gracefulDrain.fallbackGracePeriodSeconds=300 \
             > /tmp/flag-off-fallback.yaml
           grep -q 'terminationGracePeriodSeconds: 300' /tmp/flag-off-fallback.yaml
+
+      # DUPLOAI-3676: Kubernetes merges a container's ports array on containerPort, so an upgrade that moves the
+      # port can leave the old entry behind, and two entries sharing a name are rejected. The frontend port name
+      # therefore carries its number, and both probes must reference that same name.
+      - name: Frontend container port name carries its number and the probes match
+        run: |
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --show-only templates/frontend/deployment.yaml > /tmp/frontend.yaml
+          port=$(yq '.spec.template.spec.containers[0].ports[0].containerPort' /tmp/frontend.yaml)
+          name=$(yq '.spec.template.spec.containers[0].ports[0].name' /tmp/frontend.yaml)
+          [ "$name" = "http-$port" ] || { echo "::error::frontend port is named '$name' but serves $port; expected http-$port"; exit 1; }
+          for probe in livenessProbe readinessProbe; do
+            got=$(yq ".spec.template.spec.containers[0].$probe.httpGet.port" /tmp/frontend.yaml)
+            [ "$got" = "$name" ] || { echo "::error::$probe targets '$got', not the container port name '$name'"; exit 1; }
+          done
+          echo "frontend port $name=$port, both probes target $name"
+
+      # Bitnami mongo path (mongodb.enabled=true, mongodb.selfHosted.enabled=false)
+      # is covered by the default `Helm template (values)` step above. This step
+      # covers the alternate path (mongodb.enabled=false, mongodb.selfHosted.enabled=true)
+      # so a nil-pointer or bad-indent regression in templates/mongodb/*.yaml is
+      # caught in CI instead of shipping green.
+      - name: Helm template (selfHosted mongo path)
+        run: |
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set mongodb.enabled=false \
+            --set mongodb.selfHosted.enabled=true \
+            --set mongodb.auth.rootUser=ci-placeholder-user \
+            --set mongodb.auth.rootPassword=ci-placeholder-password \
+            > /dev/null
+
+      # Guard: mongodb.enabled and mongodb.selfHosted.enabled must be mutually
+      # exclusive. If this ever starts rendering successfully, the validate.yaml
+      # guard regressed.
+      - name: Helm template (mutual-exclusion guard fires)
+        run: |
+          set +e
+          out=$(helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set mongodb.enabled=true \
+            --set mongodb.selfHosted.enabled=true 2>&1)
+          rc=$?
+          set -e
+          if [ $rc -eq 0 ]; then
+            echo "::error::mutual-exclusion guard regressed — render succeeded when both mongodb.enabled and mongodb.selfHosted.enabled were true"
+            exit 1
+          fi
+          if ! echo "$out" | grep -q "mutually exclusive"; then
+            echo "::error::render failed but not with the expected mutual-exclusion message. Output:"
+            echo "$out"
+            exit 1
+          fi
+          echo "guard fired as expected"
+
+      # The default render above exercises ZERO Langfuse objects -- langfuse-stack is default-off, so
+      # its fail() guards, the nginx ConfigMap, the shared-ClickHouse wiring and the secret
+      # aliasing across four subcharts never run in CI without this. Release name is `helpdesk`, not
+      # `test`, because the datastore Service names are pinned to that release name and the guard
+      # for it would (correctly) fail on anything else. The nodeSelector settings exercise the
+      # tenant-isolation guard in its strict branch.
+      - name: Helm template (langfuse enabled)
+        run: |
+          set -euo pipefail
+          LF_FLAGS=(
+            --set secrets.existingSecret="ci-placeholder-secret"
+            --set backend.persistence.storageClass=standard
+            --set config.authFrontendBaseUrl=https://helpdesk.ci.example.com
+            --set langfuse-stack.enabled=true
+            --set langfuseProxy.hostname=langfuse.ci.example.com
+            --set langfuse-stack.langfuse.nextauth.url=https://langfuse.ci.example.com
+            --set clickhouse.enabled=true
+            --set clickhouse.auth.password=ci
+            --set nodeSelector.tenantname=ci
+            --set clickhouse.nodeSelector.tenantname=ci
+            --set langfuse-stack.langfuse.nodeSelector.tenantname=ci
+            --set langfuse-stack.postgresql.primary.nodeSelector.tenantname=ci
+            --set langfuse-stack.redis.primary.nodeSelector.tenantname=ci
+            --set langfuse-stack.s3.nodeSelector.tenantname=ci
+          )
+          helm template helpdesk . -n helpdesk "${LF_FLAGS[@]}" > /tmp/langfuse-render.yaml
+
+          # The render must actually contain the things the guards exist to protect. A guard that
+          # passes because the object silently vanished is worse than no guard.
+          grep -q 'image: quay.io/duplocloud/langfuse-clickhouse:' /tmp/langfuse-render.yaml
+          grep -q 'image: "quay.io/duplocloud/langfuse:' /tmp/langfuse-render.yaml
+          grep -q 'image: "quay.io/duplocloud/langfuse-worker:' /tmp/langfuse-render.yaml
+          grep -q 'CREATE DATABASE IF NOT EXISTS langfuse' /tmp/langfuse-render.yaml
+          grep -q 'LANGFUSE_INIT_USER_EMAIL' /tmp/langfuse-render.yaml
+
+          # Expect-failure cases: each guard must fire on the misconfiguration it was written for.
+          # `! helm template` alone is not enough -- assert on the message so an unrelated error
+          # (a typo in the flags above) cannot masquerade as the guard firing.
+          expect_fail() {
+            local needle="$1"; shift
+            if out=$(helm template helpdesk . -n helpdesk "${LF_FLAGS[@]}" "$@" 2>&1 >/dev/null); then
+              echo "expected render to FAIL for: $*" >&2; exit 1
+            fi
+            grep -q -- "$needle" <<<"$out" || { echo "wrong failure for: $* -- got: $out" >&2; exit 1; }
+          }
+          expect_fail 'must point at the same host'          --set langfuse-stack.langfuse.nextauth.url=https://other.example.com
+          expect_fail 'clickhouse.enabled=false'             --set clickhouse.enabled=false
+          expect_fail 'no LANGFUSE_INIT_USER_EMAIL entry'    --set 'langfuse-stack.langfuse.additionalEnv[0].name=X' --set 'langfuse-stack.langfuse.additionalEnv[0].value=y'
+          expect_fail 'clickhouse.nodeSelector'              --set clickhouse.nodeSelector=null
+          expect_fail 'pinned to release'                    --set langfuse-stack.postgresql.fullnameOverride=other-langfuse-stack-postgresql
+
+      # The bridge page's open-redirect gate is JavaScript, so a Helm render cannot exercise it. Run the
+      # function extracted from the RENDERED ConfigMap under node's WHATWG URL parser against the vectors
+      # from PR #58 finding I2 (both rounds: the "%5C" family and the "%252e%252e" dot-segment family).
+      - name: Open-redirect vectors (bridge safeLanding, rendered)
+        run: node scripts/test-safe-landing.mjs /tmp/langfuse-render.yaml
+
+      # Audit Logs alone -- clickhouse.enabled=true with langfuse-stack.enabled=false -- is a SHIPPED path
+      # that neither render above covers: the default render has no ClickHouse and the Langfuse render has
+      # both. The clickhouse.nodeSelector guard now applies here too (PR #58 I1 follow-up), so this render
+      # must (a) succeed with the key set, (b) produce zero Langfuse objects, and (c) fail with the guard's
+      # own message when the key is missing -- the upgrade regression the README's upgrade note documents.
+      - name: Helm template (audit logs only, no langfuse)
+        run: |
+          set -euo pipefail
+          AUDIT_FLAGS=(
+            --set secrets.existingSecret="ci-placeholder-secret"
+            --set backend.persistence.storageClass=standard
+            --set clickhouse.enabled=true
+            --set clickhouse.auth.password=ci
+            --set nodeSelector.tenantname=ci
+            --set clickhouse.nodeSelector.tenantname=ci
+          )
+          helm template helpdesk . -n helpdesk "${AUDIT_FLAGS[@]}" > /tmp/audit-render.yaml
+          grep -q 'image: quay.io/duplocloud/langfuse-clickhouse:' /tmp/audit-render.yaml
+          grep -q 'CREATE DATABASE IF NOT EXISTS audit' /tmp/audit-render.yaml
+          if grep -q 'langfuse-stack' /tmp/audit-render.yaml; then
+            echo "audit-only render must not contain Langfuse objects" >&2; exit 1
+          fi
+          if out=$(helm template helpdesk . -n helpdesk "${AUDIT_FLAGS[@]}" --set clickhouse.nodeSelector=null 2>&1 >/dev/null); then
+            echo "expected the clickhouse.nodeSelector guard to fail the audit-only render" >&2; exit 1
+          fi
+          grep -q 'clickhouse.nodeSelector must be set' <<<"$out" || { echo "wrong failure: $out" >&2; exit 1; }
+      # Renders individual templates and asserts on the result, so a values/template regression (e.g. the mongodump
+      # container silently reverting to the amd64-only Bitnami image) fails here instead of in a customer cluster.
+      - name: Template assertions
+        run: ./scripts/test-templates.sh
 
       # Packaged here purely to measure it. The release and dev-publish jobs package their own artifact from a fresh
       # checkout, so this copy is discarded with the runner.

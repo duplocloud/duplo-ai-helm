@@ -96,7 +96,20 @@ Name of the ConfigMap
 {{- end }}
 
 {{/*
-Fully-qualified name of the in-cluster MongoDB sub-chart release. Matches the
+Fails the render if both MongoDB providers are enabled at once. Included from
+the top of every mongodb template so the guard fires ahead of any `required`
+value checks in those same templates (Helm renders templates in path order, so
+templates/mongodb/*.yaml is emitted before templates/validate.yaml — a raw
+`required` there would pre-empt this guard's error message).
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.validate" -}}
+{{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled -}}
+{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the multi-arch StatefulSet (Graviton/arm64)." -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Fully-qualified name of the Bitnami MongoDB sub-chart release. Matches the
 Bitnami mongodb.fullname in the common case (<release>-mongodb) and is the name of
 both the MongoDB Service and the root-password Secret it creates.
 */}}
@@ -105,16 +118,51 @@ both the MongoDB Service and the root-password Secret it creates.
 {{- end }}
 
 {{/*
-MongoDB connection string.
-When mongodb.enabled=true, constructs the URI from sub-chart auth values.
-Otherwise, falls back to secrets.mongoDbConnectionString.
+Fully-qualified name of the self-hosted MongoDB StatefulSet, Service, and Secret.
+Deliberately distinct from the Bitnami sub-chart's name so the two providers can
+co-exist side by side during a mongodump/mongorestore migration and never collide
+on PVC, Service, StatefulSet, or Deployment names.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedFullname" -}}
+{{- printf "%s-mongodb-selfhosted" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+MongoDB connection string. Selects the correct in-cluster hostname based on which
+provider is enabled:
+  - mongodb.enabled=true            → <release>-mongodb              (Bitnami sub-chart)
+  - mongodb.selfHosted.enabled=true → <release>-mongodb-selfhosted   (self-hosted StatefulSet)
+Falls back to secrets.mongoDbConnectionString when neither is on (external MongoDB).
 */}}
 {{- define "duplo-ai-helpdesk.mongoConnectionString" -}}
-{{- if .Values.mongodb.enabled }}
-{{- printf "mongodb://%s:%s@%s-mongodb:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword .Release.Name }}
-{{- else }}
-{{- .Values.secrets.mongoDbConnectionString }}
+{{- if .Values.mongodb.enabled -}}
+{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.fullname" .) -}}
+{{- else if .Values.mongodb.selfHosted.enabled -}}
+{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
+{{- else -}}
+{{- .Values.secrets.mongoDbConnectionString -}}
+{{- end -}}
 {{- end }}
+
+{{/*
+The in-cluster MongoDB Service hostname the backend should wait on. Resolves to
+whichever provider is enabled; empty when running against external MongoDB.
+*/}}
+{{- define "duplo-ai-helpdesk.mongoServiceHost" -}}
+{{- if .Values.mongodb.enabled -}}
+{{- include "duplo-ai-helpdesk.mongodb.fullname" . -}}
+{{- else if .Values.mongodb.selfHosted.enabled -}}
+{{- include "duplo-ai-helpdesk.mongodb.selfHostedFullname" . -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Whether any in-cluster MongoDB provider is enabled. Use this to gate wait-for-mongo
+init containers, backup jobs, and any other template that only makes sense when
+we're running mongod inside the cluster (as opposed to pointing at external Atlas).
+*/}}
+{{- define "duplo-ai-helpdesk.mongoInCluster" -}}
+{{- if or .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled }}true{{- end }}
 {{- end }}
 
 {{/*
@@ -174,12 +222,13 @@ randAlphaNum fallback generated a different value each call, since nothing
 caches it between calls within one render.) Escapes both fields via
 clickHouseConnStringValue so a value containing ';', '=', '"' or "'" is still
 handled correctly.
-Takes a dict: host, username, password.
+Takes a dict: host, username, password, and optionally database (default "audit"; the Langfuse
+session-search string passes "langfuse" — same instance and admin credentials, another database).
 */}}
 {{- define "duplo-ai-helpdesk.clickHouseConnStringFor" -}}
 {{- $username := include "duplo-ai-helpdesk.clickHouseConnStringValue" .username }}
 {{- $password := include "duplo-ai-helpdesk.clickHouseConnStringValue" .password }}
-{{- printf "Host=%s;Port=8123;Database=audit;Username=%s;Password=%s" .host $username $password }}
+{{- printf "Host=%s;Port=8123;Database=%s;Username=%s;Password=%s" .host (.database | default "audit") $username $password }}
 {{- end }}
 
 {{/*
@@ -203,6 +252,37 @@ and only when secrets.existingSecret is unset). See the backend Deployment's env
 {{- else if .Values.externalClickhouse.existingSecret }}
 {{- tpl .Values.externalClickhouse.existingSecretKey . }}
 {{- end }}
+{{- end }}
+
+{{/*
+The Langfuse project id, read from the single place that defines it: LANGFUSE_INIT_PROJECT_ID in
+langfuse-stack.langfuse.additionalEnv, which is what Langfuse seeds itself with on first start
+(it generates a cuid of its own when that is unset).
+
+This exists so the backend does not carry a second, independent copy of the same literal. The two
+must agree: Langfuse:ClickHouse:ProjectId pins every session-search query to one project, and
+project_id leads Langfuse's ClickHouse primary key, so a mismatch does not fail loudly — it filters
+on a project that has no traces and the Sessions dashboard renders empty, which is indistinguishable
+from "nobody has used it yet". Deriving both from this one value makes that drift impossible rather
+than merely documented.
+
+Returns "" when langfuse-stack is disabled or the var is absent; configmap.yaml then omits the key
+rather than sending an empty one, leaving the backend's own default in force (an operator pointing
+at an external Langfuse sets Langfuse:ClickHouse:ProjectId themselves). A values file that overrides
+additionalEnv drops every LANGFUSE_INIT_* var, since Helm replaces lists wholesale — validateRequired
+already fails the render for that case via LANGFUSE_INIT_USER_EMAIL, so this does not repeat it.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProjectId" -}}
+{{- $langfuse := index .Values "langfuse-stack" }}
+{{- $projectId := "" }}
+{{- if $langfuse.enabled }}
+{{- range (default (list) $langfuse.langfuse.additionalEnv) }}
+{{- if eq .name "LANGFUSE_INIT_PROJECT_ID" }}
+{{- $projectId = .value }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $projectId }}
 {{- end }}
 
 {{/*
@@ -313,6 +393,174 @@ Fail at render time instead. */}}
 {{- fail "config.authFrontendBaseUrl is required when gateway.enabled=true. It is used as the primary HTTPRoute hostname." }}
 {{- end }}
 {{- end }}
+{{- $langfuse := index .Values "langfuse-stack" }}
+{{- if $langfuse.enabled }}
+{{- if empty .Values.langfuseProxy.hostname }}
+{{- fail "langfuseProxy.hostname is required when langfuse-stack.enabled=true. It is the public host users reach Langfuse on, via the SSO proxy." }}
+{{- end }}
+{{- $nextauthUrl := $langfuse.langfuse.nextauth.url }}
+{{- if empty $nextauthUrl }}
+{{- fail "langfuse-stack.langfuse.nextauth.url is required when langfuse-stack.enabled=true. Set it to https://<langfuseProxy.hostname> -- Langfuse builds its OAuth callback from this value." }}
+{{- end }}
+{{- $proxyHost := .Values.langfuseProxy.hostname | trimPrefix "https://" | trimPrefix "http://" | trimSuffix "/" }}
+{{- $nextauthHost := $nextauthUrl | trimPrefix "https://" | trimPrefix "http://" | trimSuffix "/" }}
+{{- if ne $proxyHost $nextauthHost }}
+{{- fail (printf "langfuse-stack.langfuse.nextauth.url (%s) must point at the same host as langfuseProxy.hostname (%s). A mismatch breaks the NextAuth callback and leaves users stuck in a login redirect loop." $nextauthHost $proxyHost) }}
+{{- end }}
+{{- /* The shared-account email is defined once via YAML anchor, but a -f override
+       replaces values outright and does not carry the anchor -- so re-check that
+       the account the proxy signs into is the one Langfuse actually seeds.
+       This must fail CLOSED: Helm replaces lists wholesale, so a values file that
+       sets langfuse-stack.langfuse.additionalEnv for any reason silently drops all
+       the LANGFUSE_INIT_* vars. Then Langfuse never seeds the shared org/project/
+       user or the agent's API key pair, and every SSO login dead-ends on
+       Langfuse's own sign-in page (the SESSION LIFETIME INVARIANT dead end) while
+       tracing silently produces nothing. An empty $seededEmail IS that scenario,
+       so it is an error, not a pass. */}}
+{{- $seededEmail := "" }}
+{{- range (default (list) $langfuse.langfuse.additionalEnv) }}
+{{- if eq .name "LANGFUSE_INIT_USER_EMAIL" }}
+{{- $seededEmail = .value }}
+{{- end }}
+{{- end }}
+{{- if empty $seededEmail }}
+{{- fail "langfuse-stack.langfuse.additionalEnv has no LANGFUSE_INIT_USER_EMAIL entry. Helm replaces lists wholesale, so overriding additionalEnv in a values file drops every LANGFUSE_INIT_* var the chart defines -- Langfuse would never seed the shared account the SSO proxy signs users into, and every login would dead-end on Langfuse's own sign-in page. Re-add all LANGFUSE_INIT_* entries from the chart's default values.yaml alongside your additions." }}
+{{- end }}
+{{- if ne $seededEmail .Values.langfuseProxy.sharedAccount.email }}
+{{- fail (printf "langfuseProxy.sharedAccount.email (%s) must match LANGFUSE_INIT_USER_EMAIL (%s) in langfuse-stack.langfuse.additionalEnv. The proxy would otherwise try to sign in as an account Langfuse never created." .Values.langfuseProxy.sharedAccount.email $seededEmail) }}
+{{- end }}
+{{- /* Datastore fullnameOverride / release-name consistency check.
+       postgresql/redis/s3.fullnameOverride are pinned to a literal
+       "helpdesk-langfuse-stack-<component>" prefix (see the comments on each
+       in values.yaml) because values.yaml cannot reference .Release.Name --
+       Helm never templates values files. Installing under any other release
+       name silently breaks nothing at render time; it produces a chart that
+       renders fine but points Langfuse at datastore Service names that don't
+       exist, which only surfaces later as connection failures inside the
+       Langfuse pods. Fail loudly here instead.
+       Only checked when that component is actually bundled (.deploy=true).
+       ClickHouse is not in this list: it is never bundled (see the deploy=true
+       guard below) and its release-name-pinned fields are checked separately. */}}
+{{- $datastoreOverrides := dict
+      "postgresql" $langfuse.postgresql.fullnameOverride
+      "redis"      $langfuse.redis.fullnameOverride
+      "s3"         $langfuse.s3.fullnameOverride }}
+{{- range $component, $override := $datastoreOverrides }}
+{{- if (index $langfuse $component).deploy }}
+{{- $suffix := printf "-langfuse-stack-%s" $component }}
+{{- if not (hasSuffix $suffix $override) }}
+{{- fail (printf "langfuse-stack.%s.fullnameOverride (%s) does not end in %q -- it must match the pattern <releaseName>%s for Langfuse's own hostname helpers to find this Service." $component $override $suffix $suffix) }}
+{{- end }}
+{{- $expectedRelease := trimSuffix $suffix $override }}
+{{- if ne $.Release.Name $expectedRelease }}
+{{- fail (printf "This release is named %q, but langfuse-stack.%s.fullnameOverride (%s) is pinned to release %q (values.yaml cannot reference .Release.Name -- see the comment on this value). Either install this chart as release %q, or update postgresql/redis/s3.fullnameOverride under langfuse-stack to all use the %q prefix." $.Release.Name $component $override $expectedRelease $expectedRelease $.Release.Name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* Langfuse's ClickHouse is ALWAYS the chart's shared instance (the top-level
+       clickhouse sub-chart). Bundling an isolated one via
+       langfuse-stack.clickhouse.deploy=true is not supported and is rejected
+       outright rather than half-working: values.yaml pins
+       langfuse-stack.clickhouse.host to the shared Service, and the vendored
+       Langfuse chart's hostname helper checks .host BEFORE .deploy, so
+       deploy=true would render a second ClickHouse StatefulSet that nothing
+       ever connects to while CLICKHOUSE_URL still pointed at the shared one --
+       paying for an instance with no consumer. */}}
+{{- if $langfuse.clickhouse.deploy }}
+{{- fail "langfuse-stack.clickhouse.deploy=true is not supported. Langfuse uses the chart's shared ClickHouse instance (the top-level clickhouse sub-chart): langfuse-stack.clickhouse.host is pinned to it, and the Langfuse chart resolves .host before .deploy, so a bundled instance would be deployed but never connected to. Leave deploy=false and set clickhouse.enabled=true." }}
+{{- end }}
+{{- /* The shared instance must actually be deployed. deploy=false only tells
+       Langfuse "don't bundle your own ClickHouse" -- it does not itself enable
+       the chart's top-level clickhouse sub-chart. Without this check, that
+       combination renders fine but leaves Langfuse pointed at a
+       "helpdesk-clickhouse" host that was never deployed, surfacing only
+       later as a runtime crash-loop (confirmed live) instead of a render-time
+       error. */}}
+{{- if not .Values.clickhouse.enabled }}
+{{- fail "langfuse-stack.enabled=true requires the shared ClickHouse instance, but clickhouse.enabled=false. Set clickhouse.enabled=true (and clickhouse.auth.password) -- Langfuse stores every trace, observation and score there." }}
+{{- end }}
+{{- /* Shared-ClickHouse wiring consistency. Three fields under
+       langfuse-stack.clickhouse are literals that must agree with the shared
+       instance's own configuration, and a mismatch renders clean and fails
+       only at runtime:
+       - host / auth.existingSecret are pinned to "<release>-clickhouse" (the
+         sub-chart's unaliased fullname), so a non-default release name that
+         the operator dutifully fixed for postgresql/redis/s3 (as the guard
+         above tells them to) would still leave Langfuse pointed at a
+         nonexistent ClickHouse host AND a nonexistent Secret.
+       - auth.username must equal clickhouse.auth.username: the Audit Logs
+         connection string follows clickhouse.auth.username, so overriding
+         that alone leaves Langfuse authenticating as a user that no longer
+         exists.
+       - database must not collide with the Audit Logs "audit" database that
+         shares the instance; both features run their own migrations. */}}
+{{- $sharedCh := printf "%s-clickhouse" .Release.Name }}
+{{- if ne $langfuse.clickhouse.host $sharedCh }}
+{{- fail (printf "langfuse-stack.clickhouse.host (%s) must be %q -- the shared ClickHouse Service is named <release>-clickhouse and this release is %q. values.yaml cannot reference .Release.Name, so set this explicitly when installing under a non-default release name." $langfuse.clickhouse.host $sharedCh .Release.Name) }}
+{{- end }}
+{{- $chAuthSecret := printf "%s-clickhouse-auth" .Release.Name }}
+{{- if ne $langfuse.clickhouse.auth.existingSecret $chAuthSecret }}
+{{- fail (printf "langfuse-stack.clickhouse.auth.existingSecret (%s) must be %q -- the shared ClickHouse admin password lives in the chart's own Secret <release>-clickhouse-auth (templates/clickhouse-secret.yaml) and this release is %q." $langfuse.clickhouse.auth.existingSecret $chAuthSecret .Release.Name) }}
+{{- end }}
+{{- if ne $langfuse.clickhouse.auth.username .Values.clickhouse.auth.username }}
+{{- fail (printf "langfuse-stack.clickhouse.auth.username (%s) must equal clickhouse.auth.username (%s). Both authenticate against the same shared instance, whose admin user is created from clickhouse.auth.username; the Audit Logs connection string follows that value, and Langfuse must too." $langfuse.clickhouse.auth.username .Values.clickhouse.auth.username) }}
+{{- end }}
+{{- if eq $langfuse.clickhouse.database "audit" }}
+{{- fail "langfuse-stack.clickhouse.database must not be \"audit\" -- that database belongs to the Audit Logs feature on the same shared instance, and both features run their own migrations against their database. Use a distinct name (default: langfuse)." }}
+{{- end }}
+{{- if ne $langfuse.clickhouse.database "langfuse" }}
+{{- fail (printf "langfuse-stack.clickhouse.database is %q but the shared instance only pre-creates \"langfuse\" (clickhouse.startdbScripts/02-create-langfuse-database.sh). Langfuse's migrations never CREATE DATABASE, so a database that is not pre-created fails with ClickHouse error 81. Either use the default name or add a matching startdbScripts entry." $langfuse.clickhouse.database) }}
+{{- end }}
+{{- /* Node-scheduling isolation check.
+       This chart pins its own pods (backend, mongodb, ...) to the tenant's
+       dedicated nodes via .Values.nodeSelector -- set by the deploying tooling
+       per-release, not by this chart's own defaults (it can't know the tenant
+       name). The bundled langfuse-stack dependency (langfuse web/worker, and
+       its own Bitnami subcharts postgresql, redis, s3) has no equivalent
+       wiring: each defaults to nodeSelector: {} and floats free on the
+       cluster scheduler.
+       On a shared multi-tenant cluster that can land them on a DIFFERENT
+       tenant's nodes -- and DuploCloud network-isolates tenants from each
+       other, so those pods then can't reach cluster DNS or their own
+       dependencies. This has broken a real deployment (CrashLoopBackOff with
+       no obvious cause). Fail loudly at render time instead.
+       Only checked when .Values.nodeSelector is itself non-empty: an empty
+       top-level nodeSelector means this release isn't tenant-pinned in the
+       first place (e.g. a single-tenant cluster), so the isolation risk
+       described above does not apply.
+       Langfuse's ClickHouse is the shared top-level instance, not a
+       langfuse-stack subchart, so it is covered by the separate check on
+       clickhouse.nodeSelector below -- which runs whenever clickhouse.enabled,
+       with or without Langfuse. */}}
+{{- if not (empty .Values.nodeSelector) }}
+{{- $missingNodeSelectors := list }}
+{{- if empty $langfuse.langfuse.nodeSelector }}
+{{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.langfuse.nodeSelector" }}
+{{- end }}
+{{- if and $langfuse.postgresql.deploy (empty $langfuse.postgresql.primary.nodeSelector) }}
+{{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.postgresql.primary.nodeSelector" }}
+{{- end }}
+{{- if and $langfuse.redis.deploy (empty $langfuse.redis.primary.nodeSelector) }}
+{{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.redis.primary.nodeSelector" }}
+{{- end }}
+{{- if and $langfuse.s3.deploy (empty $langfuse.s3.nodeSelector) }}
+{{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.s3.nodeSelector" }}
+{{- end }}
+{{- if $missingNodeSelectors }}
+{{- fail (printf "The following keys must be set to match the tenant-pinned .Values.nodeSelector (%v) used elsewhere in this chart, or their pods can schedule onto a different tenant's nodes and lose connectivity to their own dependencies: %s" .Values.nodeSelector (join ", " $missingNodeSelectors)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* Same isolation check for the shared ClickHouse sub-chart. Deliberately
+       OUTSIDE the langfuse-stack.enabled block: the shared-ClickHouse pivot
+       moved Langfuse's ClickHouse out from under the check above, and Audit
+       Logs alone has the same exposure -- a tenant-pinned release whose
+       ClickHouse floats onto another tenant's network-isolated nodes is
+       unreachable from everything that depends on it, Langfuse or not. This
+       is the exact incident class the check above was written after. */}}
+{{- if and .Values.clickhouse.enabled (not (empty .Values.nodeSelector)) (empty .Values.clickhouse.nodeSelector) }}
+{{- fail (printf "clickhouse.nodeSelector must be set to match the tenant-pinned .Values.nodeSelector (%v) used elsewhere in this chart. The ClickHouse sub-chart does not inherit it, so the pod can schedule onto a different tenant's network-isolated nodes, where Audit Logs search -- and Langfuse's trace store, when enabled -- cannot reach it." .Values.nodeSelector) }}
+{{- end }}
 {{- end }}
 
 {{/*
@@ -383,6 +631,14 @@ CoreMcp selector labels
 {{- define "duplo-ai-helpdesk.coreMcp.selectorLabels" -}}
 {{ include "duplo-ai-helpdesk.selectorLabels" . }}
 app.kubernetes.io/component: core-mcp
+{{- end }}
+
+{{/*
+Langfuse SSO proxy selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProxy.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: langfuse-proxy
 {{- end }}
 
 {{/*

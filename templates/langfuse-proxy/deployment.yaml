@@ -1,0 +1,99 @@
+{{- $lf := index .Values "langfuse-stack" }}
+{{- if $lf.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-langfuse-proxy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: langfuse-proxy
+spec:
+  replicas: {{ .Values.langfuseProxy.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "duplo-ai-helpdesk.langfuseProxy.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
+        # Roll the pod when the nginx config or bridge page changes
+        checksum/langfuse-proxy-config: {{ include (print $.Template.BasePath "/langfuse-proxy/configmap.yaml") . | sha256sum }}
+        {{- with .Values.langfuseProxy.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "duplo-ai-helpdesk.langfuseProxy.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.langfuseProxy.podSecurityContext | nindent 8 }}
+      containers:
+        - name: proxy
+          securityContext:
+            {{- toYaml .Values.langfuseProxy.securityContext | nindent 12 }}
+          image: "{{ .Values.langfuseProxy.image.repository }}:{{ .Values.langfuseProxy.image.tag }}"
+          imagePullPolicy: {{ .Values.langfuseProxy.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.langfuseProxy.service.targetPort }}
+              protocol: TCP
+          env:
+            # Used both as the browser-facing login redirect target and as the
+            # server-side endpoint the proxy validates tokens against.
+            - name: PORTAL_HOST
+              value: {{ .Values.langfuseProxy.portalHost | default .Values.config.authFrontendBaseUrl | quote }}
+            - name: BACKEND_URL
+              value: {{ .Values.langfuseProxy.backendUrl | default (printf "http://%s-langfuse-stack-web:3000" .Release.Name) | quote }}
+            - name: FLASK_APP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.fullname" . }}-langfuse-proxy-flask-secret
+                  key: flask-app-secret
+            {{- with .Values.langfuseProxy.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            {{- toYaml .Values.langfuseProxy.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.langfuseProxy.readinessProbe | nindent 12 }}
+          resources:
+            {{- toYaml .Values.langfuseProxy.resources | nindent 12 }}
+          volumeMounts:
+            - name: nginx-template
+              mountPath: /default.template
+              subPath: default.template
+            - name: bridge-page
+              mountPath: /bridge/bridge.html
+              subPath: bridge.html
+            - name: proxy-creds
+              mountPath: /bridge/creds.json
+              subPath: creds.json
+      volumes:
+        - name: nginx-template
+          configMap:
+            name: {{ include "duplo-ai-helpdesk.fullname" . }}-langfuse-proxy
+        - name: bridge-page
+          configMap:
+            name: {{ include "duplo-ai-helpdesk.fullname" . }}-langfuse-proxy
+        - name: proxy-creds
+          secret:
+            secretName: langfuse-secrets
+      {{- $nodeSelector := merge .Values.langfuseProxy.nodeSelector .Values.nodeSelector }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.langfuseProxy.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $tolerations := concat (default (list) .Values.langfuseProxy.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

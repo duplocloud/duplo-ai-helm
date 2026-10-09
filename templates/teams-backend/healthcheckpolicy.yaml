@@ -1,0 +1,25 @@
+{{- if and .Values.gateway.enabled .Values.teamsBackend.enabled }}
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-teams-backend-hc
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: teams-backend
+spec:
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        port: {{ .Values.teamsBackend.service.targetPort }}
+        requestPath: /teams/health
+    checkIntervalSec: 10
+    timeoutSec: 5
+    healthyThreshold: 2
+    unhealthyThreshold: 3
+  targetRef:
+    group: ""
+    kind: Service
+    name: {{ include "duplo-ai-helpdesk.fullname" . }}-teams-backend
+{{- end }}

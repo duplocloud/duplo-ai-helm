@@ -29,6 +29,9 @@ spec:
     {{- if and .Values.teamsBackend.enabled .Values.teamsBackend.hostname }}
     - {{ .Values.teamsBackend.hostname | trimPrefix "https://" | trimPrefix "http://" | quote }}
     {{- end }}
+    {{- if and (index .Values "langfuse-stack").enabled .Values.langfuseProxy.hostname }}
+    - {{ .Values.langfuseProxy.hostname | trimPrefix "https://" | trimPrefix "http://" | trimSuffix "/" | quote }}
+    {{- end }}
   rules:
     - filters:
         - type: RequestRedirect
@@ -134,5 +137,34 @@ spec:
       backendRefs:
         - name: {{ $fullName }}-teams-backend
           port: {{ .Values.teamsBackend.service.port | default 80 }}
+{{- end }}
+{{- if and (index .Values "langfuse-stack").enabled .Values.langfuseProxy.hostname }}
+---
+# Langfuse HTTPRoute — host-based routing to the SSO proxy that fronts Langfuse.
+# Points at the proxy, never at langfuse-web directly: routing straight to the
+# app would expose Langfuse with no authentication.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullName }}-langfuse-proxy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: httproute-langfuse
+spec:
+  parentRefs:
+    - name: {{ $fullName }}
+      namespace: {{ .Release.Namespace }}
+      sectionName: {{ $listener }}
+  hostnames:
+    - {{ .Values.langfuseProxy.hostname | trimPrefix "https://" | trimPrefix "http://" | trimSuffix "/" | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: "/"
+      backendRefs:
+        - name: {{ $fullName }}-langfuse-proxy
+          port: {{ .Values.langfuseProxy.service.port | default 80 }}
 {{- end }}
 {{- end }}

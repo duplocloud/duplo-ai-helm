@@ -36,6 +36,9 @@ jobs:
       - name: Add nfs repo
         run: helm repo add nfs-ganesha-server-and-external-provisioner https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner
 
+      - name: Add langfuse repo
+        run: helm repo add langfuse https://langfuse.github.io/langfuse-k8s
+
       - name: Build chart dependencies
         run: helm dependency build
 
@@ -48,7 +51,12 @@ jobs:
           # Sanitize branch name (replace / with -)
           BRANCH_NAME=$(echo "${{ github.ref_name }}" | sed 's/\//-/g')
 
-          DEV_VERSION="0.0.0-${BRANCH_NAME}-${SHORT_SHA}"
+          # Dev charts are a SemVer prerelease of the current Chart.yaml version:
+          #   <chart-version>-<branch>-<short-sha>  e.g. 0.2.18-feature-duplo-agent-dind-sidecar-a1b2c3d
+          # The short SHA makes each commit a unique, traceable release (no longer overwrites per-branch).
+          CHART_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
+
+          DEV_VERSION="${CHART_VERSION}-${BRANCH_NAME}-${SHORT_SHA}"
           echo "dev_version=$DEV_VERSION" >> "$GITHUB_OUTPUT"
           echo "branch=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
           echo "sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"

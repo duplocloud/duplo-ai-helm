@@ -6,8 +6,9 @@ This chart deploys the **duplo-ai-helpdesk** application stack:
 
 - **Backend** — ASP.NET Core API server
 - **Frontend** — nginx-served React SPA
-- **MongoDB** — Bitnami subchart (StatefulSet or Deployment)
-- **ClickHouse** — Bitnami subchart; single-node, indexed store backing the self-service Audit Logs search screen
+- **MongoDB** — Bitnami subchart (StatefulSet or Deployment, amd64-only); opt-in self-hosted StatefulSet using the upstream multi-arch image for Graviton/arm64 (see [Self-hosted MongoDB (Graviton/arm64)](#self-hosted-mongodb-gravitonarm64))
+- **ClickHouse** — Bitnami subchart; single-node, indexed store shared by the self-service Audit Logs search screen and (when enabled) Langfuse's trace storage — one instance, not one per feature
+- **Langfuse** — optional LLM observability platform, fronted by an SSO auth proxy; uses the shared ClickHouse above rather than bundling its own
 - **XTerm terminal** — optional web-based terminal integration
 - **Teams Backend** — optional Microsoft Teams bot integration
 
@@ -43,6 +44,17 @@ helm upgrade --install <RELEASE_NAME> ./helm/duplo-ai-helpdesk \
 ```
 
 Add `--kubeconfig <PATH>` if not using the default kubeconfig.
+
+> ⚠️ **Deploy with `helm install` / `helm upgrade` (or Flux's HelmRelease) — not ArgoCD or any
+> `helm template | kubectl apply` pipeline — when `langfuse-stack.enabled=true`.** Those render
+> without a cluster, so Helm's `lookup` cannot see the existing `langfuse-secrets` and every sync
+> mints fresh secrets; rotating `encryptionKey` makes stored Langfuse data permanently unreadable.
+> The deploying identity also needs `get` on `secrets` in the release namespace. Full explanation
+> under [Uninstall](#uninstall) next to the secret-retention note.
+>
+> **Upgrading an existing Audit Logs install** (`clickhouse.enabled=true`) that sets the top-level
+> `nodeSelector`: add `clickhouse.nodeSelector` with the same value first, or the render fails —
+> see `clickhouse.nodeSelector` in the values reference.
 
 > **With `gracefulDrain.enabled=true`**, old pods may legitimately drain for up to
 > `terminationGracePeriodSeconds` (default 30 min) during a rollout. Raise `--timeout`
@@ -183,7 +195,7 @@ ingress:
   className: nginx
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-body-size: "1g"   # allow large extension-bundle uploads
     cert-manager.io/cluster-issuer: letsencrypt-prod   # requires cert-manager
   tls:
     - secretName: ai-helpdesk-tls
@@ -254,7 +266,7 @@ ingress:
   className: nginx
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-body-size: "1g"   # allow large extension-bundle uploads
     cert-manager.io/cluster-issuer: letsencrypt-prod   # requires cert-manager
   tls:
     - secretName: ai-helpdesk-tls
@@ -506,6 +518,24 @@ helm uninstall <RELEASE_NAME> --namespace <NAMESPACE>
 kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 ```
 
+> ⚠️ **Do not deploy this chart through ArgoCD, `helm template | kubectl apply`, or any
+> other render-then-apply / server-side-diffing pipeline when `langfuse-stack.enabled=true`.**
+>
+> The chart generates the Langfuse secrets (`langfuse-secrets`: salt, encryption key, NextAuth
+> secret, datastore passwords, the agent's API key pair, the shared account password) at render
+> time and preserves them across upgrades with Helm's `lookup` function, which reads the existing
+> Secret from the live cluster. `lookup` returns nothing when there is no cluster to read from —
+> which is exactly what a `helm template`-based pipeline does — so every render mints **fresh
+> random values**, and each sync silently rotates them. Rotating `encryptionKey` makes all
+> already-encrypted Langfuse data **permanently unreadable**; rotating the rest invalidates every
+> session and the agent's tracing key. This is irreversible data loss triggered purely by the
+> deployment method, and nothing warns at the point where that method is chosen.
+>
+> Use `helm install` / `helm upgrade` (or Flux's HelmRelease, which drives the Helm SDK and
+> honours `lookup`). The deploying identity also needs `get` on `secrets` in the release namespace,
+> or `lookup` fails open the same way for the same reason. The same applies to the existing
+> `xterm` proxy secret, which uses the identical pattern.
+
 ---
 
 ## Key Values Reference
@@ -517,17 +547,33 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `config.infraRegion` | `us-east-1` | Cloud region |
 | `config.storageProvider` | `"0"` | `0` = S3/GCS, `1` = Azure Blob |
 | `config.storageLocation` | `""` | Bucket / container name for object storage |
+| `secrets.licensingToken` | `""` | **Required.** License token issued by DuploCloud. The backend refuses to start without a valid license (not applicable with `secrets.existingSecret`, which must then carry `Licensing__Token`) |
 | `secrets.jwtSharedSecret` | `""` | JWT signing secret. Auto-generated and persisted across upgrades if left empty (not applicable with `secrets.existingSecret`) |
 | `mongodb.auth.rootPassword` | `""` | **Required.** MongoDB root password |
 | `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
+| `mongodb.persistence.resourcePolicy` | `"keep"` | PVC retention — `"keep"` preserves the volume on uninstall or provider switch; `""` deletes with the release |
+| `mongodb.selfHosted.enabled` | `false` | Opt-in self-hosted mongod StatefulSet for Graviton/arm64 (multi-arch upstream image). Mutually exclusive with `mongodb.enabled=true` |
+| `mongodb.selfHosted.image.repository` | `quay.io/duplocloud/mongodb` | Self-hosted image (multi-arch mirror of `docker.io/library/mongo`) |
+| `mongodb.selfHosted.image.tag` | `"7.0.14"` | Self-hosted image tag |
+| `clickhouse.enabled` | `false` | Deploy the shared ClickHouse instance. **Required** (along with `clickhouse.auth.password`) when Audit Logs is used, and always when `langfuse-stack.enabled=true` — Langfuse stores its traces in this same instance rather than bundling its own (enforced at render time) |
 | `clickhouse.auth.password` | `""` | ClickHouse admin password. Auto-generated and persisted across upgrades if left empty |
+| `clickhouse.image.repository` | `duplocloud/langfuse-clickhouse` | Mirrored to `quay.io/duplocloud/` (`clickhouse.image.registry`), same pattern as MongoDB — the sub-chart's own default `bitnami/clickhouse` repository on Docker Hub is empty (Bitnami moved free-tier images to the archived, no-longer-updated `bitnamilegacy/` in 2025) |
+| `clickhouse.global.security.allowInsecureImages` | `true` | Required for the mirrored image above to render: this Bitnami sub-chart version refuses to render an image repository it doesn't recognize as its own. Scoped to this sub-chart only |
+| `clickhouse.nodeSelector` | `{}` | **Required** to match the top-level `nodeSelector` on a shared multi-tenant cluster, or the pod can land on another tenant's network-isolated nodes (enforced at render time whenever the top-level `nodeSelector` is set). **Upgrade note — new in this release:** the check applies to every install with `clickhouse.enabled=true`, Langfuse or not. An existing Audit Logs install that sets the top-level `nodeSelector` but has no `clickhouse.nodeSelector` will fail to render on its next `helm upgrade` (the error names this key) — add it, matching the top-level value, before upgrading |
+| `clickhouse.resourcesPreset` | `medium` | Bitnami sizing preset. The sub-chart default `small` was sized for Audit Logs alone; Langfuse shares this node for all trace storage |
 | `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
 | `clickhouse.configdFiles` | low-memory configuration | Caps the bundled server's mark cache, merge pool, and system logs so Audit Logs search fits the pod |
 | `clickhouse.usersdFiles` | low-memory user profile | One thread and a 512Mi cap per query, with sorts and groupings spilling to disk past 256Mi |
 | `externalClickhouse.connectionUrl` | `""` | ADO.NET-style connection string for an external ClickHouse. Only read when `clickhouse.enabled=false` and `secrets.existingSecret` is unset |
 | `externalClickhouse.existingSecret` | `""` | Secret holding the connection string instead, read the same way the bundled ClickHouse is, and this works regardless of `secrets.existingSecret` |
 | `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
+| `mongodbBackup.enabled` | `true` | Chart-managed nightly `mongodump` CronJob |
+| `mongodbBackup.image.registry` | `quay.io` | Registry for the mongodump image. Falls back to `mongodb.image.registry` when unset |
+| `mongodbBackup.image.repository` | `duplocloud/mongodb` | Repository for the mongodump image. Falls back to `mongodb.image.repository` |
+| `mongodbBackup.image.tag` | `7.0.14` | Tag for the mongodump image — multi-arch, see [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes). Falls back to `mongodb.image.tag` |
+| `mongodbBackup.image.pullPolicy` | `IfNotPresent` | Pull policy for the mongodump container |
+| `mongodbBackup.nodeSelector` | `{}` | nodeSelector for the backup pod (merged with the global `nodeSelector`; this wins) |
 | `ingress.enabled` | `false` | Enable ingress |
 | `ingress.className` | `alb` | Ingress class (`alb` / `nginx` / `azure-application-gateway`) |
 | `gracefulDrain.enabled` | `false` | Rolling-deploy drain: elevated grace periods, preStop hooks, derived app drain budgets. Enable only with drain-capable images (see values.yaml) |
@@ -557,6 +603,16 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `backend.persistence.existingClaim` | `""` | Use a pre-existing PVC (skips PVC creation) |
 | `backend.serviceAccount.annotations` | `{}` | IRSA / Workload Identity / Pod Identity annotations |
 | `xterm.hostname` | `""` | XTerm hostname (leave empty to disable) |
+| `langfuse-stack.enabled` | `false` | Enable Langfuse (LLM observability) and its SSO auth proxy. Note the key is `langfuse-stack`, not `langfuse` — the dependency is aliased because the upstream chart has its own top-level `langfuse:` key |
+| `langfuse-stack.clickhouse.deploy` | `false` | Must stay `false`. Langfuse always uses the chart's shared ClickHouse instance (`clickhouse.enabled=true` required); `true` is **rejected at render time** because `langfuse-stack.clickhouse.host` is pinned to the shared Service and the Langfuse chart resolves `host` before `deploy` — a bundled instance would deploy but never be connected to |
+| `langfuse-stack.clickhouse.database` | `langfuse` | Langfuse's database on the shared instance. Pre-created by `clickhouse.startdbScripts` (Langfuse's migrations never `CREATE DATABASE`); guarded to match that script and to differ from Audit Logs' `audit` database |
+| `langfuse-stack.langfuse.additionalEnv[].LANGFUSE_INIT_PROJECT_ID` | `default` | The project Langfuse seeds itself with on first start (it generates a cuid when unset). **Single source of truth** — the backend's `Langfuse__ClickHouse__ProjectId` is derived from this value, so the Sessions dashboard always queries the project Langfuse actually created. Change it and the backend follows automatically; the two cannot drift. A mismatch would not error, it would filter on a project holding no traces and render the dashboard empty |
+| `langfuse-stack.langfuse.nextauth.url` | `""` | Canonical Langfuse URL. **Must** equal `https://<langfuseProxy.hostname>` — a mismatch breaks the OAuth callback and causes a login loop (enforced at render time) |
+| `langfuseProxy.hostname` | `""` | Public hostname users reach Langfuse on, via the SSO proxy. Required when `langfuse-stack.enabled=true` |
+| `langfuseProxy.exposePublicApi` | `false` | Expose Langfuse's `/api/public/*` (SDK ingestion **and** the key-authenticated read API) unauthenticated on the public hostname. Off by default: `duplo-agent` reaches langfuse-web's ClusterIP Service directly and needs nothing here. Enable only for a deliberate external integration |
+| `langfuseProxy.image.tag` | `duploai-2641-42479232453c3cfa9a21742abbf0836311bba9fe` | SSO proxy image tag. `v0.0.16` fails to embed Langfuse in an iframe (Google's OAuth challenge triggers `NS_ERROR_XFO_VIOLATION` when rendered in a frame) |
+| `langfuseProxy.backendUrl` | `""` | Override the upstream Langfuse URL (defaults to the bundled `<release>-langfuse-stack-web:3000`) |
+| `langfuseProxy.sharedAccount.email` | `sso-shared@duplocloud.net` | Shared Langfuse account all authorised users are signed into. Langfuse cannot accept a proxy-asserted identity, so activity inside Langfuse is **not** attributable to individual users |
 | `teamsBackend.enabled` | `false` | Enable Microsoft Teams Backend deployment |
 | `teamsBackend.hostname` | `""` | Teams Backend hostname for ingress routing (e.g., `mx-teams.duplocloud.net`) |
 | `teamsBackend.image.tag` | `""` | Teams Backend container image tag |
@@ -565,6 +621,11 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `teamsBackend.envFromSecret.data.MS_APP_ID` | `""` | Microsoft App ID from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Tenant ID (customer's Entra tenant) |
+| `duploAgent.dind.enabled` | `false` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run` |
+| `duploAgent.dind.image.tag` | `27-dind` | DinD daemon image tag |
+| `duploAgent.dind.port` | `2375` | TCP port dockerd listens on (pod-localhost only) |
+| `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
+| `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
 | `collector.enabled` | `false` | Enable analytics collector deployment + bootstrap ConfigMap |
 | `collector.controlPlaneUrl` | `https://controlplane.prod-apps.duplocloud.net/` | Control plane base URL used by collector |
 | `collector.product.name` | `AiHelpdeskV2` | Product identifier included in collector bootstrap |
@@ -578,6 +639,74 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |
 | `nodeSelector` | `{}` | Global nodeSelector applied to all pods (per-component `nodeSelector` merges on top and wins) |
 | `tolerations` | `[dedicated=hd:NoSchedule]` | Global tolerations applied to all pods, including the mongodb and nfs-server sub-charts (see note below) |
+
+### Running docker commands from the agent
+
+Set `duploAgent.dind.enabled=true` to add a Docker-in-Docker sidecar to the agent pod. The chart
+then injects `DOCKER_HOST=tcp://127.0.0.1:2375` and `CCA_ENABLE_DOCKER=true` into the agent
+container, and the agent can run `docker run <image> …` for customer third-party tooling without
+installing it in the main image.
+
+Requirements and caveats:
+
+- **Privileged.** The `dind` sidecar runs `privileged: true`. The cluster's PodSecurity must permit
+  privileged containers in the agent's namespace (the `xterm` pod already runs privileged here).
+- **Agent image.** The `duplo-agent` image must ship the `docker` **client** for the agent to call
+  the daemon. `CCA_ENABLE_DOCKER` independently gates whether the agent treats `docker` as
+  available — set it to `"false"` via `duploAgent.extraEnv` to keep the sidecar but disable docker.
+- **Storage.** `/var/lib/docker` is a node-local `emptyDir` (overlay2 cannot run on the EFS PVC) and
+  is wiped on pod restart. Bind mounts (`docker run -v /data/tickets/…`) work because the sidecar
+  mounts the same `efs` volume at the same paths as the agent container.
+
+## Self-hosted MongoDB (Graviton/arm64)
+
+The Bitnami MongoDB sub-chart image is amd64-only. On Graviton/arm64 clusters,
+opt out of Bitnami and enable the chart-managed self-hosted StatefulSet, which
+uses the upstream MongoDB Inc image (multi-arch, mirrored to
+`quay.io/duplocloud/mongodb:7.0.14`):
+
+```yaml
+mongodb:
+  enabled: false                       # turn off the Bitnami sub-chart
+  selfHosted:
+    enabled: true                      # turn on the self-hosted StatefulSet
+  auth:
+    rootUser: authuser
+    rootPassword: <secret>
+  persistence:
+    storageClass: <cluster-storage-class>
+    size: 20Gi
+```
+
+`mongodb.enabled` and `mongodb.selfHosted.enabled` are mutually exclusive — the
+render fails clearly if both are true.
+
+The self-hosted StatefulSet, headless Service, and root-credentials Secret are
+named `<release>-mongodb-selfhosted` (distinct from Bitnami's `<release>-mongodb`)
+so the two providers never collide on PVC, Service, or workload names — both can
+co-exist during a migration.
+
+**Backup**: the chart-managed `mongodbBackup` CronJob works in both modes and
+transparently swaps to the upstream image + secret-key when self-hosted is on.
+The backup PVC (`<release>-mongodb-mongodump`) name is stable across a provider
+switch and defaults to `helm.sh/resource-policy: keep`.
+
+**Bitnami → self-hosted migration** (safe, non-destructive):
+
+1. `mongodump` from the Bitnami Service (`<release>-mongodb`) — the built-in
+   backup CronJob's most recent dump on the retained backup PVC is a good source.
+2. `helm upgrade` with `mongodb.enabled=false` and `mongodb.selfHosted.enabled=true`.
+   The self-hosted StatefulSet comes up empty on its own
+   `<release>-mongodb-selfhosted` PVC; the Bitnami data PVC is retained (chart
+   default `mongodb.persistence.resourcePolicy: keep` propagates through to the
+   Bitnami sub-chart) so a rollback is still possible.
+3. `mongorestore` the dump into the new Service (`<release>-mongodb-selfhosted`).
+4. Once verified, the Bitnami data PVC can be deleted manually to reclaim disk.
+
+**Credential rotation caveat** (self-hosted mode): `mongodb.auth.*` is
+effectively write-once — the upstream image only honours `MONGO_INITDB_ROOT_*`
+when `/data/db` is empty. Rotate by running `db.changeUserPassword()` on the
+server first, then `helm upgrade` with the new value.
 
 ## Pod Scheduling — nodeSelector & tolerations
 
@@ -609,4 +738,41 @@ mongodb:
   tolerations: *hdTolerations
 nfs-server:
   tolerations: *hdTolerations
+```
+
+## MongoDB backup on arm64 / Graviton nodes
+
+The Bitnami image the mongodb sub-chart runs (`mongodb.image`, `7.0.14-debian-12-r3`) is
+published for **linux/amd64 only**. mongod itself rarely notices — its PVC keeps it on one
+node — but the `mongodump` pod is recreated from scratch on every schedule and has no such
+anchor. On a mixed or Graviton cluster it eventually lands on an arm64 node and the pull
+fails:
+
+```
+Failed to pull image "quay.io/duplocloud/mongodb:7.0.14-debian-12-r3":
+  no match for platform in manifest: not found
+```
+
+DuploCloud surfaces that as the fault `Image '<image>' not found.`, which reads like a bad
+tag — the tag is fine, the architecture isn't. The Job stays `Active` and retries forever, so
+backups silently stop.
+
+The backup CronJob therefore has its **own** image, `mongodbBackup.image`, defaulting to the
+multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:7.0.14`, linux/amd64 +
+linux/arm64). It ships the same `mongodump` binary and takes the same flags, and the
+CronJob overrides the image entrypoint, so nothing else about the job changes.
+
+To pin the job back to the sub-chart image instead, unset the block:
+
+```yaml
+mongodbBackup:
+  image: null   # inherit mongodb.image
+```
+
+Pinning by node works too, and composes with the above:
+
+```yaml
+mongodbBackup:
+  nodeSelector:
+    kubernetes.io/arch: amd64
 ```

@@ -1,0 +1,24 @@
+{{- $lf := index .Values "langfuse-stack" }}
+{{- if $lf.enabled -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-langfuse-proxy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: langfuse-proxy
+  annotations:
+    # "/" deliberately returns 302/401 for unauthenticated callers, which would
+    # fail the ALB's default health check -- point it at the open /health route.
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+spec:
+  type: {{ .Values.langfuseProxy.service.type }}
+  selector:
+    {{- include "duplo-ai-helpdesk.langfuseProxy.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      protocol: TCP
+      port: {{ .Values.langfuseProxy.service.port }}
+      targetPort: {{ .Values.langfuseProxy.service.targetPort }}
+{{- end }}
