@@ -36,4 +36,13 @@ rules:
     resources: ["configmaps"]
     resourceNames: [{{ $selection | quote }}, {{ $status | quote }}]
     verbs: ["get", "patch", "watch"]
+  {{- /* A token for its own ServiceAccount proves the install's identity where the pod has no AWS identity. Where the
+         upgrader's helm upgrade creates this Role, the upgrader's own Role has to cover this grant, since the API
+         server refuses a Role granting more than its creator holds. */}}
+  {{- if .Values.installer.rbac.serviceAccountToken }}
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: [{{ include "duplo-ai-helpdesk.installer.serviceAccountName" . | quote }}]
+    verbs: ["create"]
+  {{- end }}
 {{- end }}

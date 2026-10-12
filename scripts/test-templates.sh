@@ -527,6 +527,24 @@ assert_has "the RoleBinding's subject is the renamed ServiceAccount" installer-r
     name: custom-installer
     namespace: default"
 
+render installer-role-token "$INSTALLER_DIR/role.yaml" --set installer.rbac.serviceAccountToken=true
+expected_token_rules="$expected_rules"'
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["test-helpdesk-installer"]
+    verbs: ["create"]'
+actual="$(sed -n '/^rules:/,$p' "$RENDER_DIR/installer-role-token.yaml")"
+if [ "$actual" = "$expected_token_rules" ]; then
+  pass "rbac.serviceAccountToken adds only create on the installer's own token"
+else
+  fail "rbac.serviceAccountToken adds only create on the installer's own token" \
+    "expected:" "$expected_token_rules" "actual:" "$actual"
+fi
+render installer-role-token-renamed "$INSTALLER_DIR/role.yaml" --set installer.rbac.serviceAccountToken=true \
+  --set installer.serviceAccount.name=custom-installer
+assert_has "rbac.serviceAccountToken names the renamed ServiceAccount" installer-role-token-renamed \
+  'resourceNames: ["custom-installer"]'
+
 # Asserted on the whole chart, since --show-only on a missing template aborts the suite before the checks below run.
 assert_has "a ClusterIP Service targets the container's port by name" installer-all "
 spec:

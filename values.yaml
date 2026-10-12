@@ -982,6 +982,7 @@ installer:
   channelsBucket: duplo-helpdesk-channels
   rbac:
     create: true
+    serviceAccountToken: false
   serviceAccount:
     create: true
     name: ''
