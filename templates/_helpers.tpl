@@ -104,7 +104,7 @@ templates/mongodb/*.yaml is emitted before templates/validate.yaml — a raw
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.validate" -}}
 {{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled -}}
-{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the multi-arch StatefulSet (Graviton/arm64)." -}}
+{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the self-hosted StatefulSet." -}}
 {{- end -}}
 {{- end }}
 
@@ -125,6 +125,62 @@ on PVC, Service, StatefulSet, or Deployment names.
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.selfHostedFullname" -}}
 {{- printf "%s-mongodb-selfhosted" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Self-hosted MongoDB images. By default (mongodb.selfHosted.hardened) the Docker Hardened
+Images tags (linux/amd64 only): a bare mongod server and its compat flavor (mongosh, database
+tools, bash) as the tools image for the bootstrap and backups. hardened=false selects the
+multi-arch upstream mirror, where one image is both server and tools. Each set names its own
+repository, falling back to mongodb.selfHosted.image.repository. The pull policy comes from
+mongodb.selfHosted.image in both modes, and a digest replaces its tag.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedImageSet" -}}
+{{- $sh := .Values.mongodb.selfHosted -}}
+{{- toYaml (ternary $sh.hardenedImage $sh.image (eq (toString $sh.hardened) "true")) -}}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedImage" -}}
+{{- $i := include "duplo-ai-helpdesk.mongodb.selfHostedImageSet" . | fromYaml -}}
+{{- $repo := $i.repository | default .Values.mongodb.selfHosted.image.repository -}}
+{{- if $i.digest -}}
+{{ printf "%s@%s" $repo $i.digest }}
+{{- else -}}
+{{ printf "%s:%s" $repo (toString $i.tag) }}
+{{- end -}}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedToolsImage" -}}
+{{- $i := include "duplo-ai-helpdesk.mongodb.selfHostedImageSet" . | fromYaml -}}
+{{- $repo := $i.repository | default .Values.mongodb.selfHosted.image.repository -}}
+{{- if $i.toolsDigest -}}
+{{ printf "%s@%s" $repo $i.toolsDigest }}
+{{- else if $i.toolsTag -}}
+{{ printf "%s:%s" $repo (toString $i.toolsTag) }}
+{{- else -}}
+{{ include "duplo-ai-helpdesk.mongodb.selfHostedImage" . }}
+{{- end -}}
+{{- end }}
+
+{{/*
+An affinity with kubernetes.io/arch In [amd64] added to every required node selector term
+(or as the only term), for pods on the hardened MongoDB images. Takes the user's affinity.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.amd64Affinity" -}}
+{{- $aff := deepCopy (default (dict) .) -}}
+{{- $na := deepCopy (default (dict) (get $aff "nodeAffinity")) -}}
+{{- $req := deepCopy (default (dict) (get $na "requiredDuringSchedulingIgnoredDuringExecution")) -}}
+{{- $arch := dict "key" "kubernetes.io/arch" "operator" "In" "values" (list "amd64") -}}
+{{- $terms := list -}}
+{{- range (default (list (dict)) (get $req "nodeSelectorTerms")) -}}
+{{- $t := deepCopy . -}}
+{{- $_ := set $t "matchExpressions" (append (default (list) (get $t "matchExpressions")) $arch) -}}
+{{- $terms = append $terms $t -}}
+{{- end -}}
+{{- $_ := set $req "nodeSelectorTerms" $terms -}}
+{{- $_ := set $na "requiredDuringSchedulingIgnoredDuringExecution" $req -}}
+{{- $_ := set $aff "nodeAffinity" $na -}}
+{{- toYaml $aff -}}
 {{- end }}
 
 {{/*
@@ -182,10 +238,20 @@ field instead of failing loudly.
 {{- end -}}
 
 {{/*
-ClickHouse connection string (ADO.NET style, consumed by Duplo.Ai.Common's
-ClickHouseAuditOptions). When clickhouse.enabled=true, constructs it from the
-sub-chart's own auth values and Service name (Bitnami's default HTTP port is
-8123). Otherwise, falls back to secrets.clickHouseConnectionString.
+Shared ClickHouse connection-string builder (ADO.NET style), parametrized by database name
+and fallback value. duplo-ai-helpdesk.clickHouseConnectionString (consumed by
+ClickHouseAuditOptions) and duplo-ai-helpdesk.langfuseClickHouseConnectionString (consumed by
+LangfuseClickHouseOptions) are thin wrappers around this — same shared instance and admin
+credentials, just pointed at different databases on it, so the two can't drift apart by
+accident. When clickhouse.enabled=true, constructs it from the sub-chart's own auth values
+and Service name (Bitnami's default HTTP port is 8123). Otherwise, falls back to the given
+`fallback` value.
+
+Expects a dict:
+  root:     the top-level template context (`.` from the caller — needed here for
+            .Values/.Release since `include` doesn't inherit the caller's dot)
+  database: ClickHouse database name to embed (e.g. "audit", "langfuse")
+  fallback: connection string to use when clickhouse.enabled=false
 
 An empty clickhouse.auth.password is deliberately rejected here (via `required`)
 rather than rendered as-is: the sub-chart auto-generates and stores its own
@@ -195,15 +261,68 @@ a connection string that never matches the real one — and ClickHouseAuditSink
 only logs a warning on a failed connection, so that mismatch would otherwise
 fail silently instead of at `helm install` time.
 */}}
-{{- define "duplo-ai-helpdesk.clickHouseConnectionString" -}}
-{{- if .Values.clickhouse.enabled }}
-{{- $password := required "clickhouse.auth.password is required when clickhouse.enabled=true — the sub-chart auto-generates its own random password when this is left empty, which this connection string can't know" .Values.clickhouse.auth.password }}
-{{- $username := include "duplo-ai-helpdesk.clickHouseConnStringValue" .Values.clickhouse.auth.username }}
+{{- define "duplo-ai-helpdesk.clickHouseConnectionStringFor" -}}
+{{- $root := .root }}
+{{- if $root.Values.clickhouse.enabled }}
+{{- $password := required "clickhouse.auth.password is required when clickhouse.enabled=true — the sub-chart auto-generates its own random password when this is left empty, which this connection string can't know" $root.Values.clickhouse.auth.password }}
+{{- $username := include "duplo-ai-helpdesk.clickHouseConnStringValue" $root.Values.clickhouse.auth.username }}
 {{- $escapedPassword := include "duplo-ai-helpdesk.clickHouseConnStringValue" $password }}
-{{- printf "Host=%s-clickhouse;Port=8123;Database=audit;Username=%s;Password=%s" .Release.Name $username $escapedPassword }}
+{{- printf "Host=%s-clickhouse;Port=8123;Database=%s;Username=%s;Password=%s" $root.Release.Name .database $username $escapedPassword }}
 {{- else }}
-{{- .Values.secrets.clickHouseConnectionString }}
+{{- .fallback }}
 {{- end }}
+{{- end }}
+
+{{/*
+ClickHouse connection string consumed by Duplo.Ai.Common's ClickHouseAuditOptions. See
+duplo-ai-helpdesk.clickHouseConnectionStringFor for the shared implementation — this just
+supplies the "audit" database name and Audit's own fallback value.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseConnectionString" -}}
+{{- include "duplo-ai-helpdesk.clickHouseConnectionStringFor" (dict "root" . "database" "audit" "fallback" .Values.secrets.clickHouseConnectionString) }}
+{{- end }}
+
+{{/*
+ClickHouse connection string for the Langfuse observability dashboard's session-search
+endpoint, consumed by Duplo.Ai.Common's LangfuseClickHouseOptions — same shared instance and
+admin credentials as duplo-ai-helpdesk.clickHouseConnectionString above, just pointed at the
+"langfuse" database instead of "audit" (the same database langfuse.clickhouse.database
+already points Langfuse's own internal storage at, on this same shared instance). See
+duplo-ai-helpdesk.clickHouseConnectionStringFor for the shared implementation.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseClickHouseConnectionString" -}}
+{{- include "duplo-ai-helpdesk.clickHouseConnectionStringFor" (dict "root" . "database" "langfuse" "fallback" .Values.secrets.langfuseClickHouseConnectionString) }}
+{{- end }}
+
+{{/*
+The Langfuse project id, read from the single place that defines it: LANGFUSE_INIT_PROJECT_ID in
+langfuse-stack.langfuse.additionalEnv, which is what Langfuse seeds itself with on first start
+(it generates a cuid of its own when that is unset).
+
+This exists so the backend does not carry a second, independent copy of the same literal. The two
+must agree: Langfuse:ClickHouse:ProjectId pins every session-search query to one project, and
+project_id leads Langfuse's ClickHouse primary key, so a mismatch does not fail loudly — it filters
+on a project that has no traces and the Sessions dashboard renders empty, which is indistinguishable
+from "nobody has used it yet". Deriving both from this one value makes that drift impossible rather
+than merely documented.
+
+Returns "" when langfuse-stack is disabled or the var is absent; configmap.yaml then omits the key
+rather than sending an empty one, leaving the backend's own default in force (an operator pointing
+at an external Langfuse sets Langfuse:ClickHouse:ProjectId themselves). A values file that overrides
+additionalEnv drops every LANGFUSE_INIT_* var, since Helm replaces lists wholesale — validateRequired
+already fails the render for that case via LANGFUSE_INIT_USER_EMAIL, so this does not repeat it.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProjectId" -}}
+{{- $langfuse := index .Values "langfuse-stack" }}
+{{- $projectId := "" }}
+{{- if $langfuse.enabled }}
+{{- range (default (list) $langfuse.langfuse.additionalEnv) }}
+{{- if eq .name "LANGFUSE_INIT_PROJECT_ID" }}
+{{- $projectId = .value }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $projectId }}
 {{- end }}
 
 {{/*
