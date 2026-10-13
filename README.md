@@ -658,8 +658,16 @@ actually reach, so an exfiltration phrased convincingly enough still has nowhere
 The chart's five values are the deployment's own policy and the **floor** beneath every
 admin-authored scope: an allowlist can be enforced before anyone opens Admin → Agent Policies, and
 break-glass does not depend on the backend being reachable. An authored policy can only narrow this
-— allow lists intersect, deny lists union, and the flags are one-way (a narrower scope may turn one
-off, never on).
+— allow lists intersect, deny lists union, and `allowDefaults`/`deriveHosts` are one-way (a narrower
+scope may turn one off, never on).
+
+Whether the sandbox runs at all is **this chart's decision, not the settings page's**. The agent
+lets the broadest layer that states `enabled` decide, and `networkEgress.enabled` here always
+states it, so an admin cannot switch the boundary off from Admin → Agent Settings — that would
+remove it rather than narrow it, and workspace settings are writable on a delegable grant rather
+than by platform admins alone. They cannot switch it on either: enabling needs the 1.33 floor,
+`hostUsers: false` and `procMount: Unmasked` below, which no UI toggle can arrange, and the agent
+pins `failIfUnavailable`, so a turn would fail rather than run unbounded.
 
 Requirements and caveats:
 

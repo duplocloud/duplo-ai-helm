@@ -135,7 +135,13 @@ spec:
                    admin-authored scope: an allowlist can be enforced before anyone opens the
                    settings page, and break-glass does not depend on the backend being reachable.
                    An authored policy can only narrow this — allow lists intersect, deny lists
-                   union, and the flags are one-way. */}}
+                   union, and allowDefaults/deriveHosts are one-way (off, never on).
+                   CCA_SANDBOX_NETWORK itself is NOT authorable: the agent lets the broadest
+                   layer that states it decide, which is always this env, so an admin cannot
+                   switch the boundary off from the settings page (it would remove it rather
+                   than narrow it) and cannot switch it on either, since enabling it needs the
+                   1.33 floor, hostUsers and procMount above — preconditions a UI toggle cannot
+                   satisfy, and the agent pins failIfUnavailable, so every turn would fail. */}}
             - name: CCA_SANDBOX_NETWORK
               value: "1"
             {{- with .Values.duploAgent.networkEgress.allowedDomains }}
