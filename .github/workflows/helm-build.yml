@@ -240,6 +240,17 @@ jobs:
       - name: Template assertions
         run: ./scripts/test-templates.sh
 
+      # Also runs in yaml-lint.yml on PRs. Repeated here because this build gates dev-publish and release, which
+      # covers the pipeline commits that rewrite values.yaml without a PR.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Embedded config values
+        run: |
+          pip install --quiet pyyaml==6.0.2
+          python scripts/check-embedded-config.py values.yaml
+
       # Packaged here purely to measure it. The release and dev-publish jobs package their own artifact from a fresh
       # checkout, so this copy is discarded with the runner.
       - name: Package Helm chart (for size check)
