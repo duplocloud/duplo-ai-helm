@@ -33,3 +33,11 @@ data:
   Audit__ClickHouse__Enabled: {{ or .Values.clickhouse.enabled (ne .Values.secrets.clickHouseConnectionString "") (ne .Values.secrets.existingSecret "") | quote }}
   Audit__ClickHouse__TableName: {{ .Values.config.auditClickHouseTableName | quote }}
   Audit__ClickHouse__RetentionDays: {{ .Values.config.auditClickHouseRetentionDays | quote }}
+  Langfuse__ClickHouse__Enabled: {{ or .Values.clickhouse.enabled (ne .Values.secrets.langfuseClickHouseConnectionString "") (ne .Values.secrets.existingSecret "") | quote }}
+  {{- /* Derived from LANGFUSE_INIT_PROJECT_ID so the backend cannot drift from the project Langfuse
+         actually seeds -- a mismatch renders the dashboard empty rather than erroring. Omitted when
+         the chart does not know the value, leaving the backend's own default in force. */}}
+  {{- $langfuseProjectId := include "duplo-ai-helpdesk.langfuseProjectId" . }}
+  {{- if $langfuseProjectId }}
+  Langfuse__ClickHouse__ProjectId: {{ $langfuseProjectId | quote }}
+  {{- end }}

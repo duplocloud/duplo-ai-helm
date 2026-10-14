@@ -67,12 +67,51 @@ jobs:
             --set backend.persistence.storageClass=standard \
             > /dev/null
 
+      # DUPLOAI-3676: Kubernetes merges a container's ports array on containerPort, so an upgrade that moves the
+      # port can leave the old entry behind, and two entries sharing a name are rejected. The frontend port name
+      # therefore carries its number, and both probes must reference that same name.
+      - name: Frontend container port name carries its number and the probes match
+        run: |
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --show-only templates/frontend/deployment.yaml > /tmp/frontend.yaml
+          port=$(yq '.spec.template.spec.containers[0].ports[0].containerPort' /tmp/frontend.yaml)
+          name=$(yq '.spec.template.spec.containers[0].ports[0].name' /tmp/frontend.yaml)
+          [ "$name" = "http-$port" ] || { echo "::error::frontend port is named '$name' but serves $port; expected http-$port"; exit 1; }
+          for probe in livenessProbe readinessProbe; do
+            got=$(yq ".spec.template.spec.containers[0].$probe.httpGet.port" /tmp/frontend.yaml)
+            [ "$got" = "$name" ] || { echo "::error::$probe targets '$got', not the container port name '$name'"; exit 1; }
+          done
+          echo "frontend port $name=$port, both probes target $name"
+
       # Bitnami mongo path (mongodb.enabled=true, mongodb.selfHosted.enabled=false)
       # is covered by the default `Helm template (values)` step above. This step
-      # covers the alternate path (mongodb.enabled=false, mongodb.selfHosted.enabled=true)
-      # so a nil-pointer or bad-indent regression in templates/mongodb/*.yaml is
-      # caught in CI instead of shipping green.
-      - name: Helm template (selfHosted mongo path)
+      # covers the self-hosted path with `hardened=false`, the escape hatch for a
+      # cluster that cannot schedule the amd64-only hardened image, so a nil-pointer
+      # or bad-indent regression in templates/mongodb/*.yaml is caught in CI.
+      - name: Helm template (selfHosted mongo path, multi-arch fallback)
+        run: |
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set mongodb.enabled=false \
+            --set mongodb.selfHosted.enabled=true \
+            --set mongodb.selfHosted.hardened=false \
+            --set mongodb.auth.rootUser=ci-placeholder-user \
+            --set mongodb.auth.rootPassword=ci-placeholder-password \
+            --show-only templates/mongodb/statefulset.yaml \
+            > /tmp/selfhosted-mongodb.yaml
+          for s in 'name: bootstrap' 'tcpSocket:' 'readOnlyRootFilesystem: true' 'image: "quay.io/duplocloud/mongodb:7.0.14"'; do
+            grep -q -- "$s" /tmp/selfhosted-mongodb.yaml || { echo "::error::self-hosted mongodb render lacks: $s"; exit 1; }
+          done
+          ! grep -q 'kubernetes.io/arch' /tmp/selfhosted-mongodb.yaml || { echo "::error::self-hosted mongodb render pins an architecture by default"; exit 1; }
+
+      # The default: the Docker Hardened Images tags and an amd64 node requirement, since those images are
+      # published for linux/amd64 only. This step sets no flag, so it fails if the default ever moves.
+      - name: Helm template (selfHosted mongo path, default)
         run: |
           helm template test . \
             -f ./values.yaml \
@@ -82,7 +121,11 @@ jobs:
             --set mongodb.selfHosted.enabled=true \
             --set mongodb.auth.rootUser=ci-placeholder-user \
             --set mongodb.auth.rootPassword=ci-placeholder-password \
-            > /dev/null
+            --show-only templates/mongodb/statefulset.yaml \
+            > /tmp/selfhosted-mongodb-hardened.yaml
+          for s in 'image: "quay.io/duplocloud/dhi-mongodb@sha256:ea2ce76965b9eccd83793d0ba9306eeef9ab2b2660cbf27fd2338b9a15b8ae4c"' 'image: "quay.io/duplocloud/dhi-mongodb@sha256:70ec8495bc60dc1cced1e769cc59aea4e2d02661ccb144b60152461fc66ece41"' 'key: kubernetes.io/arch' '- amd64' 'name: bootstrap' 'tcpSocket:'; do
+            grep -q -- "$s" /tmp/selfhosted-mongodb-hardened.yaml || { echo "::error::hardened self-hosted mongodb render lacks: $s"; exit 1; }
+          done
 
       # Guard: mongodb.enabled and mongodb.selfHosted.enabled must be mutually
       # exclusive. If this ever starts rendering successfully, the validate.yaml

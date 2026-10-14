@@ -34,8 +34,11 @@ spec:
           image: "{{ .Values.frontend.image.repository }}:{{ .Values.frontend.image.tag }}"
           imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
           ports:
-            - name: http
-              containerPort: 80
+            # The name carries the port number deliberately. Kubernetes merges the ports array on containerPort,
+            # so an upgrade that moves the port can leave the old entry in place, and two entries sharing a name
+            # are rejected (DUPLOAI-3676). A future port change must rename this and both probes with it.
+            - name: http-8080
+              containerPort: {{ .Values.frontend.service.targetPort }}
               protocol: TCP
           livenessProbe:
             {{- toYaml .Values.frontend.livenessProbe | nindent 12 }}

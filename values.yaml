@@ -13,8 +13,8 @@ build:
   tag: ''
 backend:
   image:
-    repository: quay.io/duplocloud/duplo-ai-helpdesk
-    tag: dev-1.0.6-f19cc785
+    repository: quay.io/duplocloud/backend
+    tag: dev-1.0.6-b0100022
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -55,6 +55,18 @@ backend:
     irsaRoleArn: ''
     annotations: {}
   podAnnotations: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+    runAsGroup: 1001
+    fsGroup: 1001
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -77,13 +89,13 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 118f6b4a391caed45cba9f5ab49f18f86ce3f91a-linux-amd64
+    tag: 85d8117afa83b7491116ec7aa1e33a05dbd7ff8d-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
     type: ClusterIP
     port: 80
-    targetPort: 80
+    targetPort: 8080
     nodePort: ''
   resources:
     requests:
@@ -95,14 +107,14 @@ frontend:
   livenessProbe:
     httpGet:
       path: /
-      port: 80
+      port: http-8080
     initialDelaySeconds: 10
     periodSeconds: 15
     failureThreshold: 3
   readinessProbe:
     httpGet:
       path: /
-      port: 80
+      port: http-8080
     initialDelaySeconds: 5
     periodSeconds: 10
     failureThreshold: 3
@@ -143,6 +155,7 @@ secrets:
   existingSecret: ''
   mongoDbConnectionString: ''
   clickHouseConnectionString: ''
+  langfuseClickHouseConnectionString: ''
   jwtSharedSecret: ''
   encryptionMasterKey: ''
   googleClientId: ''
@@ -188,10 +201,21 @@ mongodb:
     resourcePolicy: keep
   selfHosted:
     enabled: false
+    hardened: true
     image:
       repository: quay.io/duplocloud/mongodb
       tag: 7.0.14
+      toolsTag: ''
+      digest: ''
+      toolsDigest: ''
       pullPolicy: IfNotPresent
+    hardenedImage:
+      repository: quay.io/duplocloud/dhi-mongodb
+      tag: 8.0-debian13
+      toolsTag: 8.0-debian13-compat
+      digest: sha256:ea2ce76965b9eccd83793d0ba9306eeef9ab2b2660cbf27fd2338b9a15b8ae4c
+      toolsDigest: sha256:70ec8495bc60dc1cced1e769cc59aea4e2d02661ccb144b60152461fc66ece41
+    extraArgs: []
     resources:
       requests:
         cpu: 500m
@@ -647,7 +671,7 @@ duploAgent:
       - SYS_ADMIN
       - NET_ADMIN
   dind:
-    enabled: false
+    enabled: true
     image:
       repository: docker
       tag: 27-dind
@@ -673,7 +697,7 @@ slackBackend:
   enabled: true
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: dev-0.1.5-5cc39dd
+    tag: dev-0.1.5-47a70cd
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -724,7 +748,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: main-a052774
+    tag: dev-0.1.5-47a70cd
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -786,7 +810,7 @@ helpdeskMcp:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: dev-0.1.0-6d8a758
+    tag: dev-0.1.0-1e2275f
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -880,7 +904,7 @@ collector:
   enabled: false
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: dev-2a5bb79672c9632a4177e7965c97c6ea5bd0f961
+    tag: dev-c5083e25cc0bcaeb0ba9e7283e36ff8da0fda187
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -952,3 +976,63 @@ bedrockSubscription:
   ttlSecondsAfterFinished: 3600
   nodeSelector: {}
   tolerations: []
+installer:
+  enabled: true
+  image:
+    repository: quay.io/duplocloud/helpdesk-installer
+    tag: main-088c6fc7
+    pullPolicy: IfNotPresent
+  port: 8080
+  licenseServerUrl: https://console.duplocloud.com
+  urlRouteUrl: https://results.prod-apps.duplocloud.net/urls
+  channelsBaseUrl: https://channels.prod-apps.duplocloud.net
+  channelsBucket: duplo-helpdesk-channels
+  rbac:
+    create: true
+  serviceAccount:
+    create: true
+    name: ''
+    irsaRoleArn: ''
+    annotations: {}
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+      ephemeral-storage: 512Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+      ephemeral-storage: 1Gi
+  livenessProbe:
+    exec:
+      command:
+      - /app/installer
+      - -probe
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    exec:
+      command:
+      - /app/installer
+      - -probe
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  extraEnv: []
+  podAnnotations: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+      - ALL
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
