@@ -259,6 +259,32 @@ jobs:
           fi
           echo "✓ Token always minted; agent env withheld until enforce=true"
 
+      - name: Verify an explicit secrets.agentApiAuthToken round-trips to both keys
+        run: |
+          set -euo pipefail
+          # An explicit token must reach BOTH keys with the SAME value: the backend reads
+          # Agent__ApiAuthToken and the agent reads CCA_API_AUTH_TOKEN, so a resolution
+          # that wrote only one, or minted separately per key, would 401 every call while
+          # rendering green.
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.jwtSharedSecret="ci-placeholder-jwt" \
+            --set backend.persistence.storageClass=standard \
+            --set secrets.agentApiAuthToken=foo \
+            > "$RUNNER_TEMP/rendered-explicit-token.yaml"
+
+          EXPECTED_TOKEN=$(printf '%s' 'foo' | base64 | tr -d '\n')
+          for key in Agent__ApiAuthToken CCA_API_AUTH_TOKEN; do
+            ACTUAL=$(yq eval \
+              "select(.kind == \"Secret\") | select(.data.$key != null) | .data.$key" \
+              "$RUNNER_TEMP/rendered-explicit-token.yaml" | grep -v '^$' | head -1)
+            if [ "$ACTUAL" != "$EXPECTED_TOKEN" ]; then
+              echo "Error: $key is '$ACTUAL', expected '$EXPECTED_TOKEN' (base64 of the explicit token)"
+              exit 1
+            fi
+          done
+          echo "✓ An explicit token round-trips identically to both keys"
+
       - name: Verify rotation keys follow secrets.agentApiAuthTokenPrevious
         run: |
           set -euo pipefail
@@ -271,9 +297,16 @@ jobs:
             --set secrets.agentApiAuthTokenPrevious=rotating-old-value \
             > "$RUNNER_TEMP/rendered-rotating.yaml"
 
+          # Assert the VALUES, not the key names: the Secret renders both *Previous keys
+          # unconditionally, empty by default, so a grep for the name alone passes even if
+          # the configured previous token stopped being passed through.
+          EXPECTED_PREVIOUS=$(printf '%s' 'rotating-old-value' | base64 | tr -d '\n')
           for key in Agent__ApiAuthTokenPrevious CCA_API_AUTH_TOKEN_PREVIOUS; do
-            if ! grep -q "$key" "$RUNNER_TEMP/rendered-rotating.yaml"; then
-              echo "Error: $key missing while a rotation is configured"
+            ACTUAL=$(yq eval \
+              "select(.kind == \"Secret\") | select(.data.$key != null) | .data.$key" \
+              "$RUNNER_TEMP/rendered-rotating.yaml" | grep -v '^$' | head -1)
+            if [ "$ACTUAL" != "$EXPECTED_PREVIOUS" ]; then
+              echo "Error: $key is '$ACTUAL', expected '$EXPECTED_PREVIOUS' (base64 of the configured previous token)"
               exit 1
             fi
           done
@@ -282,16 +315,29 @@ jobs:
             exit 1
           fi
 
+          # The agent env is injected whether or not a rotation is in flight, and must be
+          # optional: secretKeyRef.name follows secrets.existingSecret, so gating it on a
+          # chart value left existingSecret installs unable to rotate without setting a dummy
+          # value, and in CreateContainerConfigError if their Secret lacked the key.
           helm template test ./ \
             --set nfs-server.enabled=true \
             --set duploAgent.apiAuth.enforce=true \
             > "$RUNNER_TEMP/rendered-enforce-only.yaml"
 
-          if grep -q 'name: CCA_API_AUTH_TOKEN_PREVIOUS' "$RUNNER_TEMP/rendered-enforce-only.yaml"; then
-            echo "Error: agent env CCA_API_AUTH_TOKEN_PREVIOUS injected with no rotation configured"
+          if ! grep -q 'name: CCA_API_AUTH_TOKEN_PREVIOUS' "$RUNNER_TEMP/rendered-enforce-only.yaml"; then
+            echo "Error: agent env CCA_API_AUTH_TOKEN_PREVIOUS missing with no rotation configured; existingSecret installs could not rotate"
             exit 1
           fi
-          echo "✓ Rotation env present only while a rotation is configured"
+
+          OPTIONAL=$(yq eval \
+            'select(.kind == "Deployment") | .spec.template.spec.containers[].env[]
+             | select(.name == "CCA_API_AUTH_TOKEN_PREVIOUS") | .valueFrom.secretKeyRef.optional' \
+            "$RUNNER_TEMP/rendered-enforce-only.yaml" | grep -v '^null$' | head -1)
+          if [ "$OPTIONAL" != "true" ]; then
+            echo "Error: CCA_API_AUTH_TOKEN_PREVIOUS secretKeyRef.optional is '$OPTIONAL', expected 'true'; a missing key would hold agent pods in CreateContainerConfigError"
+            exit 1
+          fi
+          echo "✓ Rotation env always injected, and optional so a missing key cannot block startup"
 
       - name: Verify the agent callback goes in-cluster, not through the portal
         run: |
@@ -375,4 +421,3 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/guard-release-size.sh "/tmp/size-check/${CHART_NAME}-${CHART_VERSION}.tgz"
-

@@ -614,7 +614,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |
 | `duploAgent.apiAuth.enforce` | `false` | Inject `CCA_API_AUTH_TOKEN` into the agent so it **enforces** the bearer header (401 without it). The token itself is always minted; this only controls enforcement. Flip true once the backend is confirmed sending and every other agent caller has been audited. |
 | `secrets.agentApiAuthToken` | `""` | Explicit shared bearer token. Empty = auto-generate on first mint and reuse across upgrades. The token is always minted; set this to bring your own value or to rotate. |
-| `secrets.agentApiAuthTokenPrevious` | `""` | The token being replaced, during a rotation only. Both sides accept it on **inbound** requests and neither ever sends it, which is what stops a 401 while the backend and agent Deployments roll independently — mid-roll a pod holding the new token talks to a pod holding the old one, and a failed agent callback is a fail-closed deny on a human approval. Rotating takes **three** upgrades, not two: a rolled pod sends only its own current value, so going straight to (token=new, previous=old) still 401s when a rolled pod calls one that has not rolled yet. Every pod must accept the new value before any pod sends it — (1) `Previous=<new>, Token=<old>`, (2) `Previous=<old>, Token=<new>`, (3) `Previous=''` — letting both Deployments finish rolling between each step. |
+| `secrets.agentApiAuthTokenPrevious` | `""` | The token being replaced, during a rotation only (chart-managed Secret only — with `secrets.existingSecret` the previous token goes in your own Secret's `CCA_API_AUTH_TOKEN_PREVIOUS`). Both sides accept it on **inbound** requests and neither ever sends it, which is what stops a 401 while the backend and agent Deployments roll independently — mid-roll a pod holding the new token talks to a pod holding the old one, and a failed agent callback is a fail-closed deny on a human approval. Rotating takes **three** upgrades, not two: a rolled pod sends only its own current value, so going straight to (token=new, previous=old) still 401s when a rolled pod calls one that has not rolled yet. Every pod must accept the new value before any pod sends it — (1) `Previous=<new>, Token=<old>`, (2) `Previous=<old>, Token=<new>`, (3) `Previous=''` — letting both Deployments finish rolling between each step. |
 | `nodeSelector` | `{}` | Global nodeSelector applied to all pods (per-component `nodeSelector` merges on top and wins) |
 | `tolerations` | `[dedicated=hd:NoSchedule]` | Global tolerations applied to all pods, including the mongodb and nfs-server sub-charts (see note below) |
 
@@ -709,8 +709,8 @@ sending and accepting the header before the agent starts rejecting anything.
 
 ### Minimum image versions
 
-Both flags are chart plumbing only — they move a token, they do not implement auth.
-Enforcement lives in the images. Flipping the flags on older images renders green while
+`enforce` is chart plumbing only — it moves a token, it does not implement auth.
+Enforcement lives in the images. Flipping it on older images renders green while
 the agent stays wide open, which is worse than not enabling it, because the deploy
 reports success.
 
@@ -782,6 +782,12 @@ ordering trap.
 > that Secret does not roll them. With `enforce` on, the render fails when Helm can
 > read that Secret and it lacks `CCA_API_AUTH_TOKEN` or the two keys disagree, and
 > otherwise the agent pods fail to start.
+>
+> To rotate on these installs, put the previous token in `CCA_API_AUTH_TOKEN_PREVIOUS`
+> (and `Agent__ApiAuthTokenPrevious`) in your own Secret and follow the same three
+> steps. `secrets.agentApiAuthTokenPrevious` is a chart value and does nothing here —
+> the agent reads the key from your Secret, and reads it as optional, so leaving it
+> absent outside a rotation is correct and does not block startup.
 >
 > ⚠️ **Non-backend callers:** the backend change wires only the backend's outbound
 > calls. **Every** other caller 401s the moment `enforce` is true. Audit and wire them

@@ -222,6 +222,28 @@ duplo.io/build-tag: {{ .Values.build.tag | quote }}
 {{- end }}
 
 {{/*
+Fingerprint of the agent shared bearer token AS CONFIGURED, for the duplo-agent pod
+annotation. The agent resolves CCA_API_AUTH_TOKEN from secretKeyRef only at container
+start, so a rotation that changes the Secret without rolling the agent leaves every
+backend call 401ing until someone restarts it by hand.
+
+Deliberately NOT a hash of the whole Secret: the agent reads only CCA_API_AUTH_TOKEN and
+CCA_API_AUTH_TOKEN_PREVIOUS, so hashing <release>-secrets would restart the agent — and
+drop in-flight streaming turns and shell sessions — whenever OIDC, Mongo, ClickHouse or
+licensing changed.
+
+Deliberately NOT a hash of the RESOLVED token either. Resolution ends in randAlphaNum, so
+every `include` mints a different value; hashing that would hash a token other than the one
+stored, and the hash would change again on the next upgrade once the lookup found the
+persisted value — an extra restart of both Deployments for nothing. The configured values
+are enough: an auto-generated token never changes after the first install (resource-policy
+keep plus the lookup), and every rotation goes through these two values.
+*/}}
+{{- define "duplo-ai-helpdesk.agentApiAuthTokenChecksum" -}}
+{{- printf "%s:%s" (.Values.secrets.agentApiAuthToken | default "") (.Values.secrets.agentApiAuthTokenPrevious | default "") | sha256sum -}}
+{{- end }}
+
+{{/*
 Validate required values.
 jwtSharedSecret is no longer required when secrets.existingSecret is not set — secret.yaml
 auto-generates and persists it (same lookup-and-reuse pattern as encryptionMasterKey) so it

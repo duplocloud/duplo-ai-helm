@@ -17,8 +17,9 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- if .Values.duploAgent.apiAuth.enforce }}
+        checksum/agent-api-auth-token: {{ include "duplo-ai-helpdesk.agentApiAuthTokenChecksum" . }}
+        {{- end }}
         {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
         {{- with .Values.duploAgent.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -119,15 +120,24 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.existingSecret | default (printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .)) }}
                   key: CCA_API_AUTH_TOKEN
-            {{- if .Values.secrets.agentApiAuthTokenPrevious }}
-            {{- /* Only while a rotation is in flight, so the agent keeps accepting the old
-                   token until every caller has rolled onto the new one. */}}
+            {{- /* The token being replaced, accepted INBOUND for the length of a rotation so the
+                   agent keeps taking the old value until every caller has rolled onto the new one.
+
+                   Injected unconditionally, and optional. It cannot be gated on
+                   secrets.agentApiAuthTokenPrevious: secretKeyRef.name already follows
+                   secrets.existingSecret, so on those installs the previous token lives in the
+                   operator's own Secret while a chart value they never set decided whether the
+                   agent read it -- leaving rotation reachable only by setting a dummy value, and
+                   a CreateContainerConfigError if their Secret lacked the key, which the
+                   enforce guard calls optional. Optional costs nothing on a chart-managed
+                   install, where secret.yaml always renders this key (empty when no rotation is
+                   in flight), and both sides read an empty value and an absent one alike. */}}
             - name: CCA_API_AUTH_TOKEN_PREVIOUS
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secrets.existingSecret | default (printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .)) }}
                   key: CCA_API_AUTH_TOKEN_PREVIOUS
-            {{- end }}
+                  optional: true
             {{- end }}
             {{- with .Values.duploAgent.extraEnv }}
             {{- toYaml . | nindent 12 }}
