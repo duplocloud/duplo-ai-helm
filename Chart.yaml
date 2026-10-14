@@ -3,7 +3,7 @@ name: helpdesk
 description: AI Helpdesk application (backend + frontend + MongoDB + ClickHouse)
 type: application
 version: 0.2.24
-appVersion: "0.2.23.1-test.1"
+appVersion: "1.0.1"
 
 dependencies:
   - name: mongodb
