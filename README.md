@@ -754,17 +754,22 @@ reports success.
 | Component | Minimum tag | Provides |
 | --- | --- | --- |
 | `duploAgent.image.tag` | `dev-0.1.2-eefc34d` | Reads `CCA_API_AUTH_TOKEN`, enforces the bearer header (`ApiAuthMiddleware`), and logs each inbound bearer by fingerprint |
-| `backend.image.tag` | _TBD — backend PR #380 or later_ | Reads `Agent__ApiAuthToken`, sends the header on outbound agent calls |
+| `backend.image.tag` | `dev-1.0.6-7bbdf88e` | Reads `Agent__ApiAuthToken`, sends the header on outbound agent calls |
 
 The agent minimum is the image built from `claude-code-generic-ai-agent` PR #126
-(merge commit `eefc34d`), and it is this chart's default `duploAgent.image.tag`. The
-backend row stays TBD until `duplo-ai-helpdesk` PR #380 merges and publishes an image —
-fill it in before relying on `enforce` in an environment you care about.
+(merge commit `eefc34d`); this chart's default `duploAgent.image.tag` is at or above it.
+
+The backend minimum carries `duplo-ai-helpdesk` PR #380 (merge commit `7d117863`), and is
+this chart's default `backend.image.tag`. Note that #380's own CI run failed before the
+image jobs, so no image is tagged with that merge commit — `dev-1.0.6-7bbdf88e` is the
+first published `dev` build that contains it. Note also that these images come from
+`quay.io/duplocloud/backend`; the older `quay.io/duplocloud/duplo-ai-helpdesk` repository
+stopped receiving `dev` builds and has nothing carrying #380.
 
 Confirm both before flipping `enforce`. `enforce: true` on an agent image without
-`ApiAuthMiddleware` gives you no protection and no error. Until the backend minimum
-exists, no backend image sends the header at all, so `enforce: true` `401`s every
-backend call instead of failing open — loud, but still an outage.
+`ApiAuthMiddleware` gives you no protection and no error. On a backend image below the
+minimum the header is never sent at all, so `enforce: true` `401`s every backend call
+instead of failing open — loud, but still an outage.
 
 ### Staged rollout
 
