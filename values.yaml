@@ -89,7 +89,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 8e7c3869a48d00f02018bd80c589059e7d46b045-linux-amd64
+    tag: 243d144b3c4b1f85dd09a0a6268b2f1ea3180d1f-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -897,7 +897,7 @@ collector:
   enabled: false
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: dev-c5083e25cc0bcaeb0ba9e7283e36ff8da0fda187
+    tag: dev-daf9acbbd6595a53c82b2843a67d7a5e9896ab52
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
