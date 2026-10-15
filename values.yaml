@@ -14,7 +14,7 @@ build:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.0.6-7bbdf88e
+    tag: dev-1.0.6-2bc81540
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -89,7 +89,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 0e8d113685cb0083d91b2e9febb2e8ef70ebac1a-linux-amd64
+    tag: c965f86fb5baf829be0030d9caf23950f49f26df-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -579,11 +579,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    # -- Minimum for duploAgent.apiAuth.enforce is dev-0.1.2-eefc34d, the first image
-    #    carrying ApiAuthMiddleware (claude-code-generic-ai-agent#126, merge commit
-    #    eefc34d). Enforcement is image-side, so an older tag renders green and enforces
-    #    nothing. This tag is newer than that floor; keep it at or above eefc34d.
-    tag: dev-0.1.2-3bbb19d
+    tag: dev-0.1.2-934db6f
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 120
@@ -905,7 +901,7 @@ collector:
   enabled: false
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: dev-daf9acbbd6595a53c82b2843a67d7a5e9896ab52
+    tag: dev-27291a7c22b2b3906c945797d58b7459042f6ff4
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
