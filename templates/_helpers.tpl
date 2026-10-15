@@ -341,6 +341,28 @@ duplo.io/build-tag: {{ .Values.build.tag | quote }}
 {{- end }}
 
 {{/*
+Fingerprint of the agent shared bearer token AS CONFIGURED, for the duplo-agent pod
+annotation. The agent resolves CCA_API_AUTH_TOKEN from secretKeyRef only at container
+start, so a rotation that changes the Secret without rolling the agent leaves every
+backend call 401ing until someone restarts it by hand.
+
+Deliberately NOT a hash of the whole Secret: the agent reads only CCA_API_AUTH_TOKEN and
+CCA_API_AUTH_TOKEN_PREVIOUS, so hashing <release>-secrets would restart the agent — and
+drop in-flight streaming turns and shell sessions — whenever OIDC, Mongo, ClickHouse or
+licensing changed.
+
+Deliberately NOT a hash of the RESOLVED token either. Resolution ends in randAlphaNum, so
+every `include` mints a different value; hashing that would hash a token other than the one
+stored, and the hash would change again on the next upgrade once the lookup found the
+persisted value — an extra restart of both Deployments for nothing. The configured values
+are enough: an auto-generated token never changes after the first install (resource-policy
+keep plus the lookup), and every rotation goes through these two values.
+*/}}
+{{- define "duplo-ai-helpdesk.agentApiAuthTokenChecksum" -}}
+{{- printf "%s:%s" (.Values.secrets.agentApiAuthToken | default "") (.Values.secrets.agentApiAuthTokenPrevious | default "") | sha256sum -}}
+{{- end }}
+
+{{/*
 Validate required values.
 jwtSharedSecret is no longer required when secrets.existingSecret is not set — secret.yaml
 auto-generates and persists it (same lookup-and-reuse pattern as encryptionMasterKey) so it
@@ -356,6 +378,25 @@ Fails if nfs-server is enabled alongside an explicit storageClass (conflicting c
 {{- end }}
 {{- if and .Values.backend.persistence.enabled (not $nfsServer.enabled) (not .Values.backend.persistence.storageClass) (not .Values.backend.persistence.existingClaim) }}
 {{- fail "backend.persistence is enabled but no storage is configured. Either set nfs-server.enabled=true for in-cluster NFS, set backend.persistence.storageClass to an external StorageClass (e.g. efs-sc), or set backend.persistence.existingClaim to use a pre-existing PVC." }}
+{{- end }}
+{{- /* The chart always mints the shared token, so enforce no longer depends on a
+       second flag. The one remaining way to enforce without a token is an external
+       secret that does not carry the keys: the chart skips its own Secret entirely
+       in that case, the agent cannot resolve its secretKeyRef, and every agent pod
+       stays in CreateContainerConfigError. Fail the render instead -- but only once
+       the live Secret is visible and the keys are genuinely wrong, so an install that
+       adds them and re-runs gets through. A lookup miss (helm template with no
+       cluster, or RBAC that cannot read the Secret) yields an empty dict and the
+       guard stays quiet rather than blocking a deploy it cannot verify. */}}
+{{- $extSecret := dict }}
+{{- if and .Values.duploAgent.apiAuth.enforce .Values.secrets.existingSecret }}
+{{- $extSecret = lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret }}
+{{- end }}
+{{- /* Both keys, and the SAME value in both: one key alone, or two that differ, has the
+       agent enforcing a token the backend never sends, so every backend call 401s. */}}
+{{- $agentTok := dig "data" "CCA_API_AUTH_TOKEN" "" $extSecret }}
+{{- if and $extSecret (or (not $agentTok) (ne $agentTok (dig "data" "Agent__ApiAuthToken" "" $extSecret))) }}
+{{- fail (printf "duploAgent.apiAuth.enforce=true with secrets.existingSecret set: the chart does not manage that Secret, so it cannot mint the shared token. Add BOTH Agent__ApiAuthToken and CCA_API_AUTH_TOKEN (same value) to your external secret, restart the backend so it loads them (kubectl -n %s rollout restart deploy/%s-backend), then re-run. (Agent__ApiAuthTokenPrevious and CCA_API_AUTH_TOKEN_PREVIOUS are optional, and only needed while rotating.) Without them the agent cannot resolve its secretKeyRef and every agent pod stays in CreateContainerConfigError. To back enforcement out, set enforce=false and roll it out." .Release.Namespace (include "duplo-ai-helpdesk.fullname" .)) }}
 {{- end }}
 {{- if .Values.internalIngress.enabled }}
 {{- range .Values.internalIngress.paths }}

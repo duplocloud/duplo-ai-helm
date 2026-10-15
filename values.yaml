@@ -176,6 +176,8 @@ secrets:
   licensingToken: ''
   azureClientId: ''
   azureApiKey: ''
+  agentApiAuthToken: ''
+  agentApiAuthTokenPrevious: ''
 nfs-server:
   enabled: false
   storageClass:
@@ -577,6 +579,10 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
+    # -- Minimum for duploAgent.apiAuth.enforce is dev-0.1.2-eefc34d, the first image
+    #    carrying ApiAuthMiddleware (claude-code-generic-ai-agent#126, merge commit
+    #    eefc34d). Enforcement is image-side, so an older tag renders green and enforces
+    #    nothing. This tag is newer than that floor; keep it at or above eefc34d.
     tag: dev-0.1.2-3bbb19d
     pullPolicy: IfNotPresent
   replicaCount: 1
@@ -682,6 +688,8 @@ duploAgent:
     storage:
       sizeLimit: 20Gi
     extraArgs: []
+  apiAuth:
+    enforce: false
   extraEnv: []
   nodeSelector: {}
   tolerations: []

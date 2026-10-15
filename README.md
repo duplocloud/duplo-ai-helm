@@ -621,6 +621,9 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
 | `frontend.customConfig.enabled` | `false` | Serve custom UI branding config at `/custom-config/config.json` |
 | `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |
+| `duploAgent.apiAuth.enforce` | `false` | Inject `CCA_API_AUTH_TOKEN` into the agent so it **enforces** the bearer header (401 without it). The token itself is always minted; this only controls enforcement. Flip true once the backend is confirmed sending and every other agent caller has been audited. |
+| `secrets.agentApiAuthToken` | `""` | Explicit shared bearer token. Empty = auto-generate on first mint and reuse across upgrades. The token is always minted; set this to bring your own value or to rotate. |
+| `secrets.agentApiAuthTokenPrevious` | `""` | The token being replaced, during a rotation only (chart-managed Secret only — with `secrets.existingSecret` the previous token goes in your own Secret's `CCA_API_AUTH_TOKEN_PREVIOUS`). Both sides accept it on **inbound** requests and neither ever sends it, which is what stops a 401 while the backend and agent Deployments roll independently — mid-roll a pod holding the new token talks to a pod holding the old one, and a failed agent callback is a fail-closed deny on a human approval. Rotating takes **three** upgrades, not two: a rolled pod sends only its own current value, so going straight to (token=new, previous=old) still 401s when a rolled pod calls one that has not rolled yet. Every pod must accept the new value before any pod sends it — (1) `Previous=<new>, Token=<old>`, (2) `Previous=<old>, Token=<new>`, (3) `Previous=''` — letting both Deployments finish rolling between each step. |
 | `nodeSelector` | `{}` | Global nodeSelector applied to all pods (per-component `nodeSelector` merges on top and wins) |
 | `tolerations` | `[dedicated=hd:NoSchedule]` | Global tolerations applied to all pods, including the mongodb and nfs-server sub-charts (see note below) |
 
@@ -719,6 +722,128 @@ the hardened images on every PR that touches the MongoDB templates.
 effectively write-once — the bootstrap init container creates the root user only
 when `/data/db` is empty. Rotate by running `db.changeUserPassword()` on the
 server first, then `helm upgrade` with the new value.
+
+
+## Agent API Authentication (DUPLOAI-2419)
+
+The agent runs a shell with live tenant credentials and previously had no app-level
+auth — only network scoping. A shared-secret bearer gate closes that: the agent's
+`ApiAuthMiddleware` requires `Authorization: Bearer <token>` on every non-health
+request, and the backend sends that header on every outbound agent call. Both read
+**one token** from the chart Secret:
+
+- backend → `Agent__ApiAuthToken` (via its existing secret `envFrom` — no wiring change)
+- agent → `CCA_API_AUTH_TOKEN` (injected only when `enforce` is true)
+
+**The token is always minted** — there is no configuration in which the pair is left
+unauthenticated because no secret exists. Set `secrets.agentApiAuthToken` explicitly, or
+leave it empty to auto-generate a 48-char token that persists across upgrades (the Secret
+carries `helm.sh/resource-policy: keep`, so the `lookup` reuses the stored value).
+
+`enforce` controls **enforcement only**, not whether the token exists. It is the one
+switch, and it is deliberately separate so that on an upgrade the backend is already
+sending and accepting the header before the agent starts rejecting anything.
+
+### Minimum image versions
+
+`enforce` is chart plumbing only — it moves a token, it does not implement auth.
+Enforcement lives in the images. Flipping it on older images renders green while
+the agent stays wide open, which is worse than not enabling it, because the deploy
+reports success.
+
+| Component | Minimum tag | Provides |
+| --- | --- | --- |
+| `duploAgent.image.tag` | `dev-0.1.2-eefc34d` | Reads `CCA_API_AUTH_TOKEN`, enforces the bearer header (`ApiAuthMiddleware`), and logs each inbound bearer by fingerprint |
+| `backend.image.tag` | `dev-1.0.6-7bbdf88e` | Reads `Agent__ApiAuthToken`, sends the header on outbound agent calls |
+
+The agent minimum is the image built from `claude-code-generic-ai-agent` PR #126
+(merge commit `eefc34d`); this chart's default `duploAgent.image.tag` is at or above it.
+
+The backend minimum carries `duplo-ai-helpdesk` PR #380 (merge commit `7d117863`), and is
+this chart's default `backend.image.tag`. Note that #380's own CI run failed before the
+image jobs, so no image is tagged with that merge commit — `dev-1.0.6-7bbdf88e` is the
+first published `dev` build that contains it. Note also that these images come from
+`quay.io/duplocloud/backend`; the older `quay.io/duplocloud/duplo-ai-helpdesk` repository
+stopped receiving `dev` builds and has nothing carrying #380.
+
+Confirm both before flipping `enforce`. `enforce: true` on an agent image without
+`ApiAuthMiddleware` gives you no protection and no error. On a backend image below the
+minimum the header is never sent at all, so `enforce: true` `401`s every backend call
+instead of failing open — loud, but still an outage.
+
+### Staged rollout
+
+Enforcement must never precede the sender, or every call 401s. The token is always
+present, so the stages are:
+
+1. **Deploy the chart (`enforce: false`, the default)** — token minted, backend sends the
+   header on outbound calls and accepts it on the agent-callback route. The agent still
+   accepts everything.
+
+   Do **not** verify this step with a plain request. The agent does not enforce yet, so
+   *any* request returns `200` — including the failure case where the backend image
+   predates PR #380 and sends no header at all. A `200` here proves nothing, and the
+   next step would then 401 every call. Verify the header is actually flowing:
+
+   ```bash
+   # 1. Fingerprint of the token the backend holds
+   kubectl exec -n <NAMESPACE> deploy/<RELEASE>-backend -- printenv Agent__ApiAuthToken | tr -d '\n' | shasum -a 256 | cut -c1-12
+
+   # 2. The agent logs each bearer it sees once, by fingerprint. One line must carry the value from 1
+   kubectl logs -n <NAMESPACE> deploy/<RELEASE>-duplo-agent | grep "bearer fingerprint"
+   ```
+
+   The agent never logs the header itself, so do not grep for `Authorization`. It logs a
+   `request with bearer fingerprint` line once per distinct bearer — the first 12 hex of the
+   token's SHA-256 — so the fingerprint from step 1 must appear in step 2's output. A caller
+   presenting some other token shows up as a second, different fingerprint. Only then proceed.
+
+   While the agent is not enforcing it logs every request that arrives **without** the
+   header, deduplicated by path. That list is the caller audit: anything in it besides the
+   backend (Slack, Teams, MCP, or anything reaching the agent through `internalIngress` or
+   the internal Gateway route) will start getting `401`s the moment you flip `enforce`.
+   Empty list, or backend-only, means you are clear.
+
+2. **`enforce: true`** — agent enforces; the backend is already sending. Zero-downtime.
+
+Do not skip stage 1 on an existing install. Backend and agent Deployments roll
+independently, so an agent pod that enforces before the old backend pods have restarted
+will `401` their calls — and a streaming turn spanning that window fails in front of the
+user. Stage 1 removes that pairing entirely.
+
+### Backing the feature out
+
+Set `enforce: false` and deploy. The agent stops requiring the header; the backend keeps
+sending it, which is harmless. The token stays minted, so there is no second step and no
+ordering trap.
+
+> ⚠️ **`secrets.existingSecret`:** when set, the chart Secret is not rendered, so the
+> token keys are not injected. Add both `Agent__ApiAuthToken` and `CCA_API_AUTH_TOKEN`
+> (same value) to your external secret yourself, then `kubectl rollout restart` the
+> backend Deployment, since its pods load these keys only at start and a change to
+> that Secret does not roll them. With `enforce` on, the render fails when Helm can
+> read that Secret and it lacks `CCA_API_AUTH_TOKEN` or the two keys disagree, and
+> otherwise the agent pods fail to start.
+>
+> To rotate on these installs, put the previous token in `CCA_API_AUTH_TOKEN_PREVIOUS`
+> (and `Agent__ApiAuthTokenPrevious`) in your own Secret and follow the same three
+> steps. `secrets.agentApiAuthTokenPrevious` is a chart value and does nothing here —
+> the agent reads the key from your Secret, and reads it as optional, so leaving it
+> absent outside a rotation is correct and does not block startup.
+>
+> ⚠️ **Non-backend callers:** the backend change wires only the backend's outbound
+> calls. **Every** other caller 401s the moment `enforce` is true. Audit and wire them
+> first — including the two exposed by default:
+>
+> - **`internalIngress`** — enabled by default with `path: /` → `duplo-agent:8000`.
+>   Anything reaching the agent through that internal ALB (portal, terminal sessions,
+>   operator `curl`s, health checkers) breaks.
+> - **`gateway.enabled`** — `templates/gateway/internal-httproute.yaml`, the GKE
+>   equivalent of the above.
+> - Slack / Teams / MCP, if they call the agent directly.
+>
+> An audit scoped to only Slack / Teams / MCP misses the two default surfaces.
+
 
 ## Pod Scheduling — nodeSelector & tolerations
 
