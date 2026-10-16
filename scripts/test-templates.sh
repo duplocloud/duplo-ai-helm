@@ -696,6 +696,62 @@ render installer-status "$INSTALLER_DIR/configmap.yaml"
 assert_has "renders the status ConfigMap the Role names" installer-status "name: test-installer-status"
 assert_lacks "the status ConfigMap renders no data, so an upgrade keeps what the installer wrote" installer-status '^data:'
 
+echo
+echo "hardened helper images"
+
+BUSYBOX_IMAGE_DEFAULT="quay.io/duplocloud/dhi-busybox:1-debian13"
+AWSCLI_IMAGE_DEFAULT="quay.io/duplocloud/dhi-awscli:2-debian13"
+BACKEND_DEPLOYMENT=templates/backend/deployment.yaml
+COLLECTOR_DEPLOYMENT=templates/collector/deployment.yaml
+BEDROCK_JOB=templates/bedrock-subscription/job.yaml
+COLLECTOR=(
+  --set collector.enabled=true
+  --set collector.product.instance=test
+  --set collector.serviceAccount.irsaRoleArn=arn:aws:iam::123456789012:role/test
+)
+
+# assert_contains <label> <needle> <name> — a literal line fragment appears in the render
+assert_contains() {
+  if grep -qF -- "$2" "$RENDER_DIR/$3.yaml"; then pass "$1"; else fail "$1" "missing: $2"; fi
+}
+# assert_count <label> <needle> <expected> <name> — how many render lines contain the fragment
+assert_count() {
+  local n; n=$(grep -cF -- "$2" "$RENDER_DIR/$4.yaml" || true)
+  if [ "$n" = "$3" ]; then pass "$1"; else fail "$1" "expected $3 lines with: $2" "found:    $n"; fi
+}
+
+render backend-default "$BACKEND_DEPLOYMENT"
+assert_uses "backend wait runs on the hardened busybox" "$BUSYBOX_IMAGE_DEFAULT" backend-default
+assert_not_uses "backend wait no longer pulls busybox:1.36" "busybox:1.36" backend-default
+assert_contains "backend wait connects with nc -e (busybox nc has no -z)" "until nc -w 5 test-mongodb 27017 -e true; do" backend-default
+assert_contains "backend wait runs as the hardened image's nonroot uid" "runAsUser: 65532" backend-default
+
+render backend-digest "$BACKEND_DEPLOYMENT" --set busyboxImage.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
+assert_uses "busyboxImage.digest replaces the tag" \
+  "quay.io/duplocloud/dhi-busybox@sha256:0000000000000000000000000000000000000000000000000000000000000000" backend-digest
+
+render collector-incluster "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}"
+assert_uses "collector wait runs on the hardened busybox" "$BUSYBOX_IMAGE_DEFAULT" collector-incluster
+assert_not_uses "collector wait no longer pulls mongo:8.3.4" "mongo:8.3.4" collector-incluster
+assert_contains "collector wait targets the in-cluster Service" "if nc -w 5 test-mongodb 27017 -e true; then" collector-incluster
+
+render collector-selfhosted "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" "${SELF_HOSTED[@]}"
+assert_contains "collector wait follows the self-hosted Service" "if nc -w 5 test-mongodb-selfhosted 27017 -e true; then" collector-selfhosted
+
+render collector-external "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" --set mongodb.enabled=false
+assert_not_uses "no collector wait for an external MongoDB" "$BUSYBOX_IMAGE_DEFAULT" collector-external
+assert_count "no empty initContainers key for an external MongoDB" "initContainers:" 0 collector-external
+
+render collector-nowait "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" --set collector.initContainer.enabled=false
+assert_count "no empty initContainers key with collector.initContainer.enabled=false" "initContainers:" 0 collector-nowait
+
+render bedrock-default "$BEDROCK_JOB"
+assert_images "Bedrock job runs on the hardened AWS CLI and busybox" \
+  "$AWSCLI_IMAGE_DEFAULT,$BUSYBOX_IMAGE_DEFAULT" bedrock-default
+assert_contains "Bedrock script runs on the copied busybox shell" "- /shell/busybox" bedrock-default
+assert_count "Bedrock containers are nonroot with nothing to escalate" "allowPrivilegeEscalation: false" 2 bedrock-default
+assert_contains "Bedrock job keeps the completion message" 'echo "Bedrock subscription setup complete."' bedrock-default
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1
