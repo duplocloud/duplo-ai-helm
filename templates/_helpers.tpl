@@ -104,7 +104,7 @@ templates/mongodb/*.yaml is emitted before templates/validate.yaml — a raw
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.validate" -}}
 {{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled -}}
-{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the multi-arch StatefulSet (Graviton/arm64)." -}}
+{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the self-hosted StatefulSet." -}}
 {{- end -}}
 {{- end }}
 
@@ -125,6 +125,62 @@ on PVC, Service, StatefulSet, or Deployment names.
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.selfHostedFullname" -}}
 {{- printf "%s-mongodb-selfhosted" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Self-hosted MongoDB images. By default (mongodb.selfHosted.hardened) the Docker Hardened
+Images tags (linux/amd64 only): a bare mongod server and its compat flavor (mongosh, database
+tools, bash) as the tools image for the bootstrap and backups. hardened=false selects the
+multi-arch upstream mirror, where one image is both server and tools. Each set names its own
+repository, falling back to mongodb.selfHosted.image.repository. The pull policy comes from
+mongodb.selfHosted.image in both modes, and a digest replaces its tag.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedImageSet" -}}
+{{- $sh := .Values.mongodb.selfHosted -}}
+{{- toYaml (ternary $sh.hardenedImage $sh.image (eq (toString $sh.hardened) "true")) -}}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedImage" -}}
+{{- $i := include "duplo-ai-helpdesk.mongodb.selfHostedImageSet" . | fromYaml -}}
+{{- $repo := $i.repository | default .Values.mongodb.selfHosted.image.repository -}}
+{{- if $i.digest -}}
+{{ printf "%s@%s" $repo $i.digest }}
+{{- else -}}
+{{ printf "%s:%s" $repo (toString $i.tag) }}
+{{- end -}}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedToolsImage" -}}
+{{- $i := include "duplo-ai-helpdesk.mongodb.selfHostedImageSet" . | fromYaml -}}
+{{- $repo := $i.repository | default .Values.mongodb.selfHosted.image.repository -}}
+{{- if $i.toolsDigest -}}
+{{ printf "%s@%s" $repo $i.toolsDigest }}
+{{- else if $i.toolsTag -}}
+{{ printf "%s:%s" $repo (toString $i.toolsTag) }}
+{{- else -}}
+{{ include "duplo-ai-helpdesk.mongodb.selfHostedImage" . }}
+{{- end -}}
+{{- end }}
+
+{{/*
+An affinity with kubernetes.io/arch In [amd64] added to every required node selector term
+(or as the only term), for pods on the hardened MongoDB images. Takes the user's affinity.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.amd64Affinity" -}}
+{{- $aff := deepCopy (default (dict) .) -}}
+{{- $na := deepCopy (default (dict) (get $aff "nodeAffinity")) -}}
+{{- $req := deepCopy (default (dict) (get $na "requiredDuringSchedulingIgnoredDuringExecution")) -}}
+{{- $arch := dict "key" "kubernetes.io/arch" "operator" "In" "values" (list "amd64") -}}
+{{- $terms := list -}}
+{{- range (default (list (dict)) (get $req "nodeSelectorTerms")) -}}
+{{- $t := deepCopy . -}}
+{{- $_ := set $t "matchExpressions" (append (default (list) (get $t "matchExpressions")) $arch) -}}
+{{- $terms = append $terms $t -}}
+{{- end -}}
+{{- $_ := set $req "nodeSelectorTerms" $terms -}}
+{{- $_ := set $na "requiredDuringSchedulingIgnoredDuringExecution" $req -}}
+{{- $_ := set $aff "nodeAffinity" $na -}}
+{{- toYaml $aff -}}
 {{- end }}
 
 {{/*
@@ -210,10 +266,20 @@ field instead of failing loudly.
 {{- end -}}
 
 {{/*
-ClickHouse connection string (ADO.NET style, consumed by Duplo.Ai.Common's
-ClickHouseAuditOptions). When clickhouse.enabled=true, constructs it from the
-sub-chart's own auth values and Service name (Bitnami's default HTTP port is
-8123). Otherwise, falls back to secrets.clickHouseConnectionString.
+Shared ClickHouse connection-string builder (ADO.NET style), parametrized by database name
+and fallback value. duplo-ai-helpdesk.clickHouseConnectionString (consumed by
+ClickHouseAuditOptions) and duplo-ai-helpdesk.langfuseClickHouseConnectionString (consumed by
+LangfuseClickHouseOptions) are thin wrappers around this — same shared instance and admin
+credentials, just pointed at different databases on it, so the two can't drift apart by
+accident. When clickhouse.enabled=true, constructs it from the sub-chart's own auth values
+and Service name (Bitnami's default HTTP port is 8123). Otherwise, falls back to the given
+`fallback` value.
+
+Expects a dict:
+  root:     the top-level template context (`.` from the caller — needed here for
+            .Values/.Release since `include` doesn't inherit the caller's dot)
+  database: ClickHouse database name to embed (e.g. "audit", "langfuse")
+  fallback: connection string to use when clickhouse.enabled=false
 
 An empty clickhouse.auth.password is deliberately rejected here (via `required`)
 rather than rendered as-is: the sub-chart auto-generates and stores its own
@@ -223,15 +289,141 @@ a connection string that never matches the real one — and ClickHouseAuditSink
 only logs a warning on a failed connection, so that mismatch would otherwise
 fail silently instead of at `helm install` time.
 */}}
-{{- define "duplo-ai-helpdesk.clickHouseConnectionString" -}}
-{{- if .Values.clickhouse.enabled }}
-{{- $password := required "clickhouse.auth.password is required when clickhouse.enabled=true — the sub-chart auto-generates its own random password when this is left empty, which this connection string can't know" .Values.clickhouse.auth.password }}
-{{- $username := include "duplo-ai-helpdesk.clickHouseConnStringValue" .Values.clickhouse.auth.username }}
+{{- define "duplo-ai-helpdesk.clickHouseConnectionStringFor" -}}
+{{- $root := .root }}
+{{- if $root.Values.clickhouse.enabled }}
+{{- $password := required "clickhouse.auth.password is required when clickhouse.enabled=true — the sub-chart auto-generates its own random password when this is left empty, which this connection string can't know" $root.Values.clickhouse.auth.password }}
+{{- $username := include "duplo-ai-helpdesk.clickHouseConnStringValue" $root.Values.clickhouse.auth.username }}
 {{- $escapedPassword := include "duplo-ai-helpdesk.clickHouseConnStringValue" $password }}
-{{- printf "Host=%s-clickhouse;Port=8123;Database=audit;Username=%s;Password=%s" .Release.Name $username $escapedPassword }}
+{{- printf "Host=%s-clickhouse;Port=8123;Database=%s;Username=%s;Password=%s" $root.Release.Name .database $username $escapedPassword }}
 {{- else }}
-{{- .Values.secrets.clickHouseConnectionString }}
+{{- .fallback }}
 {{- end }}
+{{- end }}
+
+{{/*
+Fully qualified name the ClickHouse sub-chart gives its own resources (Service,
+Secret, StatefulSet). Mirrors common.names.fullname (vendored in the sub-chart)
+exactly, by calling that same shared named template with a context shaped the
+way the sub-chart's own templates call it — rather than re-guessing the
+<release>-clickhouse convention, which diverges the moment clickhouse.
+fullnameOverride is set.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseFullname" -}}
+{{- include "common.names.fullname" (dict "Values" .Values.clickhouse "Chart" (dict "Name" "clickhouse") "Release" .Release) -}}
+{{- end -}}
+
+{{/*
+ClickHouse admin password: clickhouse.auth.password if set, else generated once
+and persisted across upgrades by reading it back from this release's own
+Secret — same lookup-then-randAlphaNum pattern secret.yaml already uses for
+Authentication__JwtSharedSecret and Encryption__MasterKey. This is the single
+source of truth for the password: clickhouse.auth.existingSecret (values.yaml)
+points the sub-chart at the Secret this value is rendered into, so the
+sub-chart never generates a password of its own to drift out of sync with it.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseAdminPassword" -}}
+{{- if .Values.clickhouse.auth.password }}
+{{- .Values.clickhouse.auth.password }}
+{{- else }}
+{{- (lookup "v1" "Secret" .Release.Namespace (printf "%s-clickhouse-auth" .Release.Name)) | dig "data" "admin-password" "" | b64dec | default (randAlphaNum 32) }}
+{{- end }}
+{{- end }}
+
+{{/*
+ClickHouse connection string consumed by Duplo.Ai.Common's ClickHouseAuditOptions. See
+duplo-ai-helpdesk.clickHouseConnectionStringFor for the shared implementation — this just
+supplies the "audit" database name and Audit's own fallback value.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseConnectionString" -}}
+{{- include "duplo-ai-helpdesk.clickHouseConnectionStringFor" (dict "root" . "database" "audit" "fallback" .Values.secrets.clickHouseConnectionString) }}
+{{- end }}
+
+{{/*
+ClickHouse connection string for the Langfuse observability dashboard's session-search
+endpoint, consumed by Duplo.Ai.Common's LangfuseClickHouseOptions — same shared instance and
+admin credentials as duplo-ai-helpdesk.clickHouseConnectionString above, just pointed at the
+"langfuse" database instead of "audit" (the same database langfuse.clickhouse.database
+already points Langfuse's own internal storage at, on this same shared instance). See
+duplo-ai-helpdesk.clickHouseConnectionStringFor for the shared implementation.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseClickHouseConnectionString" -}}
+{{- include "duplo-ai-helpdesk.clickHouseConnectionStringFor" (dict "root" . "database" "langfuse" "fallback" .Values.secrets.langfuseClickHouseConnectionString) }}
+{{- end }}
+
+{{/*
+ClickHouse connection string (ADO.NET style, consumed by Duplo.Ai.Common's
+ClickHouseAuditOptions), built from explicit host/username/password rather than
+deriving the password itself — templates/clickhouse-secret.yaml computes the
+password exactly once via clickHouseAdminPassword and passes that same string
+in here, so the admin-password key and this connection string's Password=
+field can never diverge. (They did during development: calling
+clickHouseAdminPassword a second time here, independently, meant its
+randAlphaNum fallback generated a different value each call, since nothing
+caches it between calls within one render.) Escapes both fields via
+clickHouseConnStringValue so a value containing ';', '=', '"' or "'" is still
+handled correctly.
+Takes a dict: host, username, password, and optionally database (default "audit"; the Langfuse
+session-search string passes "langfuse" — same instance and admin credentials, another database).
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseConnStringFor" -}}
+{{- $username := include "duplo-ai-helpdesk.clickHouseConnStringValue" .username }}
+{{- $password := include "duplo-ai-helpdesk.clickHouseConnStringValue" .password }}
+{{- printf "Host=%s;Port=8123;Database=%s;Username=%s;Password=%s" .host (.database | default "audit") $username $password }}
+{{- end }}
+
+{{/*
+Name and key of the Secret the backend should read Audit__ClickHouse__ConnectionString
+from as an explicit env var, bypassing envFrom entirely — empty when neither
+case applies, meaning the backend relies on envFrom's Secret instead (which only
+ever carries this key via secrets.clickHouseConnectionString/externalClickhouse.connectionUrl,
+and only when secrets.existingSecret is unset). See the backend Deployment's env block.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseEnvSecretName" -}}
+{{- if .Values.clickhouse.enabled }}
+{{- printf "%s-clickhouse-auth" .Release.Name }}
+{{- else if .Values.externalClickhouse.existingSecret }}
+{{- tpl .Values.externalClickhouse.existingSecret . }}
+{{- end }}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.clickHouseEnvSecretKey" -}}
+{{- if .Values.clickhouse.enabled }}
+{{- print "Audit__ClickHouse__ConnectionString" }}
+{{- else if .Values.externalClickhouse.existingSecret }}
+{{- tpl .Values.externalClickhouse.existingSecretKey . }}
+{{- end }}
+{{- end }}
+
+{{/*
+The Langfuse project id, read from the single place that defines it: LANGFUSE_INIT_PROJECT_ID in
+langfuse-stack.langfuse.additionalEnv, which is what Langfuse seeds itself with on first start
+(it generates a cuid of its own when that is unset).
+
+This exists so the backend does not carry a second, independent copy of the same literal. The two
+must agree: Langfuse:ClickHouse:ProjectId pins every session-search query to one project, and
+project_id leads Langfuse's ClickHouse primary key, so a mismatch does not fail loudly — it filters
+on a project that has no traces and the Sessions dashboard renders empty, which is indistinguishable
+from "nobody has used it yet". Deriving both from this one value makes that drift impossible rather
+than merely documented.
+
+Returns "" when langfuse-stack is disabled or the var is absent; configmap.yaml then omits the key
+rather than sending an empty one, leaving the backend's own default in force (an operator pointing
+at an external Langfuse sets Langfuse:ClickHouse:ProjectId themselves). A values file that overrides
+additionalEnv drops every LANGFUSE_INIT_* var, since Helm replaces lists wholesale — validateRequired
+already fails the render for that case via LANGFUSE_INIT_USER_EMAIL, so this does not repeat it.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProjectId" -}}
+{{- $langfuse := index .Values "langfuse-stack" }}
+{{- $projectId := "" }}
+{{- if $langfuse.enabled }}
+{{- range (default (list) $langfuse.langfuse.additionalEnv) }}
+{{- if eq .name "LANGFUSE_INIT_PROJECT_ID" }}
+{{- $projectId = .value }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $projectId }}
 {{- end }}
 
 {{/*
@@ -250,6 +442,28 @@ duplo.io/build-tag: {{ .Values.build.tag | quote }}
 {{- end }}
 
 {{/*
+Fingerprint of the agent shared bearer token AS CONFIGURED, for the duplo-agent pod
+annotation. The agent resolves CCA_API_AUTH_TOKEN from secretKeyRef only at container
+start, so a rotation that changes the Secret without rolling the agent leaves every
+backend call 401ing until someone restarts it by hand.
+
+Deliberately NOT a hash of the whole Secret: the agent reads only CCA_API_AUTH_TOKEN and
+CCA_API_AUTH_TOKEN_PREVIOUS, so hashing <release>-secrets would restart the agent — and
+drop in-flight streaming turns and shell sessions — whenever OIDC, Mongo, ClickHouse or
+licensing changed.
+
+Deliberately NOT a hash of the RESOLVED token either. Resolution ends in randAlphaNum, so
+every `include` mints a different value; hashing that would hash a token other than the one
+stored, and the hash would change again on the next upgrade once the lookup found the
+persisted value — an extra restart of both Deployments for nothing. The configured values
+are enough: an auto-generated token never changes after the first install (resource-policy
+keep plus the lookup), and every rotation goes through these two values.
+*/}}
+{{- define "duplo-ai-helpdesk.agentApiAuthTokenChecksum" -}}
+{{- printf "%s:%s" (.Values.secrets.agentApiAuthToken | default "") (.Values.secrets.agentApiAuthTokenPrevious | default "") | sha256sum -}}
+{{- end }}
+
+{{/*
 Validate required values.
 jwtSharedSecret is no longer required when secrets.existingSecret is not set — secret.yaml
 auto-generates and persists it (same lookup-and-reuse pattern as encryptionMasterKey) so it
@@ -259,12 +473,75 @@ manages that Secret's contents.
 Fails if nfs-server is enabled alongside an explicit storageClass (conflicting config).
 */}}
 {{- define "duplo-ai-helpdesk.validateRequired" -}}
+{{- /* Drain budgets must stay meaningfully positive: the deployments derive the app's
+shutdown ceiling as grace - preStop - margin(30/70), so an undersized grace period
+renders a zero or NEGATIVE budget — no drain at all, silently inverting the feature
+(and helpdesk backends reject negative MaxWaitSeconds with a CrashLoopBackOff).
+Fail at render time instead. */}}
+{{- /* Components whose drain values are live: the agent's only count when it deploys. */}}
+{{- $drainComponents := list "backend" }}
+{{- if .Values.duploAgent.enabled }}{{- $drainComponents = append $drainComponents "duploAgent" }}{{- end }}
+{{- if .Values.gracefulDrain.enabled }}
+{{- range $name := $drainComponents }}
+{{- $c := index $.Values $name }}
+{{- $budget := sub (int $c.terminationGracePeriodSeconds) (int $c.preStopSleepSeconds) }}
+{{- /* Floor = drainBudget's largest margin (70, "maxwait") + a 30s minimum budget.
+       The margins live in duplo-ai-helpdesk.drainBudget below — keep in sync. */}}
+{{- if lt $budget 100 }}
+{{- fail (printf "%s.terminationGracePeriodSeconds (%v) must exceed %s.preStopSleepSeconds (%v) by at least 100s when gracefulDrain.enabled=true — the derived app drain budget (grace - preStop - 70s margin) would otherwise be zero or negative, i.e. no drain at all." $name $c.terminationGracePeriodSeconds $name $c.preStopSleepSeconds) }}
+{{- end }}
+{{- end }}
+{{- else }}
+{{- /* Flag-off floor: the agent's fallback grace must be a positive number — a nulled or
+       non-numeric value coerces to 0, making every agent pod deletion an instant SIGKILL. */}}
+{{- if and .Values.duploAgent.enabled (lt (int .Values.gracefulDrain.fallbackGracePeriodSeconds) 1) }}
+{{- fail "gracefulDrain.fallbackGracePeriodSeconds must be a positive number of seconds (it is the duplo-agent's terminationGracePeriodSeconds while gracefulDrain.enabled=false)." }}
+{{- end }}
+{{- /* Flag-off upgrade guard: unlike the backend (which never had the field), the agent's
+       terminationGracePeriodSeconds WAS live before this feature, and with the flag off the
+       pod now renders fallbackGracePeriodSeconds instead. An install that had raised the
+       agent knob would silently lose its drain window on upgrade, so fail at render time
+       and name the one-line values edit that fixes it. Tuned-to-the-fallback and
+       left-at-the-chart-default are both no-ops here, so neither fails. */}}
+{{- $agentGraceDefault := int (include "duplo-ai-helpdesk.duploAgent.defaultGracePeriodSeconds" .) }}
+{{- $agentGrace := int .Values.duploAgent.terminationGracePeriodSeconds }}
+{{- if and .Values.duploAgent.enabled (ne $agentGrace $agentGraceDefault) (ne $agentGrace (int .Values.gracefulDrain.fallbackGracePeriodSeconds)) }}
+{{- fail (printf "duploAgent.terminationGracePeriodSeconds (%v) is set but IGNORED while gracefulDrain.enabled=false — the agent pod renders gracefulDrain.fallbackGracePeriodSeconds (%v) instead, so the override would be silently dropped. Move the value to gracefulDrain.fallbackGracePeriodSeconds, or set gracefulDrain.enabled=true (drain-capable images required — see values.yaml)." .Values.duploAgent.terminationGracePeriodSeconds .Values.gracefulDrain.fallbackGracePeriodSeconds) }}
+{{- end }}
+{{- end }}
+{{- /* A PDB with maxUnavailable 0 blocks ALL voluntary evictions (deadlocking node drains
+       against the drain grace period), and nil renders a PDB the API server rejects. */}}
+{{- range $name := $drainComponents }}
+{{- $pdb := (index $.Values $name).podDisruptionBudget }}
+{{- if and $pdb.enabled (lt (int $pdb.maxUnavailable) 1) }}
+{{- fail (printf "%s.podDisruptionBudget.maxUnavailable must be >= 1 when the PDB is enabled — 0 blocks all voluntary evictions and deadlocks node drains; unset renders an invalid PDB." $name) }}
+{{- end }}
+{{- end }}
 {{- $nfsServer := index .Values "nfs-server" }}
 {{- if and $nfsServer.enabled .Values.backend.persistence.storageClass }}
 {{- fail "nfs-server.enabled=true conflicts with backend.persistence.storageClass being set. Use an external StorageClass OR the in-cluster NFS server, not both. Set nfs-server.enabled=false to use the external StorageClass." }}
 {{- end }}
 {{- if and .Values.backend.persistence.enabled (not $nfsServer.enabled) (not .Values.backend.persistence.storageClass) (not .Values.backend.persistence.existingClaim) }}
 {{- fail "backend.persistence is enabled but no storage is configured. Either set nfs-server.enabled=true for in-cluster NFS, set backend.persistence.storageClass to an external StorageClass (e.g. efs-sc), or set backend.persistence.existingClaim to use a pre-existing PVC." }}
+{{- end }}
+{{- /* The chart always mints the shared token, so enforce no longer depends on a
+       second flag. The one remaining way to enforce without a token is an external
+       secret that does not carry the keys: the chart skips its own Secret entirely
+       in that case, the agent cannot resolve its secretKeyRef, and every agent pod
+       stays in CreateContainerConfigError. Fail the render instead -- but only once
+       the live Secret is visible and the keys are genuinely wrong, so an install that
+       adds them and re-runs gets through. A lookup miss (helm template with no
+       cluster, or RBAC that cannot read the Secret) yields an empty dict and the
+       guard stays quiet rather than blocking a deploy it cannot verify. */}}
+{{- $extSecret := dict }}
+{{- if and .Values.duploAgent.apiAuth.enforce .Values.secrets.existingSecret }}
+{{- $extSecret = lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret }}
+{{- end }}
+{{- /* Both keys, and the SAME value in both: one key alone, or two that differ, has the
+       agent enforcing a token the backend never sends, so every backend call 401s. */}}
+{{- $agentTok := dig "data" "CCA_API_AUTH_TOKEN" "" $extSecret }}
+{{- if and $extSecret (or (not $agentTok) (ne $agentTok (dig "data" "Agent__ApiAuthToken" "" $extSecret))) }}
+{{- fail (printf "duploAgent.apiAuth.enforce=true with secrets.existingSecret set: the chart does not manage that Secret, so it cannot mint the shared token. Add BOTH Agent__ApiAuthToken and CCA_API_AUTH_TOKEN (same value) to your external secret, restart the backend so it loads them (kubectl -n %s rollout restart deploy/%s-backend), then re-run. (Agent__ApiAuthTokenPrevious and CCA_API_AUTH_TOKEN_PREVIOUS are optional, and only needed while rotating.) Without them the agent cannot resolve its secretKeyRef and every agent pod stays in CreateContainerConfigError. To back enforcement out, set enforce=false and roll it out." .Release.Namespace (include "duplo-ai-helpdesk.fullname" .)) }}
 {{- end }}
 {{- if .Values.internalIngress.enabled }}
 {{- range .Values.internalIngress.paths }}
@@ -403,8 +680,9 @@ Fails if nfs-server is enabled alongside an explicit storageClass (conflicting c
 {{- if ne $langfuse.clickhouse.host $sharedCh }}
 {{- fail (printf "langfuse-stack.clickhouse.host (%s) must be %q -- the shared ClickHouse Service is named <release>-clickhouse and this release is %q. values.yaml cannot reference .Release.Name, so set this explicitly when installing under a non-default release name." $langfuse.clickhouse.host $sharedCh .Release.Name) }}
 {{- end }}
-{{- if ne $langfuse.clickhouse.auth.existingSecret $sharedCh }}
-{{- fail (printf "langfuse-stack.clickhouse.auth.existingSecret (%s) must be %q -- the shared ClickHouse sub-chart stores its admin password in a Secret named <release>-clickhouse and this release is %q." $langfuse.clickhouse.auth.existingSecret $sharedCh .Release.Name) }}
+{{- $chAuthSecret := printf "%s-clickhouse-auth" .Release.Name }}
+{{- if ne $langfuse.clickhouse.auth.existingSecret $chAuthSecret }}
+{{- fail (printf "langfuse-stack.clickhouse.auth.existingSecret (%s) must be %q -- the shared ClickHouse admin password lives in the chart's own Secret <release>-clickhouse-auth (templates/clickhouse-secret.yaml) and this release is %q." $langfuse.clickhouse.auth.existingSecret $chAuthSecret .Release.Name) }}
 {{- end }}
 {{- if ne $langfuse.clickhouse.auth.username .Values.clickhouse.auth.username }}
 {{- fail (printf "langfuse-stack.clickhouse.auth.username (%s) must equal clickhouse.auth.username (%s). Both authenticate against the same shared instance, whose admin user is created from clickhouse.auth.username; the Audit Logs connection string follows that value, and Langfuse must too." $langfuse.clickhouse.auth.username .Values.clickhouse.auth.username) }}
@@ -636,4 +914,66 @@ Usage: include "duplo-ai-helpdesk.ingressRule" (dict "host" "hostname" "root" .)
       {{- end }}
       {{- end }}
       {{- end }}
+{{- end }}
+{{/*
+Rolling-update strategy shared by the two drain-aware Deployments (backend, duplo-agent).
+Context: dict with "root" ($) and "component" (.Values.backend / .Values.duploAgent).
+maxUnavailable:0 needs spare capacity for the surge pod — on a full node group the surge
+stays Pending, no old pod is freed to make room, and the rollout stalls until
+progressDeadlineSeconds trips. With gracefulDrain on, an old pod may legitimately sit in
+Terminating for the full grace period, so the progress deadline is raised to
+grace + 600s — at the k8s default 600s anything watching `kubectl rollout status` or
+`helm upgrade --atomic` could read a mid-drain rollout as failed and roll back.
+NOTE: with maxUnavailable:0 the surge pod mounts the component's PVC while the old pod
+still holds it — fine on the chart's default ReadWriteMany accessModes, but a
+ReadWriteOnce storage class hard-deadlocks the rollout until the progress deadline.
+*/}}
+{{- define "duplo-ai-helpdesk.rolloutStrategy" -}}
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 0
+    maxSurge: 1
+{{- if .root.Values.gracefulDrain.enabled }}
+progressDeadlineSeconds: {{ add (int .component.terminationGracePeriodSeconds) 600 }}
+{{- end }}
+{{- end }}
+
+{{/*
+Chart-default duploAgent.terminationGracePeriodSeconds. Hardcoded because a template sees
+only the MERGED values, never values.yaml's defaults, and validateRequired's flag-off
+upgrade guard has to tell "the operator set this" apart from "the chart shipped this".
+Keep in sync with values.yaml duploAgent.terminationGracePeriodSeconds — drift makes the
+default-values render fail loudly (CI renders it on every push), never silently.
+*/}}
+{{- define "duplo-ai-helpdesk.duploAgent.defaultGracePeriodSeconds" -}}1800{{- end }}
+
+{{/*
+Derived app drain budget: terminationGracePeriodSeconds - preStopSleepSeconds - margin.
+Context: dict with "component" and "kind" ("shutdown" -> 30s margin for the rest of host
+shutdown; "maxwait" -> 70s, staying under the shutdown ceiling). The margins are mapped
+HERE, not at call sites, so validateRequired's 100s floor (= maxwait margin 70 + 30s
+minimum budget, defined above in this file) cannot silently drift from them.
+validateRequired guarantees the result is positive whenever gracefulDrain is enabled, so
+this can never emit a zero/negative budget (which would mean NO drain, silently
+inverting the feature).
+*/}}
+{{- define "duplo-ai-helpdesk.drainBudget" -}}
+{{- $margin := eq .kind "shutdown" | ternary 30 70 -}}
+{{- sub (sub (int .component.terminationGracePeriodSeconds) (int .component.preStopSleepSeconds)) $margin -}}
+{{- end }}
+
+{{/*
+preStop hook shared by the drain-aware Deployments (only rendered when
+gracefulDrain.enabled — callers gate it). Endpoint-propagation only. int, not
+`| default 30`: default treats 0 as unset, which would make preStopSleepSeconds: 0
+unsettable AND diverge from the drainBudget arithmetic (which already uses int) —
+the two paths must agree.
+Context: the component dict (.Values.backend / .Values.duploAgent).
+*/}}
+{{- define "duplo-ai-helpdesk.drainPreStop" -}}
+lifecycle:
+  preStop:
+    exec:
+      command: ["/bin/sh", "-c", "sleep {{ int .preStopSleepSeconds }}"]
 {{- end }}

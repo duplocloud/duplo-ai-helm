@@ -3,5 +3,15 @@
 {{- end }}
 
 {{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled }}
-  {{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the multi-arch StatefulSet (Graviton/arm64)." }}
+  {{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the self-hosted StatefulSet." }}
+{{- end }}
+
+{{- if and .Values.externalClickhouse.connectionUrl .Values.externalClickhouse.existingSecret }}
+  {{- fail "externalClickhouse.connectionUrl and externalClickhouse.existingSecret are mutually exclusive. Set only one" }}
+{{- end }}
+
+{{- if and .Values.secrets.existingSecret (or .Values.externalClickhouse.connectionUrl .Values.secrets.clickHouseConnectionString) }}
+  {{- fail (printf "%s %s"
+      "secrets.existingSecret is set, so externalClickhouse.connectionUrl and secrets.clickHouseConnectionString are not applied."
+      "Use externalClickhouse.existingSecret") }}
 {{- end }}

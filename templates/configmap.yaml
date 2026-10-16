@@ -27,9 +27,14 @@ data:
   Authentication__IdpSync__Okta__Domain: {{ .Values.config.authIdpSyncOktaDomain | quote }}
   CLOUD_PROVIDER: {{ .Values.config.cloudProvider | quote }}
   GOOGLE_CLOUD_PROJECT: {{ .Values.config.googleCloudProject | quote }}
-  {{/* secrets.existingSecret bypasses secrets.clickHouseConnectionString entirely (see secret.yaml's
-       top-level `if`) — an operator pointing at an external ClickHouse via existingSecret must still
-       flip Enabled here even though the chart never reads the connection string itself in that case. */}}
-  Audit__ClickHouse__Enabled: {{ or .Values.clickhouse.enabled (ne .Values.secrets.clickHouseConnectionString "") (ne .Values.secrets.existingSecret "") | quote }}
+  Audit__ClickHouse__Enabled: {{ or .Values.clickhouse.enabled (ne .Values.externalClickhouse.connectionUrl "") (ne .Values.externalClickhouse.existingSecret "") (ne .Values.secrets.clickHouseConnectionString "") | quote }}
   Audit__ClickHouse__TableName: {{ .Values.config.auditClickHouseTableName | quote }}
   Audit__ClickHouse__RetentionDays: {{ .Values.config.auditClickHouseRetentionDays | quote }}
+  Langfuse__ClickHouse__Enabled: {{ or .Values.clickhouse.enabled (ne .Values.secrets.langfuseClickHouseConnectionString "") (ne .Values.secrets.existingSecret "") | quote }}
+  {{- /* Derived from LANGFUSE_INIT_PROJECT_ID so the backend cannot drift from the project Langfuse
+         actually seeds -- a mismatch renders the dashboard empty rather than erroring. Omitted when
+         the chart does not know the value, leaving the backend's own default in force. */}}
+  {{- $langfuseProjectId := include "duplo-ai-helpdesk.langfuseProjectId" . }}
+  {{- if $langfuseProjectId }}
+  Langfuse__ClickHouse__ProjectId: {{ $langfuseProjectId | quote }}
+  {{- end }}

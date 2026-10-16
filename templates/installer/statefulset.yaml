@@ -1,0 +1,122 @@
+{{- if .Values.installer.enabled }}
+{{- $secretsDir := "/var/run/secrets/helpdesk" }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "duplo-ai-helpdesk.installer.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: installer
+spec:
+  {{- /* One installer per backend. A StatefulSet creates its pod again only once the old one is gone, so a rollout, a
+         drain or an eviction never runs two at once. Parallel, since OrderedReady holds a rollback behind a pod that
+         never became Ready. */}}
+  replicas: 1
+  podManagementPolicy: Parallel
+  serviceName: {{ include "duplo-ai-helpdesk.installer.name" . }}
+  selector:
+    matchLabels:
+      {{- include "duplo-ai-helpdesk.installer.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- $buildAnnotations := include "duplo-ai-helpdesk.buildAnnotations" . | trim }}
+      {{- if or $buildAnnotations .Values.installer.podAnnotations }}
+      annotations:
+        {{- with $buildAnnotations }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with .Values.installer.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      labels:
+        {{- include "duplo-ai-helpdesk.installer.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "duplo-ai-helpdesk.installer.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.installer.podSecurityContext | nindent 8 }}
+      containers:
+        - name: installer
+          securityContext:
+            {{- toYaml .Values.installer.securityContext | nindent 12 }}
+          image: "{{ .Values.installer.image.repository }}:{{ .Values.installer.image.tag }}"
+          imagePullPolicy: {{ .Values.installer.image.pullPolicy }}
+          ports:
+            - name: {{ include "duplo-ai-helpdesk.installer.portName" . }}
+              containerPort: {{ .Values.installer.port }}
+              protocol: TCP
+          env:
+            {{- /* Where the installer reads the JWT secret and the license token on each use, so a value written into
+                   the Secret reaches it without a restart. */}}
+            - name: INSTALLER_SECRETS_DIR
+              value: {{ $secretsDir | quote }}
+            {{- /* The pod's own name, whose scheduling a break-glass Job copies. Not the hostname, which the kubelet
+                   cuts to 63 characters. */}}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: INSTALLER_PORT
+              value: {{ .Values.installer.port | quote }}
+            {{- /* The chart's app.kubernetes.io/instance label value, which the installer selects the backend by. */}}
+            - name: RELEASE_NAME
+              value: {{ .Release.Name | quote }}
+            - name: LICENSE_SERVER_URL
+              value: {{ include "duplo-ai-helpdesk.consoleUrl" . | trim | quote }}
+            - name: URL_ROUTE_URL
+              value: {{ .Values.installer.urlRouteUrl | quote }}
+            - name: CHANNELS_BASE_URL
+              value: {{ .Values.installer.channelsBaseUrl | quote }}
+            - name: CHANNELS_BUCKET
+              value: {{ .Values.installer.channelsBucket | quote }}
+            {{- with .Values.installer.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            {{- toYaml .Values.installer.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.installer.readinessProbe | nindent 12 }}
+          resources:
+            {{- toYaml .Values.installer.resources | nindent 12 }}
+          {{- /* The liveness file and each downloaded bundle live under /tmp, the one writable path. */}}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: secrets
+              mountPath: {{ $secretsDir }}
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- /* Only these two keys of the Secret the backend reads. Optional, so a Secret without a key still starts the
+               pod and the installer reports the key missing. A directory, not a subPath, since the kubelet never
+               refreshes a subPath file. */}}
+        - name: secrets
+          secret:
+            secretName: {{ include "duplo-ai-helpdesk.secretName" . }}
+            optional: true
+            items:
+              - key: Authentication__JwtSharedSecret
+                path: Authentication__JwtSharedSecret
+              - key: Licensing__Token
+                path: Licensing__Token
+      {{- $nodeSelector := merge (deepCopy (default (dict) .Values.installer.nodeSelector)) (default (dict) .Values.nodeSelector) }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.installer.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $tolerations := concat (default (list) .Values.installer.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

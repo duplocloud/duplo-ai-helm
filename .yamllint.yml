@@ -1,0 +1,20 @@
+# Lints the plain YAML in this repo. templates/ is Go-templated (not valid YAML until rendered) and is covered by
+# `helm lint` / `helm template` in helm-build.yml instead. charts/ is vendored dependency output.
+extends: default
+
+ignore: |
+  templates/
+  charts/
+
+rules:
+  # Off on purpose. Wrapping a long line inside a `|` block changes the value, and that is how PR #106 shipped a
+  # ClickHouse config value as "\n 2\n " (fixed in #113/#114). scripts/check-embedded-config.py guards that case.
+  line-length: disable
+  # values.yaml is rewritten by the tag-bump pipelines, which emit no `---` and indent sequences flush with the key.
+  document-start: disable
+  indentation:
+    spaces: 2
+    indent-sequences: whatever
+  # GitHub Actions' `on:` key is not a boolean.
+  truthy:
+    check-keys: false

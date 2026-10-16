@@ -11,12 +11,20 @@ spec:
   {{- if not .Values.duploAgent.hpa.enabled }}
   replicas: {{ .Values.duploAgent.replicaCount }}
   {{- end }}
+  # Never drop below the running replica count during a rolling update: surge a new pod,
+  # wait for it to become Ready, then terminate an old one (which drains its in-flight
+  # turns on SIGTERM). Matches slack-backend/teams-backend/xterm. Capacity/PVC caveats
+  # on the shared helper.
+  {{- include "duplo-ai-helpdesk.rolloutStrategy" (dict "root" $ "component" .Values.duploAgent) | nindent 2 }}
   selector:
     matchLabels:
       {{- include "duplo-ai-helpdesk.duploAgent.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       annotations:
+        {{- if .Values.duploAgent.apiAuth.enforce }}
+        checksum/agent-api-auth-token: {{ include "duplo-ai-helpdesk.agentApiAuthTokenChecksum" . }}
+        {{- end }}
         {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
         {{- with .Values.duploAgent.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -24,7 +32,9 @@ spec:
       labels:
         {{- include "duplo-ai-helpdesk.duploAgent.selectorLabels" . | nindent 8 }}
     spec:
-      terminationGracePeriodSeconds: {{ .Values.duploAgent.terminationGracePeriodSeconds }}
+      {{- /* Flag off: the agent's pre-feature grace period, hoisted to a value rather than
+             a magic literal (the backend omits the field instead — it never had one). */}}
+      terminationGracePeriodSeconds: {{ if .Values.gracefulDrain.enabled }}{{ .Values.duploAgent.terminationGracePeriodSeconds }}{{ else }}{{ int .Values.gracefulDrain.fallbackGracePeriodSeconds }}{{ end }}
       serviceAccountName: {{ include "duplo-ai-helpdesk.duploAgent.serviceAccountName" . }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -50,9 +60,40 @@ spec:
             {{- toYaml .Values.duploAgent.startupProbe | nindent 12 }}
           resources:
             {{- toYaml .Values.duploAgent.resources | nindent 12 }}
+          {{- if .Values.gracefulDrain.enabled }}
+          {{- include "duplo-ai-helpdesk.drainPreStop" .Values.duploAgent | nindent 10 }}
+          {{- end }}
           env:
+            {{- /* Two different hosts, deliberately.
+
+                   AGENT_CALLBACK_BASE_URL is what the agent hands to skills as DUPLO_HOST, so on an
+                   integrated install it has to be the portal — skills call Duplo APIs with the
+                   user's own duplo_token.
+
+                   The agentCallback goes somewhere else: once apiAuth.enforce hands the agent
+                   the secret, it goes straight to this release's backend Service, and to
+                   AGENT_CALLBACK_BASE_URL until then (the agent half picks this host only when
+                   it holds the secret — claude-code-generic-ai-agent#126). So before enforce is
+                   on, do not look for the callback at the backend Service; it is not there yet.
+                   Through the portal the request meets the frontdoor's auth adapter,
+                   which trades any bearer that is not a JWT at OAuth and 401s when OAuth does not
+                   recognise it — and the shared token minted in secret.yaml is not a JWT, so it
+                   would be rejected there before the backend's own check saw it. A 401 on a
+                   callback is a fail-closed deny, so that would break every approval and
+                   ask_human the moment apiAuth.enforce was set. In-cluster there is no auth layer
+                   in front of the secret. The agent sends the secret ONLY to this host; anything
+                   else falls back to the per-ticket duplo_token. */}}
             - name: AGENT_CALLBACK_BASE_URL
               value: {{ if not .Values.config.aiStudioIsMasterDisabled }}{{ .Values.config.duploMasterUrl | quote }}{{ else }}{{ .Values.config.authFrontendBaseUrl | quote }}{{ end }}
+            - name: AGENT_CALLBACK_INTERNAL_BASE_URL
+              value: {{ printf "http://%s-backend:%v" (include "duplo-ai-helpdesk.fullname" .) .Values.backend.service.port | quote }}
+            {{- if .Values.gracefulDrain.enabled }}
+            # Drain-budget arithmetic (DUPLOAI-225): bound uvicorn's graceful shutdown to
+            # (terminationGracePeriodSeconds - preStopSleepSeconds - 30s margin) so chart
+            # value changes can't silently exceed the pod's real drain budget.
+            - name: CCA_GRACEFUL_SHUTDOWN_TIMEOUT
+              value: {{ include "duplo-ai-helpdesk.drainBudget" (dict "component" .Values.duploAgent "kind" "shutdown") | quote }}
+            {{- end }}
             {{- if .Values.config.azureBaseUrl }}
             - name: AZURE_BASE_URL
               value: {{ .Values.config.azureBaseUrl | quote }}
@@ -89,6 +130,31 @@ spec:
                 secretKeyRef:
                   name: langfuse-secrets
                   key: agentApiKeySecret
+            {{- end }}
+            {{- if .Values.duploAgent.apiAuth.enforce }}
+            - name: CCA_API_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret | default (printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .)) }}
+                  key: CCA_API_AUTH_TOKEN
+            {{- /* The token being replaced, accepted INBOUND for the length of a rotation so the
+                   agent keeps taking the old value until every caller has rolled onto the new one.
+
+                   Injected unconditionally, and optional. It cannot be gated on
+                   secrets.agentApiAuthTokenPrevious: secretKeyRef.name already follows
+                   secrets.existingSecret, so on those installs the previous token lives in the
+                   operator's own Secret while a chart value they never set decided whether the
+                   agent read it -- leaving rotation reachable only by setting a dummy value, and
+                   a CreateContainerConfigError if their Secret lacked the key, which the
+                   enforce guard calls optional. Optional costs nothing on a chart-managed
+                   install, where secret.yaml always renders this key (empty when no rotation is
+                   in flight), and both sides read an empty value and an absent one alike. */}}
+            - name: CCA_API_AUTH_TOKEN_PREVIOUS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret | default (printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .)) }}
+                  key: CCA_API_AUTH_TOKEN_PREVIOUS
+                  optional: true
             {{- end }}
             {{- with .Values.duploAgent.extraEnv }}
             {{- toYaml . | nindent 12 }}
@@ -176,6 +242,10 @@ spec:
       {{- $nodeSelector := merge .Values.duploAgent.nodeSelector .Values.nodeSelector }}
       {{- with $nodeSelector }}
       nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.duploAgent.topologySpreadConstraints }}
+      topologySpreadConstraints:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- with .Values.duploAgent.affinity }}

@@ -67,12 +67,133 @@ jobs:
             --set backend.persistence.storageClass=standard \
             > /dev/null
 
+      # Default values leave gracefulDrain.enabled=false, so the preStop blocks, derived
+      # drain env, and both PDB documents are dead code to the render above — a syntax
+      # error inside those conditionals would merge green. Render the flag-on shape too,
+      # and assert the load-bearing facts rather than only parse success: a render that
+      # emitted a negative drain budget or dropped the grace period would otherwise pass.
+      - name: Helm template (gracefulDrain enabled)
+        run: |
+          set -euo pipefail
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set gracefulDrain.enabled=true \
+            --set backend.replicaCount=2 \
+            --set duploAgent.replicaCount=2 \
+            --set backend.podDisruptionBudget.enabled=true \
+            --set duploAgent.podDisruptionBudget.enabled=true \
+            --set backend.terminationGracePeriodSeconds=1000 \
+            --set backend.preStopSleepSeconds=20 \
+            --set duploAgent.terminationGracePeriodSeconds=1000 \
+            --set duploAgent.preStopSleepSeconds=20 \
+            --set 'backend.topologySpreadConstraints[0].maxSkew=1' \
+            --set 'backend.topologySpreadConstraints[0].topologyKey=kubernetes.io/hostname' \
+            --set 'backend.topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway' \
+            > /tmp/flag-on.yaml
+          # Inputs are PINNED above (grace 1000, preStop 20 — deliberately NOT the chart
+          # defaults), so these assert the derivation invariants, not values.yaml defaults:
+          #   progressDeadline = grace + 600; ShutdownTimeout = grace - preStop - 30;
+          #   MaxWait = grace - preStop - 70; preStop sleep = preStopSleepSeconds.
+          # A default retune in values.yaml cannot break or vacuously satisfy this step.
+          grep -q 'terminationGracePeriodSeconds: 1000' /tmp/flag-on.yaml
+          grep -q 'progressDeadlineSeconds: 1600' /tmp/flag-on.yaml
+          grep -q '"/bin/sh", "-c", "sleep 20"' /tmp/flag-on.yaml
+          grep -A1 'name: GracefulDrain__ShutdownTimeoutSeconds' /tmp/flag-on.yaml | grep -q 'value: "950"'
+          grep -A1 'name: GracefulDrain__MaxWaitSeconds' /tmp/flag-on.yaml | grep -q 'value: "910"'
+          grep -A1 'name: CCA_GRACEFUL_SHUTDOWN_TIMEOUT' /tmp/flag-on.yaml | grep -q 'value: "950"'
+          # Count only this chart's PDBs — the mongodb subchart renders its own.
+          test "$(grep -c '# Source: helpdesk/templates/pdb.yaml' /tmp/flag-on.yaml)" -eq 2
+          grep -q 'topologySpreadConstraints' /tmp/flag-on.yaml
+
+      # An undersized grace period must FAIL the render (validateRequired floor), not
+      # silently emit a zero/negative drain budget.
+      - name: Helm template (undersized grace period must fail)
+        run: |
+          set -euo pipefail
+          if helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set gracefulDrain.enabled=true \
+            --set backend.terminationGracePeriodSeconds=60 \
+            > /dev/null 2>/tmp/low-grace.err; then
+            echo "expected the low-grace render to fail, but it succeeded" >&2
+            exit 1
+          fi
+          grep -q 'must exceed' /tmp/low-grace.err
+
+      # duploAgent.terminationGracePeriodSeconds was a live knob before this feature, but with
+      # the flag off the pod renders gracefulDrain.fallbackGracePeriodSeconds instead. An upgrade
+      # carrying an old override must FAIL rather than silently shrink the agent's drain window;
+      # moving the value to the fallback is the prescribed fix and must render it.
+      - name: Helm template (ignored flag-off agent grace must fail)
+        run: |
+          set -euo pipefail
+          if helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set duploAgent.terminationGracePeriodSeconds=300 \
+            > /dev/null 2>/tmp/ignored-grace.err; then
+            echo "expected the flag-off agent grace override to fail, but it succeeded" >&2
+            exit 1
+          fi
+          grep -q 'is set but IGNORED while gracefulDrain.enabled=false' /tmp/ignored-grace.err
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set gracefulDrain.fallbackGracePeriodSeconds=300 \
+            > /tmp/flag-off-fallback.yaml
+          grep -q 'terminationGracePeriodSeconds: 300' /tmp/flag-off-fallback.yaml
+
+      # DUPLOAI-3676: Kubernetes merges a container's ports array on containerPort, so an upgrade that moves the
+      # port can leave the old entry behind, and two entries sharing a name are rejected. The frontend port name
+      # therefore carries its number, and both probes must reference that same name.
+      - name: Frontend container port name carries its number and the probes match
+        run: |
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --show-only templates/frontend/deployment.yaml > /tmp/frontend.yaml
+          port=$(yq '.spec.template.spec.containers[0].ports[0].containerPort' /tmp/frontend.yaml)
+          name=$(yq '.spec.template.spec.containers[0].ports[0].name' /tmp/frontend.yaml)
+          [ "$name" = "http-$port" ] || { echo "::error::frontend port is named '$name' but serves $port; expected http-$port"; exit 1; }
+          for probe in livenessProbe readinessProbe; do
+            got=$(yq ".spec.template.spec.containers[0].$probe.httpGet.port" /tmp/frontend.yaml)
+            [ "$got" = "$name" ] || { echo "::error::$probe targets '$got', not the container port name '$name'"; exit 1; }
+          done
+          echo "frontend port $name=$port, both probes target $name"
+
       # Bitnami mongo path (mongodb.enabled=true, mongodb.selfHosted.enabled=false)
       # is covered by the default `Helm template (values)` step above. This step
-      # covers the alternate path (mongodb.enabled=false, mongodb.selfHosted.enabled=true)
-      # so a nil-pointer or bad-indent regression in templates/mongodb/*.yaml is
-      # caught in CI instead of shipping green.
-      - name: Helm template (selfHosted mongo path)
+      # covers the self-hosted path with `hardened=false`, the escape hatch for a
+      # cluster that cannot schedule the amd64-only hardened image, so a nil-pointer
+      # or bad-indent regression in templates/mongodb/*.yaml is caught in CI.
+      - name: Helm template (selfHosted mongo path, multi-arch fallback)
+        run: |
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set mongodb.enabled=false \
+            --set mongodb.selfHosted.enabled=true \
+            --set mongodb.selfHosted.hardened=false \
+            --set mongodb.auth.rootUser=ci-placeholder-user \
+            --set mongodb.auth.rootPassword=ci-placeholder-password \
+            --show-only templates/mongodb/statefulset.yaml \
+            > /tmp/selfhosted-mongodb.yaml
+          for s in 'name: bootstrap' 'tcpSocket:' 'readOnlyRootFilesystem: true' 'image: "quay.io/duplocloud/mongodb:7.0.14"'; do
+            grep -q -- "$s" /tmp/selfhosted-mongodb.yaml || { echo "::error::self-hosted mongodb render lacks: $s"; exit 1; }
+          done
+          ! grep -q 'kubernetes.io/arch' /tmp/selfhosted-mongodb.yaml || { echo "::error::self-hosted mongodb render pins an architecture by default"; exit 1; }
+
+      # The default: the Docker Hardened Images tags and an amd64 node requirement, since those images are
+      # published for linux/amd64 only. This step sets no flag, so it fails if the default ever moves.
+      - name: Helm template (selfHosted mongo path, default)
         run: |
           helm template test . \
             -f ./values.yaml \
@@ -82,7 +203,11 @@ jobs:
             --set mongodb.selfHosted.enabled=true \
             --set mongodb.auth.rootUser=ci-placeholder-user \
             --set mongodb.auth.rootPassword=ci-placeholder-password \
-            > /dev/null
+            --show-only templates/mongodb/statefulset.yaml \
+            > /tmp/selfhosted-mongodb-hardened.yaml
+          for s in 'image: "quay.io/duplocloud/dhi-mongodb@sha256:ea2ce76965b9eccd83793d0ba9306eeef9ab2b2660cbf27fd2338b9a15b8ae4c"' 'image: "quay.io/duplocloud/dhi-mongodb@sha256:70ec8495bc60dc1cced1e769cc59aea4e2d02661ccb144b60152461fc66ece41"' 'key: kubernetes.io/arch' '- amd64' 'name: bootstrap' 'tcpSocket:'; do
+            grep -q -- "$s" /tmp/selfhosted-mongodb-hardened.yaml || { echo "::error::hardened self-hosted mongodb render lacks: $s"; exit 1; }
+          done
 
       # Guard: mongodb.enabled and mongodb.selfHosted.enabled must be mutually
       # exclusive. If this ever starts rendering successfully, the validate.yaml
@@ -196,6 +321,223 @@ jobs:
       # container silently reverting to the amd64-only Bitnami image) fails here instead of in a customer cluster.
       - name: Template assertions
         run: ./scripts/test-templates.sh
+
+      # The default CI render sets secrets.existingSecret, which skips secret.yaml
+      # entirely. These steps exercise the chart-managed Secret path instead.
+      - name: Helm template (agent API auth enforcing)
+        run: |
+          set -euo pipefail
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.jwtSharedSecret="ci-placeholder-jwt" \
+            --set backend.persistence.storageClass=standard \
+            --set duploAgent.apiAuth.enforce=true \
+            > "$RUNNER_TEMP/rendered.yaml"
+
+          BACKEND_TOKEN=$(yq eval-all \
+            'select(.kind == "Secret" and .metadata.name == "test-helpdesk-secrets") | .data.Agent__ApiAuthToken' \
+            "$RUNNER_TEMP/rendered.yaml" | grep -v '^null$' | head -1)
+          AGENT_TOKEN=$(yq eval-all \
+            'select(.kind == "Secret" and .metadata.name == "test-helpdesk-secrets") | .data.CCA_API_AUTH_TOKEN' \
+            "$RUNNER_TEMP/rendered.yaml" | grep -v '^null$' | head -1)
+
+          if [ -z "$BACKEND_TOKEN" ] || [ "$BACKEND_TOKEN" = "null" ]; then
+            echo "Error: Agent__ApiAuthToken missing from Secret; the token must always be minted"
+            exit 1
+          fi
+          if [ -z "$AGENT_TOKEN" ] || [ "$AGENT_TOKEN" = "null" ]; then
+            echo "Error: CCA_API_AUTH_TOKEN missing from Secret; the token must always be minted"
+            exit 1
+          fi
+          if [ "$BACKEND_TOKEN" != "$AGENT_TOKEN" ]; then
+            echo "Error: Agent__ApiAuthToken and CCA_API_AUTH_TOKEN differ; backend and agent would never authenticate"
+            exit 1
+          fi
+          echo "✓ Both token keys present and identical"
+
+      - name: Helm template (token minted by default, agent not enforcing)
+        run: |
+          set -euo pipefail
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.jwtSharedSecret="ci-placeholder-jwt" \
+            --set backend.persistence.storageClass=standard \
+            > "$RUNNER_TEMP/rendered-default.yaml"
+
+          # The token is minted unconditionally now: there is no configuration in which
+          # the pair is left unauthenticated because no secret exists.
+          # Anchored on the key: an unanchored grep also matches the *_PREVIOUS keys,
+          # which this Secret always renders, so it would pass even if the current
+          # token stopped being minted.
+          for key in Agent__ApiAuthToken CCA_API_AUTH_TOKEN; do
+            if ! grep -q "^  $key:" "$RUNNER_TEMP/rendered-default.yaml"; then
+              echo "Error: $key missing from the default render; the token must always be minted"
+              exit 1
+            fi
+          done
+
+          # ...but the agent must NOT receive it until enforce=true, so an upgrade never
+          # has the agent rejecting calls from backend pods that have not rolled yet.
+          if grep -q 'name: CCA_API_AUTH_TOKEN' "$RUNNER_TEMP/rendered-default.yaml"; then
+            echo "Error: agent env CCA_API_AUTH_TOKEN injected while enforce defaults to false"
+            exit 1
+          fi
+          echo "✓ Token always minted; agent env withheld until enforce=true"
+
+      - name: Verify an explicit secrets.agentApiAuthToken round-trips to both keys
+        run: |
+          set -euo pipefail
+          # An explicit token must reach BOTH keys with the SAME value: the backend reads
+          # Agent__ApiAuthToken and the agent reads CCA_API_AUTH_TOKEN, so a resolution
+          # that wrote only one, or minted separately per key, would 401 every call while
+          # rendering green.
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.jwtSharedSecret="ci-placeholder-jwt" \
+            --set backend.persistence.storageClass=standard \
+            --set secrets.agentApiAuthToken=foo \
+            > "$RUNNER_TEMP/rendered-explicit-token.yaml"
+
+          EXPECTED_TOKEN=$(printf '%s' 'foo' | base64 | tr -d '\n')
+          for key in Agent__ApiAuthToken CCA_API_AUTH_TOKEN; do
+            ACTUAL=$(yq eval \
+              "select(.kind == \"Secret\") | select(.data.$key != null) | .data.$key" \
+              "$RUNNER_TEMP/rendered-explicit-token.yaml" | grep -v '^$' | head -1)
+            if [ "$ACTUAL" != "$EXPECTED_TOKEN" ]; then
+              echo "Error: $key is '$ACTUAL', expected '$EXPECTED_TOKEN' (base64 of the explicit token)"
+              exit 1
+            fi
+          done
+          echo "✓ An explicit token round-trips identically to both keys"
+
+      - name: Verify rotation keys follow secrets.agentApiAuthTokenPrevious
+        run: |
+          set -euo pipefail
+          # Both sides accept the previous token INBOUND during a rotation, because backend and
+          # agent Deployments roll independently. The agent env must appear only while a
+          # rotation is actually in flight, so a normal upgrade carries no extra env.
+          helm template test ./ \
+            --set nfs-server.enabled=true \
+            --set duploAgent.apiAuth.enforce=true \
+            --set secrets.agentApiAuthTokenPrevious=rotating-old-value \
+            > "$RUNNER_TEMP/rendered-rotating.yaml"
+
+          # Assert the VALUES, not the key names: the Secret renders both *Previous keys
+          # unconditionally, empty by default, so a grep for the name alone passes even if
+          # the configured previous token stopped being passed through.
+          EXPECTED_PREVIOUS=$(printf '%s' 'rotating-old-value' | base64 | tr -d '\n')
+          for key in Agent__ApiAuthTokenPrevious CCA_API_AUTH_TOKEN_PREVIOUS; do
+            ACTUAL=$(yq eval \
+              "select(.kind == \"Secret\") | select(.data.$key != null) | .data.$key" \
+              "$RUNNER_TEMP/rendered-rotating.yaml" | grep -v '^$' | head -1)
+            if [ "$ACTUAL" != "$EXPECTED_PREVIOUS" ]; then
+              echo "Error: $key is '$ACTUAL', expected '$EXPECTED_PREVIOUS' (base64 of the configured previous token)"
+              exit 1
+            fi
+          done
+          if ! grep -q 'name: CCA_API_AUTH_TOKEN_PREVIOUS' "$RUNNER_TEMP/rendered-rotating.yaml"; then
+            echo "Error: agent env CCA_API_AUTH_TOKEN_PREVIOUS missing while a rotation is configured"
+            exit 1
+          fi
+
+          # The agent env is injected whether or not a rotation is in flight, and must be
+          # optional: secretKeyRef.name follows secrets.existingSecret, so gating it on a
+          # chart value left existingSecret installs unable to rotate without setting a dummy
+          # value, and in CreateContainerConfigError if their Secret lacked the key.
+          helm template test ./ \
+            --set nfs-server.enabled=true \
+            --set duploAgent.apiAuth.enforce=true \
+            > "$RUNNER_TEMP/rendered-enforce-only.yaml"
+
+          if ! grep -q 'name: CCA_API_AUTH_TOKEN_PREVIOUS' "$RUNNER_TEMP/rendered-enforce-only.yaml"; then
+            echo "Error: agent env CCA_API_AUTH_TOKEN_PREVIOUS missing with no rotation configured; existingSecret installs could not rotate"
+            exit 1
+          fi
+
+          OPTIONAL=$(yq eval \
+            'select(.kind == "Deployment") | .spec.template.spec.containers[].env[]
+             | select(.name == "CCA_API_AUTH_TOKEN_PREVIOUS") | .valueFrom.secretKeyRef.optional' \
+            "$RUNNER_TEMP/rendered-enforce-only.yaml" | grep -v '^null$' | head -1)
+          if [ "$OPTIONAL" != "true" ]; then
+            echo "Error: CCA_API_AUTH_TOKEN_PREVIOUS secretKeyRef.optional is '$OPTIONAL', expected 'true'; a missing key would hold agent pods in CreateContainerConfigError"
+            exit 1
+          fi
+          echo "✓ Rotation env always injected, and optional so a missing key cannot block startup"
+
+      - name: Verify the agent callback goes in-cluster, not through the portal
+        run: |
+          set -euo pipefail
+          # The shared token is not a JWT, so the portal frontdoor's auth adapter would trade it at
+          # OAuth and 401 before the backend's own check saw it — a fail-closed deny on every
+          # approval. DUPLO_HOST still has to be the portal, because skills call Duplo APIs with the
+          # user's own token, so the two must stay different values.
+          helm template test ./ \
+            --set nfs-server.enabled=true \
+            --set config.aiStudioIsMasterDisabled=false \
+            --set config.duploMasterUrl=https://portal.example.com \
+            > "$RUNNER_TEMP/rendered-integrated.yaml"
+
+          CALLBACK=$(yq eval-all \
+            'select(.kind == "Deployment") | .spec.template.spec.containers[].env[]
+             | select(.name == "AGENT_CALLBACK_INTERNAL_BASE_URL") | .value' \
+            "$RUNNER_TEMP/rendered-integrated.yaml" | grep -v '^null$' | head -1)
+          PORTAL=$(yq eval-all \
+            'select(.kind == "Deployment") | .spec.template.spec.containers[].env[]
+             | select(.name == "AGENT_CALLBACK_BASE_URL") | .value' \
+            "$RUNNER_TEMP/rendered-integrated.yaml" | grep -v '^null$' | head -1)
+
+          if [ -z "$CALLBACK" ]; then
+            echo "Error: AGENT_CALLBACK_INTERNAL_BASE_URL missing; the agent would send the shared token through the portal"
+            exit 1
+          fi
+          case "$CALLBACK" in
+            http://*-backend:*) ;;
+            *) echo "Error: AGENT_CALLBACK_INTERNAL_BASE_URL is '$CALLBACK', expected the in-cluster backend Service"; exit 1 ;;
+          esac
+          if [ "$CALLBACK" = "$PORTAL" ]; then
+            echo "Error: the callback host equals DUPLO_HOST ('$PORTAL'); the shared token would traverse the portal frontdoor"
+            exit 1
+          fi
+          echo "✓ Callback goes to $CALLBACK while DUPLO_HOST stays $PORTAL"
+
+      - name: Helm template (enforce with an external secret)
+        run: |
+          set -euo pipefail
+          # With secrets.existingSecret set the chart does not manage the Secret, so it
+          # cannot mint the token. The guard checks the live Secret for CCA_API_AUTH_TOKEN
+          # via lookup, which returns nothing under `helm template` (no cluster) -- so the
+          # render must SUCCEED here and leave the agent reading the key from the external
+          # secret. An install that is genuinely missing the key fails against the cluster,
+          # and adding the key makes the re-run pass; CI cannot exercise that half.
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-external-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set duploAgent.apiAuth.enforce=true \
+            > "$RUNNER_TEMP/rendered-external.yaml"
+
+          AGENT_REF=$(yq eval-all \
+            'select(.kind == "Deployment" and .metadata.name == "test-helpdesk-duplo-agent")
+             | .spec.template.spec.containers[].env[]
+             | select(.name == "CCA_API_AUTH_TOKEN") | .valueFrom.secretKeyRef.name' \
+            "$RUNNER_TEMP/rendered-external.yaml" | grep -v '^null$' | head -1)
+
+          if [ "$AGENT_REF" != "ci-external-secret" ]; then
+            echo "Error: agent CCA_API_AUTH_TOKEN should read from the external secret, got '${AGENT_REF:-<none>}'"
+            exit 1
+          fi
+          echo "✓ enforce with an external secret renders and reads the key from it"
+
+      # Also runs in yaml-lint.yml on PRs. Repeated here because this build gates dev-publish and release, which
+      # covers the pipeline commits that rewrite values.yaml without a PR.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Embedded config values
+        run: |
+          pip install --quiet pyyaml==6.0.2
+          python scripts/check-embedded-config.py values.yaml
 
       # Packaged here purely to measure it. The release and dev-publish jobs package their own artifact from a fresh
       # checkout, so this copy is discarded with the runner.
