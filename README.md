@@ -549,6 +549,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `config.storageLocation` | `""` | Bucket / container name for object storage |
 | `secrets.licensingToken` | `""` | **Required.** License token issued by DuploCloud. The backend refuses to start without a valid license (not applicable with `secrets.existingSecret`, which must then carry `Licensing__Token`) |
 | `secrets.jwtSharedSecret` | `""` | JWT signing secret. Auto-generated and persisted across upgrades if left empty (not applicable with `secrets.existingSecret`) |
+| `secrets.analyticsPairingAudience` | `""` | Pairing audience for the analytics endpoints (backend config key `Analytics:PairingAudience`, env `Analytics__PairingAudience`; collector env `HELPDESK_ANALYTICS_AUDIENCE`). Auto-generated once as `duplo-helpdesk-analytics:<namespace>:<32 random chars>` and reused on upgrade (the Secret is kept on uninstall). With `secrets.existingSecret` nothing is generated: add the `Analytics__PairingAudience` key to that Secret (install/upgrade fails if the Secret exists without it) |
 | `mongodb.auth.rootPassword` | `""` | **Required.** MongoDB root password |
 | `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
@@ -628,6 +629,8 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
 | `collector.enabled` | `false` | Enable analytics collector deployment + bootstrap ConfigMap |
 | `collector.controlPlaneUrl` | `https://controlplane.prod-apps.duplocloud.net/` | Control plane base URL used by collector |
+| `collector.product.auth.audience` | `""` | Leave empty. The collector's audience is the generated pairing audience (`HELPDESK_ANALYTICS_AUDIENCE`). The legacy uniform `AiHelpDeskV2-app` and empty are treated as unset; an explicit other value is used as the pairing audience for both the collector and the backend |
+| `analytics.deniedColumns` | `[Payload, AdditionalHeaders, QueryString]` | Columns of the `audit-http-requests` stream the backend never serves. Rendered into the backend ConfigMap as `Analytics__Streams__audit-http-requests__DeniedColumns__<n>` (config key `Analytics:Streams:audit-http-requests:DeniedColumns`, bound as a list by the .NET environment-variable provider). An override replaces the whole list; restart the backend to apply |
 | `collector.product.name` | `AiHelpdeskV2` | Product identifier included in collector bootstrap |
 | `collector.product.instance` | `""` | Required unique operator-provided instance per cloud environment and cloud identity |
 | `collector.product.features` | `[reporting]` | Feature list rendered into bootstrap config |
@@ -776,3 +779,7 @@ mongodbBackup:
   nodeSelector:
     kubernetes.io/arch: amd64
 ```
+
+### Analytics guard configuration
+
+The chart also renders `Analytics__Authority` (config key `Analytics:Authority`) into the backend ConfigMap: `collector.controlPlaneUrl` with trailing slashes removed. It is the JWT authority the analytics guard validates tokens against (JWKS at `/.well-known/jwks.json`).
