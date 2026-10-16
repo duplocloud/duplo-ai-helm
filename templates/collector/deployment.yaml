@@ -40,27 +40,24 @@ spec:
             items:
               - key: bootstrap.yaml
                 path: bootstrap.yaml
+      {{- if and .Values.collector.initContainer.enabled (include "duplo-ai-helpdesk.mongoInCluster" .) }}
       initContainers:
-        {{- if .Values.collector.initContainer.enabled }}
         - name: wait-for-mongodb
-          image: "{{ .Values.collector.initContainer.image.repository }}:{{ .Values.collector.initContainer.image.tag }}"
-          imagePullPolicy: {{ .Values.collector.initContainer.image.pullPolicy }}
-          env:
-            - name: HELPDESK_MONGO_CONNECTION_STRING
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "duplo-ai-helpdesk.secretName" . }}
-                  key: MongoDB__ConnectionString
+          image: {{ include "duplo-ai-helpdesk.imageRef" .Values.busyboxImage | quote }}
+          imagePullPolicy: {{ .Values.busyboxImage.pullPolicy }}
+          securityContext:
+            {{- include "duplo-ai-helpdesk.helperSecurityContext" . | nindent 12 }}
+          # busybox's nc has no -z; -e runs `true` once connected, so the exit code is the connect result. An external
+          # MongoDB gets no wait: the driver retries and Kubernetes restarts the pod.
           command:
             - sh
             - -c
             - |
-              set -e
               attempt=1
               max_attempts={{ .Values.collector.initContainer.maxAttempts }}
               while [ $attempt -le $max_attempts ]; do
                 echo "Checking MongoDB readiness (attempt $attempt/$max_attempts)..."
-                if mongosh "$HELPDESK_MONGO_CONNECTION_STRING" --eval "db.adminCommand('ping')" --quiet 2>/dev/null; then
+                if nc -w 5 {{ include "duplo-ai-helpdesk.mongoServiceHost" . }} 27017 -e true; then
                   echo "MongoDB is ready!"
                   exit 0
                 fi
@@ -73,7 +70,7 @@ spec:
               exit 1
           resources:
             {{- toYaml .Values.collector.initContainer.resources | nindent 12 }}
-        {{- end }}
+      {{- end }}
       containers:
         - name: collector
           securityContext:

@@ -3,6 +3,11 @@ fullnameOverride: ''
 imagePullSecrets: []
 global:
   nodeSelector: {}
+busyboxImage:
+  repository: quay.io/duplocloud/dhi-busybox
+  tag: 1-debian13
+  digest: ''
+  pullPolicy: IfNotPresent
 nodeSelector: {}
 tolerations: &id001
 - key: dedicated
@@ -91,6 +96,14 @@ backend:
   tolerations: []
   affinity: {}
   extraEnv: []
+  waitForMongo:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        cpu: 100m
+        memory: 32Mi
   persistence:
     enabled: true
     existingClaim: ''
@@ -972,10 +985,6 @@ collector:
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
-    image:
-      repository: mongo
-      tag: 8.3.13
-      pullPolicy: IfNotPresent
     maxAttempts: 30
     retryDelaySeconds: 10
     resources: {}
@@ -1024,8 +1033,9 @@ bedrockSubscription:
   - anthropic.claude-sonnet-4-20250514-v1:0
   - anthropic.claude-3-5-sonnet-20240620-v1:0
   image:
-    repository: amazon/aws-cli
-    tag: latest
+    repository: quay.io/duplocloud/dhi-awscli
+    tag: 2-debian13
+    digest: ''
     pullPolicy: IfNotPresent
   serviceAccount:
     create: true

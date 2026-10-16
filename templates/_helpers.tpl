@@ -213,6 +213,34 @@ whichever provider is enabled; empty when running against external MongoDB.
 {{- end }}
 
 {{/*
+Image reference from a values map with repository, tag and an optional digest; the digest wins when set.
+*/}}
+{{- define "duplo-ai-helpdesk.imageRef" -}}
+{{- if .digest -}}
+{{- printf "%s@%s" .repository .digest -}}
+{{- else -}}
+{{- printf "%s:%s" .repository (toString .tag) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Container securityContext for the busybox helper containers (the mongo waits, the Bedrock job's shell copy) and the
+Bedrock job itself: nonroot, read-only root, nothing to escalate to.
+*/}}
+{{- define "duplo-ai-helpdesk.helperSecurityContext" -}}
+runAsNonRoot: true
+runAsUser: 65532
+runAsGroup: 65532
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop:
+    - ALL
+seccompProfile:
+  type: RuntimeDefault
+{{- end }}
+
+{{/*
 Whether any in-cluster MongoDB provider is enabled. Use this to gate wait-for-mongo
 init containers, backup jobs, and any other template that only makes sense when
 we're running mongod inside the cluster (as opposed to pointing at external Atlas).
