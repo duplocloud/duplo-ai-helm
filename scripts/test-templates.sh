@@ -740,6 +740,10 @@ assert_contains "collector wait follows the self-hosted Service" "if nc -w 5 tes
 
 render collector-external "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" --set mongodb.enabled=false
 assert_not_uses "no collector wait for an external MongoDB" "$BUSYBOX_IMAGE_DEFAULT" collector-external
+assert_count "no empty initContainers key for an external MongoDB" "initContainers:" 0 collector-external
+
+render collector-nowait "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" --set collector.initContainer.enabled=false
+assert_count "no empty initContainers key with collector.initContainer.enabled=false" "initContainers:" 0 collector-nowait
 
 render bedrock-default "$BEDROCK_JOB"
 assert_images "Bedrock job runs on the hardened AWS CLI and busybox" \

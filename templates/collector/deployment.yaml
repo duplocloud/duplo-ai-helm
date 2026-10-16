@@ -40,8 +40,8 @@ spec:
             items:
               - key: bootstrap.yaml
                 path: bootstrap.yaml
+      {{- if and .Values.collector.initContainer.enabled (include "duplo-ai-helpdesk.mongoInCluster" .) }}
       initContainers:
-        {{- if and .Values.collector.initContainer.enabled (include "duplo-ai-helpdesk.mongoInCluster" .) }}
         - name: wait-for-mongodb
           image: {{ include "duplo-ai-helpdesk.imageRef" .Values.busyboxImage | quote }}
           imagePullPolicy: {{ .Values.busyboxImage.pullPolicy }}
@@ -70,7 +70,7 @@ spec:
               exit 1
           resources:
             {{- toYaml .Values.collector.initContainer.resources | nindent 12 }}
-        {{- end }}
+      {{- end }}
       containers:
         - name: collector
           securityContext:
