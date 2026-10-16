@@ -1,0 +1,41 @@
+{{- /*
+PodDisruptionBudgets for the two long-lived agent services. The hook-based drain
+was removed in favour of the apps draining themselves on SIGTERM (see
+terminationGracePeriodSeconds + the backend GracefulDrainService / the agent's
+uvicorn graceful shutdown). A PDB is the piece the app-side drain can't provide on
+its own: it bounds how many pods a *voluntary* disruption (node drain, spot reclaim)
+may evict at once, so those paths — not just `helm upgrade` — can't tear down several
+mid-turn pods simultaneously. Note it does NOT cover HPA scale-in: that lowers
+spec.replicas and the ReplicaSet controller deletes pods directly, bypassing the
+eviction API and therefore the PDB.
+
+Both PDBs are disabled by default and only meaningful at replicaCount >= 2 — at a
+single replica disruptionsAllowed is 1, so the sole pod is always evictable (and
+minAvailable: 1 would instead deadlock a node drain). maxUnavailable is used rather
+than minAvailable so a >=2-replica service keeps making progress under drain.
+
+One range body so a spec change (e.g. unhealthyPodEvictionPolicy) cannot be applied
+to one component and missed on the other. maxUnavailable is validated >= 1 in
+duplo-ai-helpdesk.validateRequired: 0 would block ALL evictions (deadlocking node
+drains against the 1800s grace) and nil renders a PDB the API server rejects.
+*/ -}}
+{{- range $spec := tuple
+      (dict "name" "backend"     "values" .Values.backend    "selector" "duplo-ai-helpdesk.backend.selectorLabels"    "gated" true)
+      (dict "name" "duplo-agent" "values" .Values.duploAgent "selector" "duplo-ai-helpdesk.duploAgent.selectorLabels" "gated" $.Values.duploAgent.enabled) }}
+{{- if and $spec.gated $spec.values.podDisruptionBudget.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" $ }}-{{ $spec.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $spec.name }}
+spec:
+  maxUnavailable: {{ int $spec.values.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include $spec.selector $ | nindent 6 }}
+{{- end }}
+{{- end }}

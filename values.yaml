@@ -1,7 +1,7 @@
 nameOverride: ''
 fullnameOverride: ''
 imagePullSecrets: []
-nodeSelector: {}
+nodeSelector: &id002 {}
 tolerations: &id001
 - key: dedicated
   operator: Equal
@@ -11,12 +11,30 @@ build:
   ref: ''
   sha: ''
   tag: ''
+gracefulDrain:
+  enabled: false
+  fallbackGracePeriodSeconds: 120
 backend:
   image:
     repository: quay.io/duplocloud/backend
     tag: dev-1.0.6-2bc81540
     pullPolicy: IfNotPresent
+  initContainer:
+    enabled: true
+    image:
+      repository: mongo
+      tag: 8.3.4
+      pullPolicy: IfNotPresent
+    maxAttempts: 30
+    retryDelaySeconds: 10
+    resources: {}
   replicaCount: 1
+  terminationGracePeriodSeconds: 1800
+  preStopSleepSeconds: 30
+  podDisruptionBudget:
+    enabled: false
+    maxUnavailable: 1
+  topologySpreadConstraints: []
   service:
     type: ClusterIP
     port: 60021
@@ -264,12 +282,12 @@ clickhouse:
   global:
     security:
       allowInsecureImages: true
-  enabled: false
   image:
     registry: quay.io
     repository: duplocloud/langfuse-clickhouse
-  nodeSelector: {}
+  enabled: false
   tolerations: *id001
+  nodeSelector: *id002
   resourcesPreset: medium
   shards: 1
   replicaCount: 1
@@ -278,6 +296,8 @@ clickhouse:
   auth:
     username: audit
     password: ''
+    existingSecret: '{{ .Release.Name }}-clickhouse-auth'
+    existingSecretKey: admin-password
   startdbScripts:
     01-create-audit-database.sh: '#!/bin/bash
 
@@ -291,11 +311,32 @@ clickhouse:
       --query "CREATE DATABASE IF NOT EXISTS langfuse"
 
       '
+  configdFiles:
+    low-memory.xml: "<clickhouse>\n  <mark_cache_size>67108864</mark_cache_size>\n\
+      \  <uncompressed_cache_size>0</uncompressed_cache_size>\n  <background_pool_size>2</background_pool_size>\n\
+      \  <merge_tree>\n    <number_of_free_entries_in_pool_to_execute_mutation>2</number_of_free_entries_in_pool_to_execute_mutation>\n\
+      \    <number_of_free_entries_in_pool_to_lower_max_size_of_merge>2</number_of_free_entries_in_pool_to_lower_max_size_of_merge>\n\
+      \    <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>2</number_of_free_entries_in_pool_to_execute_optimize_entire_partition>\n\
+      \  </merge_tree>\n  <query_log remove=\"1\"/>\n  <query_thread_log remove=\"\
+      1\"/>\n  <query_views_log remove=\"1\"/>\n  <trace_log remove=\"1\"/>\n  <metric_log\
+      \ remove=\"1\"/>\n  <asynchronous_metric_log remove=\"1\"/>\n  <part_log remove=\"\
+      1\"/>\n  <processors_profile_log remove=\"1\"/>\n  <text_log remove=\"1\"/>\n\
+      \  <error_log remove=\"1\"/>\n  <latency_log remove=\"1\"/>\n  <query_metric_log\
+      \ remove=\"1\"/>\n</clickhouse>\n"
+  usersdFiles:
+    low-memory.xml: "<clickhouse>\n  <profiles>\n    <default>\n      <max_threads>1</max_threads>\n\
+      \      <max_memory_usage>536870912</max_memory_usage>\n      <max_bytes_before_external_sort>268435456</max_bytes_before_external_sort>\n\
+      \      <max_bytes_before_external_group_by>268435456</max_bytes_before_external_group_by>\n\
+      \    </default>\n  </profiles>\n</clickhouse>\n"
   persistence:
     enabled: true
     size: 20Gi
     storageClass: ''
     existingClaim: ''
+externalClickhouse:
+  connectionUrl: ''
+  existingSecret: ''
+  existingSecretKey: Audit__ClickHouse__ConnectionString
 xterm:
   enabled: true
   hostname: ''
@@ -414,7 +455,7 @@ langfuse-stack:
     clusterEnabled: false
     auth:
       username: audit
-      existingSecret: helpdesk-clickhouse
+      existingSecret: helpdesk-clickhouse-auth
       existingSecretKey: admin-password
   redis:
     deploy: true
@@ -582,7 +623,12 @@ duploAgent:
     tag: dev-0.1.2-934db6f
     pullPolicy: IfNotPresent
   replicaCount: 1
-  terminationGracePeriodSeconds: 120
+  terminationGracePeriodSeconds: 1800
+  preStopSleepSeconds: 30
+  podDisruptionBudget:
+    enabled: false
+    maxUnavailable: 1
+  topologySpreadConstraints: []
   hpa:
     enabled: false
     minReplicas: 1
@@ -691,7 +737,7 @@ duploAgent:
   tolerations: []
   affinity: {}
 slackBackend:
-  enabled: true
+  enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
     tag: dev-0.1.5-06dd3ea
@@ -928,7 +974,13 @@ collector:
     name: ''
     irsaRoleArn: ''
     annotations: {}
-  resources: {}
+  resources:
+    requests:
+      cpu: 10m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
   extraEnv: []
   podAnnotations: {}
   podSecurityContext: {}
