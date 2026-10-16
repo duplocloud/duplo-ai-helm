@@ -38,3 +38,10 @@ data:
   {{- if $langfuseProjectId }}
   Langfuse__ClickHouse__ProjectId: {{ $langfuseProjectId | quote }}
   {{- end }}
+  # Analytics guard. Authority = the control plane base URL (collector.controlPlaneUrl, no trailing slash).
+  # The pairing audience itself is in the Secret (Analytics__PairingAudience).
+  Analytics__Authority: {{ include "duplo-ai-helpdesk.analyticsAuthority" . | quote }}
+  {{- /* One indexed key per column: the .NET environment-variable provider binds Name__0, Name__1 ... into a list. */}}
+  {{- range $i, $col := .Values.analytics.deniedColumns }}
+  Analytics__Streams__audit-http-requests__DeniedColumns__{{ $i }}: {{ $col | quote }}
+  {{- end }}

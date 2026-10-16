@@ -175,6 +175,9 @@ secrets:
   clickHouseConnectionString: ''
   langfuseClickHouseConnectionString: ''
   jwtSharedSecret: ''
+  # Pairing audience for the analytics endpoints. Generated and persisted if empty
+  # (duplo-helpdesk-analytics:<namespace>:<32 random chars>). Not applicable with secrets.existingSecret.
+  analyticsPairingAudience: ''
   encryptionMasterKey: ''
   googleClientId: ''
   googleClientSecret: ''
@@ -194,6 +197,14 @@ secrets:
   licensingToken: ''
   azureClientId: ''
   azureApiKey: ''
+analytics:
+  # Columns of the audit-http-requests stream the backend never serves, whatever the manifest asks for.
+  # Rendered as Analytics__Streams__audit-http-requests__DeniedColumns__<n> (backend key
+  # Analytics:Streams:audit-http-requests:DeniedColumns). Helm replaces lists wholesale: an override is the full list.
+  deniedColumns:
+  - Payload
+  - AdditionalHeaders
+  - QueryString
 nfs-server:
   enabled: false
   storageClass:
@@ -950,7 +961,10 @@ collector:
     instance: ''
     auth:
       mode: duplo_jwt
-      audience: AiHelpDeskV2-app
+      # Leave empty: the pairing audience is generated into the Secret (key Analytics__PairingAudience) and
+      # delivered to the collector as HELPDESK_ANALYTICS_AUDIENCE. The legacy AiHelpDeskV2-app counts as unset.
+      # An explicit non-legacy value is used as the pairing audience (both sides read it from the Secret).
+      audience: ''
     features:
     - reporting
     - billing
