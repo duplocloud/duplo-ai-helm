@@ -564,7 +564,7 @@ Fail at render time instead. */}}
        unreachable from everything that depends on it, Langfuse or not. This
        is the exact incident class the check above was written after. */}}
 {{- if and .Values.clickhouse.enabled (not (empty .Values.nodeSelector)) (empty .Values.global.nodeSelector) (not (include "duplo-ai-helpdesk.isNodeSelectorMap" .Values.clickhouse.nodeSelector)) }}
-{{- fail (printf "The tenant-pinned .Values.nodeSelector (%v) does not reach the ClickHouse sub-chart, so the pod can schedule onto a different tenant's network-isolated nodes, where Audit Logs search -- and Langfuse's trace store, when enabled -- cannot reach it. Set global.nodeSelector to the same value instead -- every pod in this chart, sub-charts included, inherits it:\nglobal:\n  nodeSelector:%s" .Values.nodeSelector (toYaml .Values.nodeSelector | nindent 4)) }}
+{{- fail (printf "clickhouse.nodeSelector must be set to match the tenant-pinned .Values.nodeSelector (%v) used elsewhere in this chart. The ClickHouse sub-chart cannot read the top-level nodeSelector, so the pod can schedule onto a different tenant's network-isolated nodes, where Audit Logs search -- and Langfuse's trace store, when enabled -- cannot reach it. Set global.nodeSelector to the same value instead -- every pod in this chart, sub-charts included, inherits it:\nglobal:\n  nodeSelector:%s" .Values.nodeSelector (toYaml .Values.nodeSelector | nindent 4)) }}
 {{- end }}
 {{- end }}
 
