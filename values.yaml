@@ -689,6 +689,16 @@ duploAgent:
   # and crash-looped. Confirmed against an EFS-backed PVC; the same pod with only the efs volume
   # removed ran 2/2. Every install keeps /data on NFS or EFS, so the old shape broke all of them.
   #
+  # MUTUALLY EXCLUSIVE with duploAgent.dind.enabled, and the template refuses the pair rather than
+  # rendering it. The sandbox runs every Bash command in an EMPTY network namespace, so 127.0.0.1
+  # inside it is the sandbox's own loopback with nothing listening, and the Docker client never
+  # routes a loopback address through the sandbox's HTTP proxy — so DOCKER_HOST=tcp://127.0.0.1:<port>
+  # resolves to nothing and every `docker` call from Bash fails with
+  #   Cannot connect to the Docker daemon at tcp://127.0.0.1:2375
+  # dind defaults to ENABLED, so without the guard the two combine by default and docker breaks
+  # partway through a ticket, reading as a broken agent rather than a configuration conflict. Set
+  # dind.enabled=false to enable this, or leave this off to keep docker.
+  #
   # Two preconditions remain:
   #
   #  1. SYS_ADMIN and NET_ADMIN on the agent container (already in securityContext above) — the

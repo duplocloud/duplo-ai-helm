@@ -650,8 +650,8 @@ Requirements and caveats:
 ### Network egress allowlist
 
 `duploAgent.networkEgress.enabled=true` bounds where the agent's shell commands may connect, using
-Claude Code's own sandbox for the **network only** — the agent's bwrap wrapper keeps the filesystem
-and tenant boundary, one owner per concern. It is the deterministic complement to the agent's
+Claude Code's own sandbox, which on the Bash path also takes over the filesystem and tenant boundary
+from the agent's bwrap wrapper. It is the deterministic complement to the agent's
 auto-mode classifier: that one reasons about what a command *means*, this one about where it can
 actually reach, so an exfiltration phrased convincingly enough still has nowhere to send anything.
 
@@ -663,7 +663,7 @@ scope may turn one off, never on).
 
 Whether the sandbox runs at all is **this chart's decision, not the settings page's**. The agent
 lets the broadest layer that states `enabled` decide, and `networkEgress.enabled` here always
-states it, so an admin cannot switch the boundary off from Admin → Agent Settings — that would
+states it, so an admin cannot switch the boundary off from Admin → Agent Policies — that would
 remove it rather than narrow it, and workspace settings are writable on a delegable grant rather
 than by platform admins alone. They cannot switch it on either: enabling needs an agent image that
 carries `socat` and the native filesystem sandbox, which no UI toggle can arrange, and the agent
@@ -678,6 +678,16 @@ Requirements and caveats:
   binds `/proc` instead of mounting a fresh procfs the masked `/proc` would refuse. Dropping the
   nested bwrap alone was **not** sufficient — that was measured — the flag is the part that
   replaces `procMount`. Verified end to end against a masked `/proc`.
+- **Mutually exclusive with `duploAgent.dind.enabled`, and the render refuses the pair.** The
+  sandbox runs every Bash command in an *empty network namespace*, so `127.0.0.1` inside it is the
+  sandbox's own loopback with nothing listening, and the Docker client never routes a loopback
+  address through the sandbox's HTTP proxy. `DOCKER_HOST=tcp://127.0.0.1:<port>` therefore resolves
+  to nothing and every `docker` call from Bash fails with `Cannot connect to the Docker daemon`.
+  Measured: a listener on the pod's own `127.0.0.1:2375` answers from the pod and is unreachable
+  from inside the namespace, which shows no interfaces at all. Since `dind.enabled` defaults to
+  **true**, the two would otherwise combine by default and docker would break partway through a
+  ticket, reading as a broken agent rather than a configuration conflict — so set
+  `duploAgent.dind.enabled=false` to enable egress, or leave egress off to keep docker.
 - **Seccomp must permit `pivot_root`, and `duploAgent.podSecurityContext` is empty on purpose.**
   Kubernetes defaults to an Unconfined seccomp profile, which allows it. Do **not** copy the
   backend's `seccompProfile: type: RuntimeDefault` onto the agent pod: that blocks `pivot_root`,
