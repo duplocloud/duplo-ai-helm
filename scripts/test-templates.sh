@@ -178,11 +178,33 @@ fi
 if out="$(helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LANGFUSE[@]}" \
   --set nodeSelector.tenantname=duploservices-t1 2>&1)"; then
   fail "top-level-only nodeSelector fails the render" "render succeeded"
-elif grep -q "Set global.nodeSelector to the same value instead" <<<"$out"; then
+elif grep -q "Set global.nodeSelector to include the same keys instead" <<<"$out"; then
   pass "top-level-only nodeSelector fails the render and points at global.nodeSelector"
 else
   fail "top-level-only nodeSelector fails the render and points at global.nodeSelector" \
     "unexpected error: $(grep -v coalesce <<<"$out" | head -1)"
+fi
+
+# A non-empty global.nodeSelector that lacks a top-level key would pin this chart's own pods
+# to the tenant but leave every sub-chart free -- the guard must still fire.
+if out="$(helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LANGFUSE[@]}" \
+  --set nodeSelector.tenantname=duploservices-t1 --set global.nodeSelector.os=linux 2>&1)"; then
+  fail "global.nodeSelector missing a top-level key fails the render" "render succeeded"
+elif grep -q "Set global.nodeSelector to include the same keys instead" <<<"$out"; then
+  pass "global.nodeSelector missing a top-level key fails the render"
+else
+  fail "global.nodeSelector missing a top-level key fails the render" \
+    "unexpected error: $(grep -v coalesce <<<"$out" | head -1)"
+fi
+
+render_all pinned-both --set nodeSelector.tenantname=duploservices-t1 \
+  --set global.nodeSelector.tenantname=duploservices-t1
+pinned="$(grep -c "$TENANT_SELECTOR" "$RENDER_DIR/pinned-both.yaml" || true)"
+if [ "$pinned" = "$workloads" ]; then
+  pass "top-level and global carrying the same keys renders every workload pinned"
+else
+  fail "top-level and global carrying the same keys renders every workload pinned" \
+    "workloads: $workloads" "pinned:    $pinned"
 fi
 
 if [ "$failures" -ne 0 ]; then

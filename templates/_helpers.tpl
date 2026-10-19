@@ -518,26 +518,33 @@ Fail at render time instead. */}}
        defaults (it can't know the tenant name). Sub-charts cannot read the
        parent's .Values.nodeSelector, only .Values.global, so the bundled
        langfuse-stack dependency (langfuse web/worker, and its own Bitnami
-       subcharts postgresql, redis, s3) inherits global.nodeSelector only:
-       the Bitnami nodeSelector defaults in values.yaml are tpl strings that
-       render it, and the langfuse fork (1.5.38-duplocloud.2) falls back to it.
+       subcharts postgresql, redis, s3) inherits global.nodeSelector only.
+       The wiring lives in two places: values.yaml sets tpl-string defaults
+       that render it for clickhouse and mongodb, and the langfuse fork
+       (1.5.38-duplocloud.2) falls back to it in web/worker and carries the
+       same tpl-string defaults inside its bundled postgresql, valkey (redis)
+       and minio (s3) values.yaml. A langfuse chart bump that drops either
+       silently un-pins those pods.
        On a shared multi-tenant cluster a pod that inherits nothing can land
        on a DIFFERENT tenant's nodes -- and DuploCloud network-isolates
        tenants from each other, so those pods then can't reach cluster DNS or
        their own dependencies. This has broken a real deployment
        (CrashLoopBackOff with no obvious cause). Fail loudly at render time
        instead.
-       Only checked when the release is pinned through the top-level
-       nodeSelector alone: with global.nodeSelector set every sub-chart
-       inherits it, and with neither set the release isn't tenant-pinned in
-       the first place (e.g. a single-tenant cluster), so the isolation risk
-       described above does not apply. An explicit non-empty map on a
+       Only checked when the top-level nodeSelector pins something that
+       global.nodeSelector does not: if global carries every top-level key and
+       value, every sub-chart inherits the same pinning, and with no top-level
+       nodeSelector the release isn't tenant-pinned in the first place (e.g. a
+       single-tenant cluster), so the isolation risk described above does not
+       apply. A global.nodeSelector that merely is non-empty is not enough --
+       e.g. global {kubernetes.io/os: linux} with a top-level tenantname would
+       pin the parent's pods to the tenant and leave every sub-chart free. An explicit non-empty map on a
        sub-chart key (the pre-global way of pinning) still satisfies it.
        Langfuse's ClickHouse is the shared top-level instance, not a
        langfuse-stack subchart, so it is covered by the separate check on
        clickhouse.nodeSelector below -- which runs whenever clickhouse.enabled,
        with or without Langfuse. */}}
-{{- if and (not (empty .Values.nodeSelector)) (empty .Values.global.nodeSelector) }}
+{{- if and (not (empty .Values.nodeSelector)) (not (include "duplo-ai-helpdesk.globalCoversNodeSelector" .)) }}
 {{- $missingNodeSelectors := list }}
 {{- if empty $langfuse.langfuse.nodeSelector }}
 {{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.langfuse.nodeSelector" }}
@@ -552,7 +559,7 @@ Fail at render time instead. */}}
 {{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.s3.nodeSelector" }}
 {{- end }}
 {{- if $missingNodeSelectors }}
-{{- fail (printf "The tenant-pinned .Values.nodeSelector (%v) does not reach sub-charts, so these keys inherit nothing and their pods can schedule onto a different tenant's nodes and lose connectivity to their own dependencies: %s. Set global.nodeSelector to the same value instead -- every pod in this chart, sub-charts included, inherits it:\nglobal:\n  nodeSelector:%s" .Values.nodeSelector (join ", " $missingNodeSelectors) (toYaml .Values.nodeSelector | nindent 4)) }}
+{{- fail (printf "The tenant-pinned .Values.nodeSelector (%v) does not reach sub-charts, so these keys inherit nothing and their pods can schedule onto a different tenant's nodes and lose connectivity to their own dependencies: %s. Set global.nodeSelector to include the same keys instead -- every pod in this chart, sub-charts included, inherits it:\nglobal:\n  nodeSelector:%s" .Values.nodeSelector (join ", " $missingNodeSelectors) (include "duplo-ai-helpdesk.suggestedGlobalNodeSelector" . | nindent 4)) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -563,8 +570,8 @@ Fail at render time instead. */}}
        ClickHouse floats onto another tenant's network-isolated nodes is
        unreachable from everything that depends on it, Langfuse or not. This
        is the exact incident class the check above was written after. */}}
-{{- if and .Values.clickhouse.enabled (not (empty .Values.nodeSelector)) (empty .Values.global.nodeSelector) (not (include "duplo-ai-helpdesk.isNodeSelectorMap" .Values.clickhouse.nodeSelector)) }}
-{{- fail (printf "clickhouse.nodeSelector must be set to match the tenant-pinned .Values.nodeSelector (%v) used elsewhere in this chart. The ClickHouse sub-chart cannot read the top-level nodeSelector, so the pod can schedule onto a different tenant's network-isolated nodes, where Audit Logs search -- and Langfuse's trace store, when enabled -- cannot reach it. Set global.nodeSelector to the same value instead -- every pod in this chart, sub-charts included, inherits it:\nglobal:\n  nodeSelector:%s" .Values.nodeSelector (toYaml .Values.nodeSelector | nindent 4)) }}
+{{- if and .Values.clickhouse.enabled (not (empty .Values.nodeSelector)) (not (include "duplo-ai-helpdesk.globalCoversNodeSelector" .)) (not (include "duplo-ai-helpdesk.isNodeSelectorMap" .Values.clickhouse.nodeSelector)) }}
+{{- fail (printf "clickhouse.nodeSelector must be set to match the tenant-pinned .Values.nodeSelector (%v) used elsewhere in this chart. The ClickHouse sub-chart cannot read the top-level nodeSelector, so the pod can schedule onto a different tenant's network-isolated nodes, where Audit Logs search -- and Langfuse's trace store, when enabled -- cannot reach it. Set global.nodeSelector to include the same keys instead -- every pod in this chart, sub-charts included, inherits it:\nglobal:\n  nodeSelector:%s" .Values.nodeSelector (include "duplo-ai-helpdesk.suggestedGlobalNodeSelector" . | nindent 4)) }}
 {{- end }}
 {{- end }}
 
@@ -575,6 +582,30 @@ which pins nothing while global.nodeSelector is empty.
 */}}
 {{- define "duplo-ai-helpdesk.isNodeSelectorMap" -}}
 {{- if and (kindIs "map" .) (not (empty .)) }}true{{- end }}
+{{- end }}
+
+{{/*
+Returns "true" when global.nodeSelector carries every key of the top-level
+nodeSelector with the same value, i.e. sub-charts inherit the same pinning as
+this chart's own pods. Takes the root context.
+*/}}
+{{- define "duplo-ai-helpdesk.globalCoversNodeSelector" -}}
+{{- $global := default (dict) .Values.global.nodeSelector }}
+{{- $covered := true }}
+{{- range $key, $value := .Values.nodeSelector }}
+{{- if or (not (hasKey $global $key)) (ne (toString (get $global $key)) (toString $value)) }}
+{{- $covered = false }}
+{{- end }}
+{{- end }}
+{{- if $covered }}true{{- end }}
+{{- end }}
+
+{{/*
+The global.nodeSelector the guards suggest: the existing global keys with the
+top-level nodeSelector merged over them. Takes the root context.
+*/}}
+{{- define "duplo-ai-helpdesk.suggestedGlobalNodeSelector" -}}
+{{- mergeOverwrite (deepCopy (default (dict) .Values.global.nodeSelector)) .Values.nodeSelector | toYaml }}
 {{- end }}
 
 {{/*

@@ -32,9 +32,13 @@ dependencies:
   # the parent chart's shared ClickHouse instance instead. 1.5.38-duplocloud.1
   # is that same upstream release with only the dead clickhouse dependency
   # removed from its Chart.yaml; nothing else changed. See PR #58 review
-  # finding I6. 1.5.38-duplocloud.2 additionally makes the web and worker
-  # Deployments fall back to .Values.global.nodeSelector, so they inherit the
-  # tenant pinning like every other pod in this chart (DUPLOAI-4477). Chart name in Chart.yaml is unchanged ("langfuse"), so it
+  # finding I6. 1.5.38-duplocloud.2 additionally inherits
+  # .Values.global.nodeSelector (DUPLOAI-4477): the web and worker Deployments
+  # fall back to it, and the bundled postgresql, valkey and minio values.yaml
+  # default nodeSelector to a tpl string that renders it. Re-apply BOTH when
+  # rebuilding the fork from a newer upstream, or those pods silently stop
+  # inheriting the tenant pinning (the parent's values.yaml no longer sets
+  # their nodeSelector). Chart name in Chart.yaml is unchanged ("langfuse"), so it
   # shares the quay.io/duplocloud/langfuse repo with the mirrored Langfuse
   # application container image -- different tags, no collision (though
   # image-scanning/GC tooling pointed at that repo will find a Helm chart
