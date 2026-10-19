@@ -32,7 +32,9 @@ dependencies:
   # the parent chart's shared ClickHouse instance instead. 1.5.38-duplocloud.1
   # is that same upstream release with only the dead clickhouse dependency
   # removed from its Chart.yaml; nothing else changed. See PR #58 review
-  # finding I6. Chart name in Chart.yaml is unchanged ("langfuse"), so it
+  # finding I6. 1.5.38-duplocloud.2 additionally makes the web and worker
+  # Deployments fall back to .Values.global.nodeSelector, so they inherit the
+  # tenant pinning like every other pod in this chart (DUPLOAI-4477). Chart name in Chart.yaml is unchanged ("langfuse"), so it
   # shares the quay.io/duplocloud/langfuse repo with the mirrored Langfuse
   # application container image -- different tags, no collision (though
   # image-scanning/GC tooling pointed at that repo will find a Helm chart
@@ -40,13 +42,13 @@ dependencies:
   # repo would be tidier if one is ever created).
   #
   # KEEP THIS VERSION EXACT-PINNED. A hyphenated suffix is a semver
-  # PRERELEASE, so "1.5.38-duplocloud.1" sorts BELOW upstream "1.5.38": a
+  # PRERELEASE, so "1.5.38-duplocloud.2" sorts BELOW upstream "1.5.38": a
   # loosened constraint such as ">=1.5.38" or "~1.5.38" would exclude this
   # chart and silently resolve to something else. Chart.lock records this
   # exact version (its digest covers the dependency block, not the fetched
   # artifact, so a re-pushed tag would not be detected); do not widen this.
   - name: langfuse
-    version: "1.5.38-duplocloud.1"
+    version: "1.5.38-duplocloud.2"
     repository: "oci://quay.io/duplocloud"
     condition: langfuse-stack.enabled
     alias: langfuse-stack

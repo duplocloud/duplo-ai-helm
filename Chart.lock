@@ -10,6 +10,6 @@ dependencies:
   version: 1.8.0
 - name: langfuse
   repository: oci://quay.io/duplocloud
-  version: 1.5.38-duplocloud.1
-digest: sha256:16e94ceecaf0e4ec22b7a930d2e1c42d9e2bff7206b349d3a8c61d74113d0b12
-generated: "2026-09-09T20:15:41.517545+05:30"
+  version: 1.5.38-duplocloud.2
+digest: sha256:8064b7a685dd07d7265ec364784251809d04f9aa6b40323da29a24db1ce1dde0
+generated: "2026-10-19T15:53:53.454468+05:30"

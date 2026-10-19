@@ -52,9 +52,9 @@ Add `--kubeconfig <PATH>` if not using the default kubeconfig.
 > The deploying identity also needs `get` on `secrets` in the release namespace. Full explanation
 > under [Uninstall](#uninstall) next to the secret-retention note.
 >
-> **Upgrading an existing Audit Logs install** (`clickhouse.enabled=true`) that sets the top-level
-> `nodeSelector`: add `clickhouse.nodeSelector` with the same value first, or the render fails —
-> see `clickhouse.nodeSelector` in the values reference.
+> **Upgrading an install that pins pods with the top-level `nodeSelector`** and enables
+> `clickhouse.enabled` or `langfuse-stack.enabled`: set `global.nodeSelector` to the same value
+> first, or the render fails — see [Pod Scheduling](#pod-scheduling--nodeselector--tolerations).
 
 > **With `gracefulDrain.enabled=true`**, old pods may legitimately drain for up to
 > `terminationGracePeriodSeconds` (default 30 min) during a rollout. Raise `--timeout`
@@ -560,7 +560,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `clickhouse.auth.password` | `""` | ClickHouse admin password. Auto-generated and persisted across upgrades if left empty |
 | `clickhouse.image.repository` | `duplocloud/langfuse-clickhouse` | Mirrored to `quay.io/duplocloud/` (`clickhouse.image.registry`), same pattern as MongoDB — the sub-chart's own default `bitnami/clickhouse` repository on Docker Hub is empty (Bitnami moved free-tier images to the archived, no-longer-updated `bitnamilegacy/` in 2025) |
 | `clickhouse.global.security.allowInsecureImages` | `true` | Required for the mirrored image above to render: this Bitnami sub-chart version refuses to render an image repository it doesn't recognize as its own. Scoped to this sub-chart only |
-| `clickhouse.nodeSelector` | `{}` | **Required** to match the top-level `nodeSelector` on a shared multi-tenant cluster, or the pod can land on another tenant's network-isolated nodes (enforced at render time whenever the top-level `nodeSelector` is set). **Upgrade note — new in this release:** the check applies to every install with `clickhouse.enabled=true`, Langfuse or not. An existing Audit Logs install that sets the top-level `nodeSelector` but has no `clickhouse.nodeSelector` will fail to render on its next `helm upgrade` (the error names this key) — add it, matching the top-level value, before upgrading |
+| `clickhouse.nodeSelector` | renders `global.nodeSelector` | Inherits `global.nodeSelector`; set a map here only to override it. On a shared multi-tenant cluster the pod must be pinned, or it can land on another tenant's network-isolated nodes — a release pinned through the top-level `nodeSelector` alone fails to render with `clickhouse.enabled=true` until `global.nodeSelector` (or this key) is set |
 | `clickhouse.resourcesPreset` | `medium` | Bitnami sizing preset. The sub-chart default `small` was sized for Audit Logs alone; Langfuse shares this node for all trace storage |
 | `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
 | `clickhouse.configdFiles` | low-memory configuration | Caps the bundled server's mark cache, merge pool, and system logs so Audit Logs search fits the pod |
@@ -637,7 +637,8 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
 | `frontend.customConfig.enabled` | `false` | Serve custom UI branding config at `/custom-config/config.json` |
 | `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |
-| `nodeSelector` | `{}` | Global nodeSelector applied to all pods (per-component `nodeSelector` merges on top and wins) |
+| `global.nodeSelector` | `{}` | nodeSelector applied to **every** pod, sub-charts included (ClickHouse, MongoDB, Langfuse web/worker/postgresql/redis/s3). Recommended way to pin a release to a tenant's nodes |
+| `nodeSelector` | `{}` | nodeSelector applied to this chart's own pods only — sub-charts cannot read it (per-component `nodeSelector` merges on top and wins; `global.nodeSelector` merges underneath) |
 | `tolerations` | `[dedicated=hd:NoSchedule]` | Global tolerations applied to all pods, including the mongodb and nfs-server sub-charts (see note below) |
 
 ### Running docker commands from the agent
@@ -711,8 +712,27 @@ server first, then `helm upgrade` with the new value.
 ## Pod Scheduling — nodeSelector & tolerations
 
 Every component exposes `nodeSelector`, `tolerations`, and `affinity`. The top-level
-`nodeSelector` and `tolerations` are applied to **all** pods; per-component values are
-merged/appended on top.
+`nodeSelector` and `tolerations` are applied to all of this chart's own pods; per-component
+values are merged/appended on top.
+
+To pin a release to one tenant's nodes, set **`global.nodeSelector`**. Helm sub-charts cannot
+read the parent's top-level `nodeSelector`, only `global`, so `global.nodeSelector` is the one
+key every pod inherits — this chart's own pods, the ClickHouse and MongoDB sub-charts, and the
+whole Langfuse stack:
+
+```yaml
+global:
+  nodeSelector:
+    kubernetes.io/os: linux
+    tenantname: duploservices-<tenant>
+```
+
+A release pinned through the top-level `nodeSelector` alone, with `clickhouse.enabled` or
+`langfuse-stack.enabled`, fails to render instead of letting those pods float onto another
+tenant's network-isolated nodes; the error prints the `global.nodeSelector` block to add.
+Explicit per-sub-chart maps (`clickhouse.nodeSelector`, `langfuse-stack.langfuse.nodeSelector`,
+`langfuse-stack.postgresql.primary.nodeSelector`, `langfuse-stack.redis.primary.nodeSelector`,
+`langfuse-stack.s3.nodeSelector`) still work and override the inherited value.
 
 > ⚠️ **Tolerations are duplicated across sub-charts — keep them in sync.**
 > Helm sub-charts do **not** inherit parent values, so `mongodb.tolerations` and

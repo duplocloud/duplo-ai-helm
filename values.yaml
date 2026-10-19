@@ -1,7 +1,9 @@
 nameOverride: ''
 fullnameOverride: ''
 imagePullSecrets: []
-nodeSelector: &id002 {}
+global:
+  nodeSelector: {}
+nodeSelector: {}
 tolerations: &id001
 - key: dedicated
   operator: Equal
@@ -202,6 +204,7 @@ nfs-server:
 mongodb:
   enabled: true
   tolerations: *id001
+  nodeSelector: '{{- toYaml .Values.global.nodeSelector }}'
   image:
     registry: quay.io
     repository: duplocloud/mongodb
@@ -274,7 +277,7 @@ clickhouse:
     repository: duplocloud/langfuse-clickhouse
   enabled: false
   tolerations: *id001
-  nodeSelector: *id002
+  nodeSelector: '{{- toYaml .Values.global.nodeSelector }}'
   resourcesPreset: medium
   shards: 1
   replicaCount: 1
@@ -431,7 +434,6 @@ langfuse-stack:
     primary:
       networkPolicy:
         enabled: false
-      nodeSelector: {}
       tolerations: *id001
   clickhouse:
     deploy: false
@@ -456,7 +458,6 @@ langfuse-stack:
     networkPolicy:
       enabled: false
     primary:
-      nodeSelector: {}
       tolerations: *id001
   s3:
     deploy: true
@@ -470,7 +471,6 @@ langfuse-stack:
       rootPasswordSecretKey: s3RootPassword
     networkPolicy:
       enabled: false
-    nodeSelector: {}
     tolerations: *id001
 langfuseProxy:
   hostname: ''

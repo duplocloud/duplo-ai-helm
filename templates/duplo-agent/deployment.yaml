@@ -190,7 +190,7 @@ spec:
             sizeLimit: {{ .Values.duploAgent.dind.storage.sizeLimit }}
         {{- end }}
       {{- end }}
-      {{- $nodeSelector := merge .Values.duploAgent.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := merge .Values.duploAgent.nodeSelector .Values.nodeSelector .Values.global.nodeSelector }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

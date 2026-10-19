@@ -57,7 +57,7 @@ spec:
             {{- with .Values.coreMcp.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-      {{- $nodeSelector := merge .Values.coreMcp.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := merge .Values.coreMcp.nodeSelector .Values.nodeSelector .Values.global.nodeSelector }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

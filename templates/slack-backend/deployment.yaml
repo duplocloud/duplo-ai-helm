@@ -64,7 +64,7 @@ spec:
             {{- toYaml .Values.slackBackend.startupProbe | nindent 12 }}
           resources:
             {{- toYaml .Values.slackBackend.resources | nindent 12 }}
-      {{- $nodeSelector := merge .Values.slackBackend.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := merge .Values.slackBackend.nodeSelector .Values.nodeSelector .Values.global.nodeSelector }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

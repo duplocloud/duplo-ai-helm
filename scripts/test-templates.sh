@@ -134,6 +134,57 @@ render selfhosted-inherit "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" \
 assert_images "selfHosted: image=null inherits the selfHosted provider image" \
   "example.test/selfhosted-mongo:9.9.9" selfhosted-inherit
 
+echo
+echo "tenant nodeSelector inheritance (DUPLOAI-4477)"
+
+# Sub-charts cannot read the parent's top-level nodeSelector, only global. global.nodeSelector
+# must reach every workload -- the sub-charts (ClickHouse, MongoDB, Langfuse web/worker and its
+# postgresql/redis/s3) included -- or those pods can land on another tenant's isolated nodes.
+# Released as "helpdesk": the langfuse-stack fullnameOverrides are pinned to that release name.
+TENANT_SELECTOR="tenantname: duploservices-t1"
+LANGFUSE=(
+  --set clickhouse.enabled=true
+  --set langfuse-stack.enabled=true
+  --set langfuseProxy.hostname=langfuse.example.test
+  --set langfuseProxy.portalHost=https://portal.example.test
+  --set langfuse-stack.langfuse.nextauth.url=https://langfuse.example.test
+)
+
+# render_all <name> [extra helm --set args...] — full render, no --show-only
+render_all() {
+  local name="$1"
+  shift
+  helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LANGFUSE[@]}" "$@" \
+    > "$RENDER_DIR/$name.yaml" 2>/dev/null
+}
+
+render_all pinned-global --set global.nodeSelector.tenantname=duploservices-t1
+workloads="$(grep -cE '^kind: (Deployment|StatefulSet|Job|CronJob)$' "$RENDER_DIR/pinned-global.yaml" || true)"
+pinned="$(grep -c "$TENANT_SELECTOR" "$RENDER_DIR/pinned-global.yaml" || true)"
+if [ "$workloads" -gt 0 ] && [ "$pinned" = "$workloads" ]; then
+  pass "global.nodeSelector reaches all $workloads workloads, sub-charts included"
+else
+  fail "global.nodeSelector reaches every workload" \
+    "workloads: $workloads" "pinned:    $pinned"
+fi
+
+render_all unpinned
+if grep -q "tenantname:" "$RENDER_DIR/unpinned.yaml"; then
+  fail "no nodeSelector set leaves every workload unpinned" "found a tenantname selector"
+else
+  pass "no nodeSelector set leaves every workload unpinned"
+fi
+
+if out="$(helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LANGFUSE[@]}" \
+  --set nodeSelector.tenantname=duploservices-t1 2>&1)"; then
+  fail "top-level-only nodeSelector fails the render" "render succeeded"
+elif grep -q "Set global.nodeSelector to the same value instead" <<<"$out"; then
+  pass "top-level-only nodeSelector fails the render and points at global.nodeSelector"
+else
+  fail "top-level-only nodeSelector fails the render and points at global.nodeSelector" \
+    "unexpected error: $(grep -v coalesce <<<"$out" | head -1)"
+fi
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1

@@ -513,41 +513,46 @@ Fail at render time instead. */}}
 {{- end }}
 {{- /* Node-scheduling isolation check.
        This chart pins its own pods (backend, mongodb, ...) to the tenant's
-       dedicated nodes via .Values.nodeSelector -- set by the deploying tooling
-       per-release, not by this chart's own defaults (it can't know the tenant
-       name). The bundled langfuse-stack dependency (langfuse web/worker, and
-       its own Bitnami subcharts postgresql, redis, s3) has no equivalent
-       wiring: each defaults to nodeSelector: {} and floats free on the
-       cluster scheduler.
-       On a shared multi-tenant cluster that can land them on a DIFFERENT
-       tenant's nodes -- and DuploCloud network-isolates tenants from each
-       other, so those pods then can't reach cluster DNS or their own
-       dependencies. This has broken a real deployment (CrashLoopBackOff with
-       no obvious cause). Fail loudly at render time instead.
-       Only checked when .Values.nodeSelector is itself non-empty: an empty
-       top-level nodeSelector means this release isn't tenant-pinned in the
-       first place (e.g. a single-tenant cluster), so the isolation risk
-       described above does not apply.
+       dedicated nodes via .Values.nodeSelector or .Values.global.nodeSelector
+       -- set by the deploying tooling per-release, not by this chart's own
+       defaults (it can't know the tenant name). Sub-charts cannot read the
+       parent's .Values.nodeSelector, only .Values.global, so the bundled
+       langfuse-stack dependency (langfuse web/worker, and its own Bitnami
+       subcharts postgresql, redis, s3) inherits global.nodeSelector only:
+       the Bitnami nodeSelector defaults in values.yaml are tpl strings that
+       render it, and the langfuse fork (1.5.38-duplocloud.2) falls back to it.
+       On a shared multi-tenant cluster a pod that inherits nothing can land
+       on a DIFFERENT tenant's nodes -- and DuploCloud network-isolates
+       tenants from each other, so those pods then can't reach cluster DNS or
+       their own dependencies. This has broken a real deployment
+       (CrashLoopBackOff with no obvious cause). Fail loudly at render time
+       instead.
+       Only checked when the release is pinned through the top-level
+       nodeSelector alone: with global.nodeSelector set every sub-chart
+       inherits it, and with neither set the release isn't tenant-pinned in
+       the first place (e.g. a single-tenant cluster), so the isolation risk
+       described above does not apply. An explicit non-empty map on a
+       sub-chart key (the pre-global way of pinning) still satisfies it.
        Langfuse's ClickHouse is the shared top-level instance, not a
        langfuse-stack subchart, so it is covered by the separate check on
        clickhouse.nodeSelector below -- which runs whenever clickhouse.enabled,
        with or without Langfuse. */}}
-{{- if not (empty .Values.nodeSelector) }}
+{{- if and (not (empty .Values.nodeSelector)) (empty .Values.global.nodeSelector) }}
 {{- $missingNodeSelectors := list }}
 {{- if empty $langfuse.langfuse.nodeSelector }}
 {{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.langfuse.nodeSelector" }}
 {{- end }}
-{{- if and $langfuse.postgresql.deploy (empty $langfuse.postgresql.primary.nodeSelector) }}
+{{- if and $langfuse.postgresql.deploy (not (include "duplo-ai-helpdesk.isNodeSelectorMap" $langfuse.postgresql.primary.nodeSelector)) }}
 {{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.postgresql.primary.nodeSelector" }}
 {{- end }}
-{{- if and $langfuse.redis.deploy (empty $langfuse.redis.primary.nodeSelector) }}
+{{- if and $langfuse.redis.deploy (not (include "duplo-ai-helpdesk.isNodeSelectorMap" $langfuse.redis.primary.nodeSelector)) }}
 {{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.redis.primary.nodeSelector" }}
 {{- end }}
-{{- if and $langfuse.s3.deploy (empty $langfuse.s3.nodeSelector) }}
+{{- if and $langfuse.s3.deploy (not (include "duplo-ai-helpdesk.isNodeSelectorMap" $langfuse.s3.nodeSelector)) }}
 {{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.s3.nodeSelector" }}
 {{- end }}
 {{- if $missingNodeSelectors }}
-{{- fail (printf "The following keys must be set to match the tenant-pinned .Values.nodeSelector (%v) used elsewhere in this chart, or their pods can schedule onto a different tenant's nodes and lose connectivity to their own dependencies: %s" .Values.nodeSelector (join ", " $missingNodeSelectors)) }}
+{{- fail (printf "The tenant-pinned .Values.nodeSelector (%v) does not reach sub-charts, so these keys inherit nothing and their pods can schedule onto a different tenant's nodes and lose connectivity to their own dependencies: %s. Set global.nodeSelector to the same value instead -- every pod in this chart, sub-charts included, inherits it:\nglobal:\n  nodeSelector:%s" .Values.nodeSelector (join ", " $missingNodeSelectors) (toYaml .Values.nodeSelector | nindent 4)) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -558,9 +563,18 @@ Fail at render time instead. */}}
        ClickHouse floats onto another tenant's network-isolated nodes is
        unreachable from everything that depends on it, Langfuse or not. This
        is the exact incident class the check above was written after. */}}
-{{- if and .Values.clickhouse.enabled (not (empty .Values.nodeSelector)) (empty .Values.clickhouse.nodeSelector) }}
-{{- fail (printf "clickhouse.nodeSelector must be set to match the tenant-pinned .Values.nodeSelector (%v) used elsewhere in this chart. The ClickHouse sub-chart does not inherit it, so the pod can schedule onto a different tenant's network-isolated nodes, where Audit Logs search -- and Langfuse's trace store, when enabled -- cannot reach it." .Values.nodeSelector) }}
+{{- if and .Values.clickhouse.enabled (not (empty .Values.nodeSelector)) (empty .Values.global.nodeSelector) (not (include "duplo-ai-helpdesk.isNodeSelectorMap" .Values.clickhouse.nodeSelector)) }}
+{{- fail (printf "The tenant-pinned .Values.nodeSelector (%v) does not reach the ClickHouse sub-chart, so the pod can schedule onto a different tenant's network-isolated nodes, where Audit Logs search -- and Langfuse's trace store, when enabled -- cannot reach it. Set global.nodeSelector to the same value instead -- every pod in this chart, sub-charts included, inherits it:\nglobal:\n  nodeSelector:%s" .Values.nodeSelector (toYaml .Values.nodeSelector | nindent 4)) }}
 {{- end }}
+{{- end }}
+
+{{/*
+Returns "true" when a sub-chart nodeSelector value is an explicit non-empty
+map. The values.yaml default is a tpl string that renders global.nodeSelector,
+which pins nothing while global.nodeSelector is empty.
+*/}}
+{{- define "duplo-ai-helpdesk.isNodeSelectorMap" -}}
+{{- if and (kindIs "map" .) (not (empty .)) }}true{{- end }}
 {{- end }}
 
 {{/*

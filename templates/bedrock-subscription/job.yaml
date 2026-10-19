@@ -27,7 +27,7 @@ spec:
     spec:
       restartPolicy: OnFailure
       serviceAccountName: {{ include "duplo-ai-helpdesk.bedrockSubscription.serviceAccountName" . }}
-      {{- with mergeOverwrite (deepCopy .Values.nodeSelector) .Values.bedrockSubscription.nodeSelector }}
+      {{- with mergeOverwrite (deepCopy .Values.global.nodeSelector) .Values.nodeSelector .Values.bedrockSubscription.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}

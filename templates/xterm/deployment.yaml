@@ -57,7 +57,7 @@ spec:
                   key: flask-app-secret
           resources:
             {{- toYaml .Values.xterm.proxy.resources | nindent 12 }}
-      {{- $nodeSelector := merge .Values.xterm.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := merge .Values.xterm.nodeSelector .Values.nodeSelector .Values.global.nodeSelector }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

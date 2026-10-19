@@ -186,7 +186,7 @@ spec:
           persistentVolumeClaim:
             claimName: {{ .Values.backend.persistence.existingClaim | default (printf "%s-backend" (include "duplo-ai-helpdesk.fullname" .)) }}
       {{- end }}
-      {{- $nodeSelector := merge .Values.backend.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := merge .Values.backend.nodeSelector .Values.nodeSelector .Values.global.nodeSelector }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

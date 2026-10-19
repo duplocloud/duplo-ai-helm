@@ -72,7 +72,7 @@ spec:
             {{- toYaml .Values.teamsBackend.startupProbe | nindent 12 }}
           resources:
             {{- toYaml .Values.teamsBackend.resources | nindent 12 }}
-      {{- $nodeSelector := merge .Values.teamsBackend.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := merge .Values.teamsBackend.nodeSelector .Values.nodeSelector .Values.global.nodeSelector }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
