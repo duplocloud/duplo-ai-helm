@@ -1,19 +1,4 @@
 {{- if .Values.duploAgent.enabled }}
-{{- /* The network egress sandbox needs procMount: Unmasked, and the API server accepts that
-       only on a pod that also sets hostUsers: false. Both fields are gated, and the gates
-       (ProcMountType, UserNamespacesSupport) only default on from 1.33 — below that the API
-       server strips BOTH, leaving the agent running with a masked /proc, where every
-       sandboxed Bash command dies at setup ("bwrap: Can't mount proc on /proc") and the
-       failure reads as a broken allowlist rather than a dropped field. Refusing the render is
-       the only honest outcome: the alternative is an upgrade that reports success and an
-       agent whose egress boundary is silently absent. */}}
-{{- if .Values.duploAgent.networkEgress.enabled }}
-{{- $kubeMajor := .Capabilities.KubeVersion.Major | regexFind "[0-9]+" | int }}
-{{- $kubeMinor := .Capabilities.KubeVersion.Minor | regexFind "[0-9]+" | int }}
-{{- if not (or (gt $kubeMajor 1) (ge $kubeMinor 33)) }}
-{{- fail (printf "duploAgent.networkEgress.enabled requires Kubernetes 1.33 or newer (found %s). Below 1.33 the ProcMountType and UserNamespacesSupport feature gates default off, so the API server drops procMount: Unmasked and hostUsers: false and the sandbox cannot start. Either upgrade the cluster, enable both gates on the API server and kubelet, or leave networkEgress disabled." .Capabilities.KubeVersion.Version) }}
-{{- end }}
-{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -47,32 +32,19 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.duploAgent.podSecurityContext | nindent 8 }}
-      {{- if .Values.duploAgent.networkEgress.enabled }}
-      {{- /* Required by procMount: Unmasked below — the API server rejects the pod otherwise
-             ("`hostUsers` must be false to use `Unmasked`"). It is a POD-level field, so the
-             whole pod runs in a user namespace, the dind sidecar and the efs mount included.
-             Two consequences to know about before turning this on against a real cluster:
-             dind runs privileged, and privileged under a user namespace is not something we
-             have verified; and a user namespace remaps uids, which is the same ground as
-             DUPLOAI-1877 (the /data volume already stamps a different owner uid per
-             environment — prod NFS 1001, QA EFS 1008). Keep dind off, or verify it. */}}
-      hostUsers: false
-      {{- end }}
       containers:
         - name: duplo-agent
-          {{- /* procMount: Unmasked is added by the chart rather than left to the operator,
-                 because it is not a preference — the network sandbox cannot start without it.
-                 The sandbox runs bwrap with `--unshare-pid --proc /proc` and k8s masks /proc
-                 paths by default, so every sandboxed Bash command would fail at setup with
-                 "bwrap: Can't mount proc on /proc: Operation not permitted" and the allowlist
-                 would look broken instead of the mount. Only set when the feature is on, since
-                 PSA baseline/restricted reject it. */}}
-          {{- $agentSecurityContext := deepCopy (.Values.duploAgent.securityContext | default dict) }}
-          {{- if .Values.duploAgent.networkEgress.enabled }}
-          {{- $agentSecurityContext = merge (dict "procMount" "Unmasked") $agentSecurityContext }}
-          {{- end }}
+          {{- /* No procMount or hostUsers override for networkEgress. The unmasked /proc the
+                 sandbox once needed came from NESTING the agent's own bwrap inside it; with
+                 the agent handing the filesystem to the same sandbox (denyRead/allowWrite,
+                 claude-code-generic-ai-agent network_policy.py) nothing nests, so the pod
+                 spec is unchanged by this feature. That also keeps the pod out of a user
+                 namespace, which could not mount the /data volume at all: a user namespace
+                 idmaps every volume and NFS/EFS has no idmap support, so the agent and dind
+                 both failed at create with "failed to set MOUNT_ATTR_IDMAP: invalid
+                 argument". */}}
           securityContext:
-            {{- toYaml $agentSecurityContext | nindent 12 }}
+            {{- toYaml .Values.duploAgent.securityContext | nindent 12 }}
           image: "{{ .Values.duploAgent.image.repository }}:{{ .Values.duploAgent.image.tag }}"
           imagePullPolicy: {{ .Values.duploAgent.image.pullPolicy }}
           ports:
@@ -139,9 +111,10 @@ spec:
                    CCA_SANDBOX_NETWORK itself is NOT authorable: the agent lets the broadest
                    layer that states it decide, which is always this env, so an admin cannot
                    switch the boundary off from the settings page (it would remove it rather
-                   than narrow it) and cannot switch it on either, since enabling it needs the
-                   1.33 floor, hostUsers and procMount above — preconditions a UI toggle cannot
-                   satisfy, and the agent pins failIfUnavailable, so every turn would fail. */}}
+                   than narrow it) and cannot switch it on either, since enabling it needs an
+                   agent image carrying socat and the native filesystem sandbox — a
+                   precondition a UI toggle cannot satisfy, and the agent pins
+                   failIfUnavailable, so every turn would fail. */}}
             - name: CCA_SANDBOX_NETWORK
               value: "1"
             {{- with .Values.duploAgent.networkEgress.allowedDomains }}

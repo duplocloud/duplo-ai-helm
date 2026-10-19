@@ -666,49 +666,44 @@ duploAgent:
       - SYS_ADMIN
       - NET_ADMIN
   # Network egress allowlist (DUPLOAI-2420). Bounds where the agent's shell commands may connect,
-  # using Claude Code's own sandbox for the network only; the agent's bwrap wrapper keeps the
-  # filesystem and tenant boundary. Deterministic complement to the auto-mode classifier: that one
-  # reasons about what a command means, this one about where it can reach.
+  # using Claude Code's own sandbox. That sandbox also holds the filesystem and tenant boundary
+  # (the agent translates its own mount vector into the sandbox's denyRead/allowWrite lists), so
+  # nothing nests. Deterministic complement to the auto-mode classifier: that one reasons about
+  # what a command means, this one about where it can reach and what it can touch.
   #
   # Default OFF, matching the agent's own default: an allowlist that is too narrow fails agent
   # commands mid-run rather than at configuration time, so widen the lists before enabling it.
   #
-  # Enabling this sets procMount: Unmasked on the agent container, which is REQUIRED and comes from
-  # nesting rather than from the sandbox itself. The sandbox runs bwrap with `--unshare-pid --proc
-  # /proc`; Kubernetes masks /proc paths by default, so the kernel refuses the fresh procfs and
-  # EVERY sandboxed Bash command fails at setup with
-  #   bwrap: Can't mount proc on /proc: Operation not permitted
-  # before the command runs — which reads as a broken allowlist rather than a mount problem.
+  # Enabling this needs NO pod-spec change. Earlier revisions set procMount: Unmasked and
+  # hostUsers: false and refused to render below Kubernetes 1.33; all three are gone. The sandbox
+  # runs bwrap with `--unshare-pid --proc /proc`, which a masked /proc refuses, but the agent now
+  # passes enableWeakerNestedSandbox so it binds /proc instead of mounting a fresh procfs — and
+  # the stale-procfs cost of that flag only ever applied to a bwrap running INSIDE the sandbox,
+  # which no longer happens. Verified end to end on a MASKED /proc: tenant isolation holds, the
+  # thread dir stays writable, and the allowlist enforces (allowed host 200, denied host blocked).
   #
-  # procMount: Unmasked in turn requires hostUsers: false on the pod — the API server rejects the
-  # pod otherwise ("`hostUsers` must be false to use `Unmasked`") — so enabling this also puts the
-  # agent pod in a user namespace. The chart sets both together; neither is an operator choice.
+  # That matters beyond tidiness: hostUsers: false put the whole pod in a user namespace, and a
+  # user namespace idmaps every volume mount. NFS and EFS have no idmap support, so /data could
+  # not be mounted at all — agent and dind both failed at container create with
+  #   failed to set MOUNT_ATTR_IDMAP on ...: invalid argument
+  # and crash-looped. Confirmed against an EFS-backed PVC; the same pod with only the efs volume
+  # removed ran 2/2. Every install keeps /data on NFS or EFS, so the old shape broke all of them.
   #
-  # Three preconditions follow, all checked or documented rather than left to be discovered:
+  # Two preconditions remain:
   #
-  #  1. Kubernetes 1.33 or newer. Both fields sit behind feature gates (ProcMountType,
-  #     UserNamespacesSupport) that only default on from 1.33. Below that the API server silently
-  #     STRIPS both, so the agent runs with a masked /proc and every sandboxed Bash command fails
-  #     at setup with
-  #       bwrap: Can't mount proc on /proc: Operation not permitted
-  #     before the command runs — which reads as a broken allowlist rather than a dropped field.
-  #     The template refuses to render below 1.33 instead of shipping that. An older cluster with
-  #     both gates enabled by hand works, but has to drop this guard.
+  #  1. SYS_ADMIN and NET_ADMIN on the agent container (already in securityContext above) — the
+  #     sandbox builds mount namespaces and a loopback network.
   #
-  #  2. Pod Security Admission "baseline" and "restricted" both forbid procMount: Unmasked, so the
-  #     namespace must be "privileged" (or carry an exemption) for this to schedule.
+  #  2. The seccomp profile must permit pivot_root. duploAgent.podSecurityContext is deliberately
+  #     left EMPTY: Kubernetes defaults to Unconfined, which allows it. Do NOT copy the backend's
+  #     `seccompProfile: type: RuntimeDefault` onto the agent pod — RuntimeDefault blocks
+  #     pivot_root, and every sandboxed Bash command then dies before it runs with
+  #       bwrap: pivot_root: Operation not permitted
+  #     which reads as a broken allowlist rather than a seccomp denial. Observed directly under
+  #     Docker's default profile, which has the same restriction.
   #
-  #  3. hostUsers is POD-level, so the dind sidecar and the efs mount land in the user namespace
-  #     too. Two things to settle on a real cluster before enabling this anywhere that matters:
-  #     dind runs privileged, and privileged under a user namespace is NOT verified here; and a
-  #     user namespace remaps uids, which is the ground DUPLOAI-1877 was fought on (the /data
-  #     volume already stamps a different owner uid per environment — prod NFS 1001, QA EFS 1008,
-  #     and the Claude CLI refuses a temp dir it does not own). If dind is on, verify it or turn
-  #     it off; the chart does not refuse the combination, because that would block the very
-  #     install needed to settle it.
-  #
-  # Leave this off otherwise; the agent keeps its approval gate, bwrap isolation and path guard
-  # regardless.
+  # Leave this off otherwise; the agent keeps its approval gate, path guard and (on the
+  # script-exec endpoints) its own bwrap isolation regardless.
   networkEgress:
     enabled: false
     # Extra hosts to allow, on top of the agent's built-in list and the ticket's own bound hosts.
