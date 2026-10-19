@@ -207,6 +207,24 @@ else
     "workloads: $workloads" "pinned:    $pinned"
 fi
 
+# An explicit `nodeSelector: {}` on a sub-chart replaces the default that renders global.nodeSelector.
+# Full-dump values files carry one on every component, so adding global there must fail loudly
+# instead of leaving ClickHouse and the Langfuse datastores unpinned.
+if out="$(helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LANGFUSE[@]}" \
+  --set global.nodeSelector.tenantname=duploservices-t1 \
+  --set-json 'clickhouse.nodeSelector={}' --set-json 'langfuse-stack.s3.nodeSelector={}' 2>&1)"; then
+  fail "an explicit empty sub-chart nodeSelector under global.nodeSelector fails the render" "render succeeded"
+elif grep -q "explicitly empty" <<<"$out" && grep -q "clickhouse.nodeSelector, langfuse-stack.s3.nodeSelector" <<<"$out"; then
+  pass "an explicit empty sub-chart nodeSelector under global.nodeSelector fails the render"
+else
+  fail "an explicit empty sub-chart nodeSelector under global.nodeSelector fails the render" \
+    "unexpected error: $(grep -v coalesce <<<"$out" | head -1)"
+fi
+
+render_all unpinned-explicit-empty --set-json 'clickhouse.nodeSelector={}' \
+  --set-json 'langfuse-stack.s3.nodeSelector={}'
+pass "explicit empty sub-chart nodeSelectors still render when nothing is pinned"
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1

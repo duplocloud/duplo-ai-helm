@@ -734,6 +734,12 @@ Explicit per-sub-chart maps (`clickhouse.nodeSelector`, `langfuse-stack.langfuse
 `langfuse-stack.postgresql.primary.nodeSelector`, `langfuse-stack.redis.primary.nodeSelector`,
 `langfuse-stack.s3.nodeSelector`) still work and override the inherited value.
 
+> ⚠️ **An explicit empty map overrides `global.nodeSelector` too.** `clickhouse.nodeSelector: {}`
+> (or `mongodb.nodeSelector: {}`, or `{}` on the Langfuse postgresql/redis/s3 keys) replaces the
+> default that reads `global`, leaving that pod with no selector at all. Values files that carry
+> every chart value have one on every component. When `global.nodeSelector` is set, the render
+> fails and names each such key; delete them so they inherit `global.nodeSelector`.
+
 > ⚠️ **Tolerations are duplicated across sub-charts — keep them in sync.**
 > Helm sub-charts do **not** inherit parent values, so `mongodb.tolerations` and
 > `nfs-server.tolerations` are separate lists from the top-level `tolerations`. The chart

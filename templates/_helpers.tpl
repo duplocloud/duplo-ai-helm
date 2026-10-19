@@ -573,6 +573,38 @@ Fail at render time instead. */}}
 {{- if and .Values.clickhouse.enabled (not (empty .Values.nodeSelector)) (not (include "duplo-ai-helpdesk.globalCoversNodeSelector" .)) (not (include "duplo-ai-helpdesk.isNodeSelectorMap" .Values.clickhouse.nodeSelector)) }}
 {{- fail (printf "clickhouse.nodeSelector must be set to match the tenant-pinned .Values.nodeSelector (%v) used elsewhere in this chart. The ClickHouse sub-chart cannot read the top-level nodeSelector, so the pod can schedule onto a different tenant's network-isolated nodes, where Audit Logs search -- and Langfuse's trace store, when enabled -- cannot reach it. Set global.nodeSelector to include the same keys instead -- every pod in this chart, sub-charts included, inherits it:\nglobal:\n  nodeSelector:%s" .Values.nodeSelector (include "duplo-ai-helpdesk.suggestedGlobalNodeSelector" . | nindent 4)) }}
 {{- end }}
+{{- /* An explicit empty map on a Bitnami sub-chart key replaces the tpl-string
+       default that renders global.nodeSelector, so that pod inherits nothing.
+       Values files that carry every chart value (e.g. written back by the
+       upgrader) have `nodeSelector: {}` on every component; adding
+       global.nodeSelector to one of those would pin this chart's own pods and
+       silently leave ClickHouse, MongoDB and the Langfuse datastores free --
+       the isolation incident above, with every check passing. Langfuse
+       web/worker are not listed: the fork's coalesce skips an empty map and
+       still falls back to global. */}}
+{{- if not (empty .Values.global.nodeSelector) }}
+{{- $maskingNodeSelectors := list }}
+{{- if and .Values.clickhouse.enabled (include "duplo-ai-helpdesk.isEmptyNodeSelectorMap" .Values.clickhouse.nodeSelector) }}
+{{- $maskingNodeSelectors = append $maskingNodeSelectors "clickhouse.nodeSelector" }}
+{{- end }}
+{{- if and .Values.mongodb.enabled (include "duplo-ai-helpdesk.isEmptyNodeSelectorMap" .Values.mongodb.nodeSelector) }}
+{{- $maskingNodeSelectors = append $maskingNodeSelectors "mongodb.nodeSelector" }}
+{{- end }}
+{{- if $langfuse.enabled }}
+{{- if and $langfuse.postgresql.deploy (include "duplo-ai-helpdesk.isEmptyNodeSelectorMap" $langfuse.postgresql.primary.nodeSelector) }}
+{{- $maskingNodeSelectors = append $maskingNodeSelectors "langfuse-stack.postgresql.primary.nodeSelector" }}
+{{- end }}
+{{- if and $langfuse.redis.deploy (include "duplo-ai-helpdesk.isEmptyNodeSelectorMap" $langfuse.redis.primary.nodeSelector) }}
+{{- $maskingNodeSelectors = append $maskingNodeSelectors "langfuse-stack.redis.primary.nodeSelector" }}
+{{- end }}
+{{- if and $langfuse.s3.deploy (include "duplo-ai-helpdesk.isEmptyNodeSelectorMap" $langfuse.s3.nodeSelector) }}
+{{- $maskingNodeSelectors = append $maskingNodeSelectors "langfuse-stack.s3.nodeSelector" }}
+{{- end }}
+{{- end }}
+{{- if $maskingNodeSelectors }}
+{{- fail (printf "global.nodeSelector (%v) is set, but these keys are explicitly empty ({}), which overrides it, so their pods inherit no nodeSelector at all and can schedule onto a different tenant's nodes: %s. Remove them from your values so they inherit global.nodeSelector (or set each to the selector you want)." .Values.global.nodeSelector (join ", " $maskingNodeSelectors)) }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{/*
@@ -582,6 +614,14 @@ which pins nothing while global.nodeSelector is empty.
 */}}
 {{- define "duplo-ai-helpdesk.isNodeSelectorMap" -}}
 {{- if and (kindIs "map" .) (not (empty .)) }}true{{- end }}
+{{- end }}
+
+{{/*
+Returns "true" when a sub-chart nodeSelector value is an explicit empty map
+({}), as opposed to unset or the tpl-string default.
+*/}}
+{{- define "duplo-ai-helpdesk.isEmptyNodeSelectorMap" -}}
+{{- if and (kindIs "map" .) (empty .) }}true{{- end }}
 {{- end }}
 
 {{/*
