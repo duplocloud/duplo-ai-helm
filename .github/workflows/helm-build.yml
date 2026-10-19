@@ -67,6 +67,9 @@ jobs:
             --set backend.persistence.storageClass=standard \
             > /dev/null
 
+      - name: Helm template (per-pod release tags)
+        run: bash .github/scripts/check-release-tags.sh
+
       # Default values leave gracefulDrain.enabled=false, so the preStop blocks, derived
       # drain env, and both PDB documents are dead code to the render above — a syntax
       # error inside those conditionals would merge green. Render the flag-on shape too,

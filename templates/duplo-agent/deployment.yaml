@@ -60,9 +60,17 @@ spec:
           {{- if .Values.gracefulDrain.enabled }}
           {{- include "duplo-ai-helpdesk.drainPreStop" .Values.duploAgent | nindent 10 }}
           {{- end }}
+          {{- range .Values.duploAgent.extraEnv }}
+          {{- if eq (toString .name) "RELEASE_TAG" }}
+          {{- fail "duploAgent.extraEnv cannot set RELEASE_TAG; the chart sets it from duploAgent.image.tag" }}
+          {{- end }}
+          {{- end }}
           env:
             - name: AGENT_CALLBACK_BASE_URL
               value: {{ if not .Values.config.aiStudioIsMasterDisabled }}{{ .Values.config.duploMasterUrl | quote }}{{ else }}{{ .Values.config.authFrontendBaseUrl | quote }}{{ end }}
+            # This pod's own image tag; reported on /version (images are retagged, not rebuilt).
+            - name: RELEASE_TAG
+              value: {{ .Values.duploAgent.image.tag | default "" | toString | quote }}
             {{- if .Values.gracefulDrain.enabled }}
             # Drain-budget arithmetic (DUPLOAI-225): bound uvicorn's graceful shutdown to
             # (terminationGracePeriodSeconds - preStopSleepSeconds - 30s margin) so chart
