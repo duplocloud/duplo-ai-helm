@@ -175,9 +175,9 @@ secrets:
   clickHouseConnectionString: ''
   langfuseClickHouseConnectionString: ''
   jwtSharedSecret: ''
-  # Pairing audience for the analytics endpoints. Generated and persisted if empty
-  # (duplo-helpdesk-analytics:<namespace>:<32 random chars>). Not applicable with secrets.existingSecret.
-  analyticsPairingAudience: ''
+  # Pairing audience for intra-portal service communication. Generated and persisted if empty
+  # (duplo-helpdesk-pairing:<namespace>:<32 random chars>). Not applicable with secrets.existingSecret.
+  duploCloudPairingAudience: ''
   encryptionMasterKey: ''
   googleClientId: ''
   googleClientSecret: ''
@@ -198,9 +198,9 @@ secrets:
   azureClientId: ''
   azureApiKey: ''
 analytics:
-  # Columns of the audit-http-requests stream the backend never serves, whatever the manifest asks for.
-  # Rendered as Analytics__Streams__audit-http-requests__DeniedColumns__<n> (backend key
-  # Analytics:Streams:audit-http-requests:DeniedColumns). Helm replaces lists wholesale: an override is the full list.
+  # Columns of the audit-api-usage stream the backend never serves, whatever the manifest asks for.
+  # Rendered as Analytics__Streams__audit-api-usage__DeniedColumns__<n> (backend key
+  # Analytics:Streams:audit-api-usage:DeniedColumns). Helm replaces lists wholesale: an override is the full list.
   deniedColumns:
   - Payload
   - AdditionalHeaders
@@ -961,8 +961,8 @@ collector:
     instance: ''
     auth:
       mode: duplo_jwt
-      # Leave empty: the pairing audience is generated into the Secret (key Analytics__PairingAudience) and
-      # delivered to the collector as HELPDESK_ANALYTICS_AUDIENCE. The legacy AiHelpDeskV2-app counts as unset.
+      # Leave empty: the pairing audience is generated into the Secret (key DuploCloud__PairingAudience) and
+      # delivered to the collector as HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE. The legacy AiHelpDeskV2-app counts as unset.
       # An explicit non-legacy value is used as the pairing audience (both sides read it from the Secret).
       audience: ''
     features:

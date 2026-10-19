@@ -134,11 +134,11 @@ render selfhosted-inherit "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" \
 assert_images "selfHosted: image=null inherits the selfHosted provider image" \
   "example.test/selfhosted-mongo:9.9.9" selfhosted-inherit
 
-# ---- Analytics pairing audience, deny list and guard authority (DUPLOAI-4018) ----
+# ---- Pairing audience, deny list and authority (DUPLOAI-4018) ----
 # lookup returns nothing under `helm template`, so the generated random part is never asserted:
 # only its shape (prefix, namespace, 32 chars) is.
 echo
-echo "analytics pairing audience"
+echo "pairing audience"
 
 COLLECTOR_ARGS=(
   --set collector.enabled=true
@@ -147,9 +147,9 @@ COLLECTOR_ARGS=(
   --set secrets.licensingToken=ci
 )
 
-# secret_audience <name> — decoded Analytics__PairingAudience from a rendered Secret
+# secret_audience <name> — decoded DuploCloud__PairingAudience from a rendered Secret
 secret_audience() {
-  sed -n 's/^[[:space:]]*Analytics__PairingAudience:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' \
+  sed -n 's/^[[:space:]]*DuploCloud__PairingAudience:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' \
     "$RENDER_DIR/$1.yaml" | base64 -d
 }
 
@@ -172,35 +172,35 @@ render_secret() {
 }
 
 render_secret aud-default
-assert_match "generates duplo-helpdesk-analytics:<namespace>:<32 chars> by default" \
-  '^duplo-helpdesk-analytics:default:[A-Za-z0-9]{32}$' "$(secret_audience aud-default)"
+assert_match "generates duplo-helpdesk-pairing:<namespace>:<32 chars> by default" \
+  '^duplo-helpdesk-pairing:default:[A-Za-z0-9]{32}$' "$(secret_audience aud-default)"
 assert_match "generated audience fits the control plane audience pattern" \
   '^[A-Za-z0-9._:/-]{1,200}$' "$(secret_audience aud-default)"
 
 render_secret aud-ns -n my-ns
 assert_match "uses the release namespace in the audience" \
-  '^duplo-helpdesk-analytics:my-ns:[A-Za-z0-9]{32}$' "$(secret_audience aud-ns)"
+  '^duplo-helpdesk-pairing:my-ns:[A-Za-z0-9]{32}$' "$(secret_audience aud-ns)"
 
 render_secret aud-legacy --set collector.product.auth.audience=AiHelpDeskV2-app
 assert_match "legacy AiHelpDeskV2-app is treated as unset (generates)" \
-  '^duplo-helpdesk-analytics:default:[A-Za-z0-9]{32}$' "$(secret_audience aud-legacy)"
+  '^duplo-helpdesk-pairing:default:[A-Za-z0-9]{32}$' "$(secret_audience aud-legacy)"
 
 render_secret aud-empty --set collector.product.auth.audience=
 assert_match "empty collector audience is treated as unset (generates)" \
-  '^duplo-helpdesk-analytics:default:[A-Za-z0-9]{32}$' "$(secret_audience aud-empty)"
+  '^duplo-helpdesk-pairing:default:[A-Za-z0-9]{32}$' "$(secret_audience aud-empty)"
 
 render_secret aud-explicit-collector --set collector.product.auth.audience=custom:tenant-a
 assert_eq "honors an explicit non-legacy collector.product.auth.audience" \
   "custom:tenant-a" "$(secret_audience aud-explicit-collector)"
 
-render_secret aud-explicit-secret --set secrets.analyticsPairingAudience=explicit:value \
+render_secret aud-explicit-secret --set secrets.duploCloudPairingAudience=explicit:value \
   --set collector.product.auth.audience=custom:tenant-a
-assert_eq "secrets.analyticsPairingAudience overrides everything" \
+assert_eq "secrets.duploCloudPairingAudience overrides everything" \
   "explicit:value" "$(secret_audience aud-explicit-secret)"
 
 helm template test "$CHART_DIR" "${BASE_ARGS[@]}" --show-only templates/secret.yaml \
   > "$RENDER_DIR/aud-existing.yaml" 2>&1 || true
-if grep -q 'Analytics__PairingAudience' "$RENDER_DIR/aud-existing.yaml"; then
+if grep -q 'DuploCloud__PairingAudience' "$RENDER_DIR/aud-existing.yaml"; then
   fail "secrets.existingSecret renders no Secret and generates nothing"
 else
   pass "secrets.existingSecret renders no Secret and generates nothing"
@@ -214,7 +214,7 @@ else
 fi
 
 render collector-cm templates/collector/configmap.yaml "${COLLECTOR_ARGS[@]}"
-if grep -Fq 'audience: "{{env.HELPDESK_ANALYTICS_AUDIENCE}}"' "$RENDER_DIR/collector-cm.yaml"; then
+if grep -Fq 'audience: "{{env.HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE}}"' "$RENDER_DIR/collector-cm.yaml"; then
   pass "collector bootstrap renders the env template for the audience"
 else
   fail "collector bootstrap renders the env template for the audience"
@@ -229,17 +229,17 @@ else
 fi
 
 render collector-dep templates/collector/deployment.yaml "${COLLECTOR_ARGS[@]}"
-if tr -d ' \n' < "$RENDER_DIR/collector-dep.yaml" | grep -Fq 'name:HELPDESK_ANALYTICS_AUDIENCEvalueFrom:secretKeyRef:name:ci-placeholder-secretkey:Analytics__PairingAudience'; then
-  pass "collector deployment reads HELPDESK_ANALYTICS_AUDIENCE from the Secret key"
+if tr -d ' \n' < "$RENDER_DIR/collector-dep.yaml" | grep -Fq 'name:HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCEvalueFrom:secretKeyRef:name:ci-placeholder-secretkey:DuploCloud__PairingAudience'; then
+  pass "collector deployment reads HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE from the Secret key"
 else
-  fail "collector deployment reads HELPDESK_ANALYTICS_AUDIENCE from the Secret key"
+  fail "collector deployment reads HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE from the Secret key"
 fi
 
-echo "analytics deny list and authority"
+echo "deny list and authority"
 
 render cfg-default templates/configmap.yaml
 for i_col in "0:Payload" "1:AdditionalHeaders" "2:QueryString"; do
-  if grep -Fq "Analytics__Streams__audit-http-requests__DeniedColumns__${i_col%%:*}: \"${i_col#*:}\"" "$RENDER_DIR/cfg-default.yaml"; then
+  if grep -Fq "Analytics__Streams__audit-api-usage__DeniedColumns__${i_col%%:*}: \"${i_col#*:}\"" "$RENDER_DIR/cfg-default.yaml"; then
     pass "default deny list renders index ${i_col%%:*} (${i_col#*:})"
   else
     fail "default deny list renders index ${i_col%%:*} (${i_col#*:})"
@@ -250,7 +250,7 @@ if grep -Fq 'DeniedColumns__3' "$RENDER_DIR/cfg-default.yaml"; then
 else
   pass "default deny list has exactly three entries"
 fi
-if grep -Fq 'Analytics__Authority: "https://controlplane.prod-apps.duplocloud.net"' "$RENDER_DIR/cfg-default.yaml"; then
+if grep -Fq 'DuploCloud__Authority: "https://controlplane.prod-apps.duplocloud.net"' "$RENDER_DIR/cfg-default.yaml"; then
   pass "authority is the control plane URL without the trailing slash"
 else
   fail "authority is the control plane URL without the trailing slash"
@@ -265,7 +265,7 @@ if grep -Fq '__DeniedColumns__1: "Foo"' "$RENDER_DIR/cfg-override.yaml" \
 else
   fail "analytics.deniedColumns override replaces the whole list"
 fi
-if grep -Fq 'Analytics__Authority: "https://cp.example.test"' "$RENDER_DIR/cfg-override.yaml"; then
+if grep -Fq 'DuploCloud__Authority: "https://cp.example.test"' "$RENDER_DIR/cfg-override.yaml"; then
   pass "authority trims every trailing slash"
 else
   fail "authority trims every trailing slash"

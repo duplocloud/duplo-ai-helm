@@ -96,11 +96,11 @@ spec:
                 secretKeyRef:
                   name: {{ include "duplo-ai-helpdesk.secretName" . }}
                   key: MongoDB__ConnectionString
-            - name: HELPDESK_ANALYTICS_AUDIENCE
+            - name: HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE
               valueFrom:
                 secretKeyRef:
                   name: {{ include "duplo-ai-helpdesk.secretName" . }}
-                  key: Analytics__PairingAudience
+                  key: DuploCloud__PairingAudience
             - name: COLLECTOR_BOOTSTRAP_CONFIG_PATH
               value: /mnt/bootstrap-config/bootstrap.yaml
             - name: DOCKER_IMAGE

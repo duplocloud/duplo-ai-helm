@@ -17,7 +17,7 @@ data:
         baseUrl: {{ "{{env.HELPDESK_BASE_URL}}" | quote }}
         auth:
           mode: {{ .Values.collector.product.auth.mode | quote }}
-          audience: {{ "{{env.HELPDESK_ANALYTICS_AUDIENCE}}" | quote }}
+          audience: {{ "{{env.HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE}}" | quote }}
         features:
           {{- range .Values.collector.product.features }}
           - {{ . | quote }}
