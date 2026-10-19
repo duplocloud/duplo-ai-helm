@@ -2,7 +2,7 @@ apiVersion: v2
 name: helpdesk
 description: AI Helpdesk application (backend + frontend + MongoDB + ClickHouse)
 type: application
-version: 0.2.24-hotfix.1
+version: 0.2.24
 appVersion: "0.2.24.1"
 
 dependencies:
