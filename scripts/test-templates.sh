@@ -238,17 +238,50 @@ render_all pinned-custom-repeat --set global.nodeSelector.tenantname=duploservic
   --set 'clickhouse.nodeSelector.kubernetes\.io/os=linux' --set clickhouse.nodeSelector.tenantname=duploservices-t1
 pass "a custom sub-chart nodeSelector that repeats the global pairs renders"
 
-# Pods that cannot inherit global.nodeSelector: the check asks for an explicit selector instead.
-expect_unpinned "nfs-server without its own nodeSelector fails a pinned render" \
-  "nfs-server.nodeSelector (missing tenantname: duploservices-t1) -- nfs-server never reads global.nodeSelector" \
-  --set global.nodeSelector.tenantname=duploservices-t1 \
+# nfs-server inherits global.nodeSelector through the 1.8.0-duplocloud.1 fork (upstream passes
+# nodeSelector through toYaml only), so a release pinned through global renders with no nfs key.
+render_all pinned-nfs --set global.nodeSelector.tenantname=duploservices-t1 \
   --set nfs-server.enabled=true --set backend.persistence.storageClass=
+if awk '/^kind: StatefulSet$/{k=1} /^  name: helpdesk-nfs-server$/{if(k)f=1} f&&/tenantname: duploservices-t1/{print; exit} /^---/{k=0;f=0}' \
+  "$RENDER_DIR/pinned-nfs.yaml" | grep -q .; then
+  pass "nfs-server inherits global.nodeSelector with no nfs-server.nodeSelector set"
+else
+  fail "nfs-server inherits global.nodeSelector with no nfs-server.nodeSelector set" "helpdesk-nfs-server is not pinned"
+fi
+expect_unpinned "a custom nfs-server nodeSelector without the global pairs fails the render" \
+  "nfs-server.nodeSelector (missing tenantname: duploservices-t1)" \
+  --set global.nodeSelector.tenantname=duploservices-t1 \
+  --set nfs-server.enabled=true --set backend.persistence.storageClass= --set nfs-server.nodeSelector.a=b
+
+# Pods that cannot inherit global.nodeSelector: the check asks for an explicit selector instead.
 expect_unpinned "ClickHouse Keeper without its own nodeSelector fails a pinned render" \
   "clickhouse.keeper.nodeSelector (missing tenantname: duploservices-t1)" \
   --set global.nodeSelector.tenantname=duploservices-t1 --set clickhouse.keeper.enabled=true
 expect_unpinned "postgresql's password-update Job fails a pinned render" \
   "langfuse-stack.postgresql.passwordUpdateJob (missing tenantname: duploservices-t1) -- this Job has no nodeSelector setting" \
   --set global.nodeSelector.tenantname=duploservices-t1 --set langfuse-stack.postgresql.passwordUpdateJob.enabled=true
+
+# Only pods that render are checked: with primary.replicaCount 0 valkey renders no primary, so its
+# (full-dump) empty selector must not fail the render.
+render_all pinned-no-redis-primary --set global.nodeSelector.tenantname=duploservices-t1 \
+  --set langfuse-stack.redis.primary.replicaCount=0 --set-json 'langfuse-stack.redis.primary.nodeSelector={}'
+pass "a sub-chart pod that does not render (redis primary, replicaCount 0) is not checked"
+
+# A templated sub-chart selector is checked the way the sub-chart renders it: against its own values.
+SUBCHART_TPL_VALUES="$RENDER_DIR/subchart-tpl-values.yaml"
+cat > "$SUBCHART_TPL_VALUES" <<'VALUES'
+langfuse-stack:
+  postgresql:
+    primary:
+      nodeSelector: '{{ toYaml .Values.primary.extraNodeLabels }}'
+      extraNodeLabels:
+        tenantname: duploservices-t1
+VALUES
+render_all pinned-subchart-tpl --set global.nodeSelector.tenantname=duploservices-t1 -f "$SUBCHART_TPL_VALUES"
+pass "a templated sub-chart nodeSelector that reads the sub-chart's own values renders"
+expect_unpinned "a templated sub-chart nodeSelector that resolves to the wrong tenant fails the render" \
+  "langfuse-stack.postgresql.primary.nodeSelector (missing tenantname: duploservices-t2)" \
+  --set global.nodeSelector.tenantname=duploservices-t2 -f "$SUBCHART_TPL_VALUES"
 
 render_all unpinned-explicit-empty --set-json 'clickhouse.nodeSelector={}' \
   --set-json 'langfuse-stack.s3.nodeSelector={}'
@@ -260,7 +293,6 @@ pass "explicit empty sub-chart nodeSelectors still render when nothing is pinned
 # one, so a pod added by a future sub-chart bump without the default fails here.
 render_all pinned-full-topology --set global.nodeSelector.tenantname=duploservices-t1 \
   --set backend.persistence.storageClass= --set nfs-server.enabled=true \
-  --set nfs-server.nodeSelector.tenantname=duploservices-t1 \
   --set mongodb.architecture=replicaset --set mongodb.hidden.enabled=true --set mongodb.backup.enabled=true \
   --set clickhouse.keeper.enabled=true --set clickhouse.keeper.nodeSelector.tenantname=duploservices-t1 \
   --set langfuse-stack.postgresql.architecture=replication --set langfuse-stack.postgresql.backup.enabled=true \

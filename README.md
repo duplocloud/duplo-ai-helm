@@ -639,7 +639,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
 | `frontend.customConfig.enabled` | `false` | Serve custom UI branding config at `/custom-config/config.json` |
 | `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |
-| `global.nodeSelector` | `{}` | nodeSelector applied to **every** pod, sub-charts included (ClickHouse, MongoDB, Langfuse web/worker/postgresql/redis/s3, and their optional pods). Recommended way to pin a release to a tenant's nodes. A sub-chart's own `nodeSelector` **replaces** it rather than merging, and `nfs-server` / `clickhouse.keeper` never inherit it; see [Pod Scheduling](#pod-scheduling--nodeselector--tolerations) |
+| `global.nodeSelector` | `{}` | nodeSelector applied to **every** pod, sub-charts included (ClickHouse, MongoDB, Langfuse web/worker/postgresql/redis/s3, nfs-server, and their optional pods). Recommended way to pin a release to a tenant's nodes. A sub-chart's own `nodeSelector` **replaces** it rather than merging, and `clickhouse.keeper` never inherits it; see [Pod Scheduling](#pod-scheduling--nodeselector--tolerations) |
 | `nodeSelector` | `{}` | nodeSelector applied to this chart's own pods only — sub-charts cannot read it (per-component `nodeSelector` merges on top and wins; `global.nodeSelector` merges underneath). On a pinned release every pair here must also be in `global.nodeSelector`, or the render fails; for a key meant only for this chart's own pods, use `<component>.nodeSelector` |
 | `tolerations` | `[dedicated=hd:NoSchedule]` | Global tolerations applied to all pods, including the mongodb and nfs-server sub-charts (see note below) |
 
@@ -785,16 +785,15 @@ to use. This catches:
 
 - a release pinned through the top-level `nodeSelector` alone, which no sub-chart can read;
 - a sub-chart `nodeSelector` that lacks a pinned pair, `{}` included;
-- the pods that can't inherit `global.nodeSelector` and must be set explicitly when enabled:
-  `nfs-server.nodeSelector` (its upstream chart never reads `global`) and
-  `clickhouse.keeper.nodeSelector` (Keeper is off in this chart);
+- `clickhouse.keeper.nodeSelector`, which has no `global` default (Keeper is off in this chart) and must be set
+  explicitly when Keeper is enabled;
 - `langfuse-stack.postgresql.passwordUpdateJob`, which has no `nodeSelector` setting at all; leave
   it disabled on a pinned release.
 
 A `null` `global.nodeSelector` (`nodeSelector: ~`) means "nothing pinned", the same as `{}`.
 
-A sub-chart `nodeSelector` given as a template string is evaluated against this chart's values, not the
-sub-chart's, so only `.Values.global.*` references work there.
+A sub-chart `nodeSelector` given as a template string is checked the way the sub-chart renders it, against
+that sub-chart's own values, so `{{ toYaml .Values.primary.extraNodeLabels }}`-style values work.
 
 > ⚠️ **Tolerations are duplicated across sub-charts — keep them in sync.**
 > Helm sub-charts do **not** inherit parent values, so `mongodb.tolerations` and

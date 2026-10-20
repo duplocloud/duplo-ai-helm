@@ -534,15 +534,15 @@ Fail at render time instead. */}}
          global.nodeSelector instead of adding to it, so a map that lacks a
          pinned key drops that key (full-dump values files carry `{}` on
          every component);
-       - nfs-server's upstream chart never reads global.nodeSelector, so it
-         must repeat the pin itself;
        - ClickHouse Keeper (off in this chart) has no global default, so it
          must repeat the pin itself;
        - postgresql's password-update Job has no nodeSelector setting at all.
        Inheritance comes from tpl-string defaults that render
        global.nodeSelector: in values.yaml for the main clickhouse and mongodb
        pods, in the mongodb fork (15.6.26-duplocloud.1) for its arbiter,
-       hidden and backup CronJob, and in the langfuse fork
+       hidden and backup CronJob, in the nfs-server-provisioner fork
+       (1.8.0-duplocloud.1, which also tpl-renders the value; upstream
+       does not), and in the langfuse fork
        (1.5.38-duplocloud.3) for its bundled postgresql, valkey (redis) and
        minio (s3), plus a coalesce fallback in langfuse web/worker. A chart
        bump that drops one fails this check rather than silently un-pinning
@@ -557,22 +557,22 @@ Fail at render time instead. */}}
 {{- $nfs := index .Values "nfs-server" }}
 {{- $pods := list }}
 {{- if $ch.enabled }}
-{{- $pods = append $pods (dict "key" "clickhouse.nodeSelector" "value" $ch.nodeSelector) }}
+{{- $pods = append $pods (dict "key" "clickhouse.nodeSelector" "value" $ch.nodeSelector "scope" $ch) }}
 {{- if dig "keeper" "enabled" false $ch }}
-{{- $pods = append $pods (dict "key" "clickhouse.keeper.nodeSelector" "value" (dig "keeper" "nodeSelector" nil $ch) "hint" "ClickHouse Keeper has no global.nodeSelector default (keeper is off in this chart), so set clickhouse.keeper.nodeSelector to every pinned pair") }}
+{{- $pods = append $pods (dict "key" "clickhouse.keeper.nodeSelector" "value" (dig "keeper" "nodeSelector" nil $ch) "scope" $ch "hint" "ClickHouse Keeper has no global.nodeSelector default (keeper is off in this chart), so set clickhouse.keeper.nodeSelector to every pinned pair") }}
 {{- end }}
 {{- end }}
 {{- if $mongo.enabled }}
-{{- $pods = append $pods (dict "key" "mongodb.nodeSelector" "value" $mongo.nodeSelector) }}
+{{- $pods = append $pods (dict "key" "mongodb.nodeSelector" "value" $mongo.nodeSelector "scope" $mongo) }}
 {{- $replicaset := eq (toString $mongo.architecture) "replicaset" }}
 {{- if and $replicaset (dig "arbiter" "enabled" false $mongo) }}
-{{- $pods = append $pods (dict "key" "mongodb.arbiter.nodeSelector" "value" (dig "arbiter" "nodeSelector" nil $mongo)) }}
+{{- $pods = append $pods (dict "key" "mongodb.arbiter.nodeSelector" "value" (dig "arbiter" "nodeSelector" nil $mongo) "scope" $mongo) }}
 {{- end }}
 {{- if and $replicaset (dig "hidden" "enabled" false $mongo) }}
-{{- $pods = append $pods (dict "key" "mongodb.hidden.nodeSelector" "value" (dig "hidden" "nodeSelector" nil $mongo)) }}
+{{- $pods = append $pods (dict "key" "mongodb.hidden.nodeSelector" "value" (dig "hidden" "nodeSelector" nil $mongo) "scope" $mongo) }}
 {{- end }}
 {{- if dig "backup" "enabled" false $mongo }}
-{{- $pods = append $pods (dict "key" "mongodb.backup.cronjob.nodeSelector" "value" (dig "backup" "cronjob" "nodeSelector" nil $mongo)) }}
+{{- $pods = append $pods (dict "key" "mongodb.backup.cronjob.nodeSelector" "value" (dig "backup" "cronjob" "nodeSelector" nil $mongo) "scope" $mongo) }}
 {{- end }}
 {{- end }}
 {{- if $lf.enabled }}
@@ -581,12 +581,12 @@ Fail at render time instead. */}}
 {{- $pods = append $pods (dict "key" "langfuse-stack.langfuse.worker.pod.nodeSelector" "coalesce" (list (dig "langfuse" "worker" "pod" "nodeSelector" nil $lf) $lfShared)) }}
 {{- $pg := $lf.postgresql }}
 {{- if $pg.deploy }}
-{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.primary.nodeSelector" "value" (dig "primary" "nodeSelector" nil $pg)) }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.primary.nodeSelector" "value" (dig "primary" "nodeSelector" nil $pg) "scope" $pg) }}
 {{- if eq (toString $pg.architecture) "replication" }}
-{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.readReplicas.nodeSelector" "value" (dig "readReplicas" "nodeSelector" nil $pg)) }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.readReplicas.nodeSelector" "value" (dig "readReplicas" "nodeSelector" nil $pg) "scope" $pg) }}
 {{- end }}
 {{- if dig "backup" "enabled" false $pg }}
-{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.backup.cronjob.nodeSelector" "value" (dig "backup" "cronjob" "nodeSelector" nil $pg)) }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.backup.cronjob.nodeSelector" "value" (dig "backup" "cronjob" "nodeSelector" nil $pg) "scope" $pg) }}
 {{- end }}
 {{- if dig "passwordUpdateJob" "enabled" false $pg }}
 {{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.passwordUpdateJob" "unpinnable" true "hint" "this Job has no nodeSelector setting, so it cannot be pinned; disable it on a pinned release") }}
@@ -594,21 +594,31 @@ Fail at render time instead. */}}
 {{- end }}
 {{- $redis := $lf.redis }}
 {{- if $redis.deploy }}
-{{- $pods = append $pods (dict "key" "langfuse-stack.redis.primary.nodeSelector" "value" (dig "primary" "nodeSelector" nil $redis)) }}
-{{- if eq (toString $redis.architecture) "replication" }}
-{{- $pods = append $pods (dict "key" "langfuse-stack.redis.replica.nodeSelector" "value" (dig "replica" "nodeSelector" nil $redis)) }}
+{{- /* Mirrors valkey's primary/application.yaml: no primary workload with
+       primary.replicaCount 0 (unless it is a DaemonSet), or in replication
+       mode with sentinel (sentinel itself is rejected by the langfuse chart
+       while redis.deploy is true, so that branch is defensive). */}}
+{{- $redisReplication := eq (toString $redis.architecture) "replication" }}
+{{- $redisSentinel := dig "sentinel" "enabled" false $redis }}
+{{- $primaryKind := toString (dig "primary" "kind" "StatefulSet" $redis) }}
+{{- $primaryCount := int64 (dig "primary" "replicaCount" 1 $redis) }}
+{{- if and (or (eq $primaryKind "DaemonSet") (gt $primaryCount 0)) (or (not $redisReplication) (not $redisSentinel)) }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.redis.primary.nodeSelector" "value" (dig "primary" "nodeSelector" nil $redis) "scope" $redis) }}
+{{- end }}
+{{- if $redisReplication }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.redis.replica.nodeSelector" "value" (dig "replica" "nodeSelector" nil $redis) "scope" $redis) }}
 {{- end }}
 {{- end }}
 {{- $s3 := $lf.s3 }}
 {{- if $s3.deploy }}
-{{- $pods = append $pods (dict "key" "langfuse-stack.s3.nodeSelector" "value" $s3.nodeSelector) }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.s3.nodeSelector" "value" $s3.nodeSelector "scope" $s3) }}
 {{- if dig "provisioning" "enabled" false $s3 }}
-{{- $pods = append $pods (dict "key" "langfuse-stack.s3.provisioning.nodeSelector" "value" (dig "provisioning" "nodeSelector" nil $s3)) }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.s3.provisioning.nodeSelector" "value" (dig "provisioning" "nodeSelector" nil $s3) "scope" $s3) }}
 {{- end }}
 {{- end }}
 {{- end }}
 {{- if $nfs.enabled }}
-{{- $pods = append $pods (dict "key" "nfs-server.nodeSelector" "value" $nfs.nodeSelector "noInherit" true "hint" "nfs-server never reads global.nodeSelector, so set nfs-server.nodeSelector to every pinned pair") }}
+{{- $pods = append $pods (dict "key" "nfs-server.nodeSelector" "value" $nfs.nodeSelector "scope" $nfs) }}
 {{- end }}
 {{- $problems := list }}
 {{- range $pods }}
@@ -656,14 +666,13 @@ top-level nodeSelector merged over it. Takes the root context, returns YAML.
 The nodeSelector a sub-chart pod will actually get, as the sub-chart itself
 resolves it. Takes (list $ <pod>), where <pod> is an entry from the isolation
 check in validateRequired:
-- "value": a Bitnami-style value. A string is tpl-rendered against THIS
-  chart's root (the values.yaml default renders global.nodeSelector; a string
-  that reads the sub-chart's own values, e.g. .Values.auth.rootUser, fails
-  here with a nil-pointer error, since only .Values.global.* is shared); a
-  map is used as is, so it replaces global rather than adding to it;
-  anything else pins nothing. With
-  "noInherit" (nfs-server) a string is not rendered: that chart never calls
-  tpl.
+- "value": a Bitnami-style value. A string is tpl-rendered the way the
+  sub-chart renders it: against "scope", that sub-chart's own values, with
+  .Values.global set to the global values it receives. So both the default
+  (`toYaml .Values.global.nodeSelector`) and a string that reads the
+  sub-chart's own keys (e.g. `toYaml .Values.primary.extraNodeLabels`)
+  resolve as they will in the pod. A map is used as is, so it replaces
+  global rather than adding to it; anything else pins nothing.
 - "coalesce": langfuse web/worker's (pod, shared) values; the fork takes the
   first non-empty of those and global.nodeSelector.
 - "unpinnable": the pod has no nodeSelector setting at all.
@@ -677,8 +686,11 @@ Returns YAML.
 {{- else if hasKey $pod "coalesce" }}
 {{- $value := coalesce (index $pod.coalesce 0) (index $pod.coalesce 1) $root.Values.global.nodeSelector }}
 {{- if kindIs "map" $value }}{{- $selector = $value }}{{- end }}
-{{- else if and (kindIs "string" $pod.value) (not $pod.noInherit) }}
-{{- $selector = tpl $pod.value $root | fromYaml }}
+{{- else if kindIs "string" $pod.value }}
+{{- $scope := default (dict) $pod.scope }}
+{{- $global := mergeOverwrite (deepCopy (default (dict) $scope.global)) (default (dict) $root.Values.global) }}
+{{- $values := mergeOverwrite (deepCopy $scope) (dict "global" $global) }}
+{{- $selector = tpl $pod.value (dict "Values" $values "Release" $root.Release "Chart" $root.Chart "Capabilities" $root.Capabilities "Template" $root.Template) | fromYaml }}
 {{- else if kindIs "map" $pod.value }}
 {{- $selector = $pod.value }}
 {{- end }}

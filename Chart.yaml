@@ -30,9 +30,15 @@ dependencies:
     version: "9.x.x"
     repository: https://charts.bitnami.com/bitnami
     condition: clickhouse.enabled
+  # Our quay.io fork of the upstream kubernetes-sigs chart 1.8.0. One change:
+  # nodeSelector defaults to a tpl string that renders
+  # .Values.global.nodeSelector (DUPLOAI-4477), and the StatefulSet tpl-renders
+  # a string value; upstream passes nodeSelector through toYaml only, so it
+  # could not inherit the parent's global.nodeSelector at all. Re-apply when
+  # rebuilding from a newer upstream. Exact-pinned like the forks below.
   - name: nfs-server-provisioner
-    version: "1.x.x"
-    repository: https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner/
+    version: "1.8.0-duplocloud.1"
+    repository: "oci://quay.io/duplocloud"
     condition: nfs-server.enabled
     alias: nfs-server
   # Aliased to langfuse-stack because the upstream chart has its own top-level
