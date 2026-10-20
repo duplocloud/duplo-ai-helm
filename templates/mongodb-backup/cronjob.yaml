@@ -58,7 +58,7 @@ spec:
             runAsNonRoot: true
             runAsUser: {{ $backup.runAsUser }}
             runAsGroup: {{ $backup.runAsUser }}
-          {{- $nodeSelector := merge (deepCopy .Values.mongodbBackup.nodeSelector) .Values.nodeSelector }}
+          {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.mongodbBackup.nodeSelector) | fromYaml }}
           {{- with $nodeSelector }}
           nodeSelector:
             {{- toYaml . | nindent 12 }}

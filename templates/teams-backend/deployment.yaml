@@ -72,7 +72,7 @@ spec:
             {{- toYaml .Values.teamsBackend.startupProbe | nindent 12 }}
           resources:
             {{- toYaml .Values.teamsBackend.resources | nindent 12 }}
-      {{- $nodeSelector := merge .Values.teamsBackend.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.teamsBackend.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

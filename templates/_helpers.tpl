@@ -511,56 +511,209 @@ Fail at render time instead. */}}
 {{- if ne $langfuse.clickhouse.database "langfuse" }}
 {{- fail (printf "langfuse-stack.clickhouse.database is %q but the shared instance only pre-creates \"langfuse\" (clickhouse.startdbScripts/02-create-langfuse-database.sh). Langfuse's migrations never CREATE DATABASE, so a database that is not pre-created fails with ClickHouse error 81. Either use the default name or add a matching startdbScripts entry." $langfuse.clickhouse.database) }}
 {{- end }}
-{{- /* Node-scheduling isolation check.
-       This chart pins its own pods (backend, mongodb, ...) to the tenant's
-       dedicated nodes via .Values.nodeSelector -- set by the deploying tooling
-       per-release, not by this chart's own defaults (it can't know the tenant
-       name). The bundled langfuse-stack dependency (langfuse web/worker, and
-       its own Bitnami subcharts postgresql, redis, s3) has no equivalent
-       wiring: each defaults to nodeSelector: {} and floats free on the
-       cluster scheduler.
-       On a shared multi-tenant cluster that can land them on a DIFFERENT
-       tenant's nodes -- and DuploCloud network-isolates tenants from each
-       other, so those pods then can't reach cluster DNS or their own
-       dependencies. This has broken a real deployment (CrashLoopBackOff with
-       no obvious cause). Fail loudly at render time instead.
-       Only checked when .Values.nodeSelector is itself non-empty: an empty
-       top-level nodeSelector means this release isn't tenant-pinned in the
-       first place (e.g. a single-tenant cluster), so the isolation risk
-       described above does not apply.
-       Langfuse's ClickHouse is the shared top-level instance, not a
-       langfuse-stack subchart, so it is covered by the separate check on
-       clickhouse.nodeSelector below -- which runs whenever clickhouse.enabled,
-       with or without Langfuse. */}}
-{{- if not (empty .Values.nodeSelector) }}
-{{- $missingNodeSelectors := list }}
-{{- if empty $langfuse.langfuse.nodeSelector }}
-{{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.langfuse.nodeSelector" }}
 {{- end }}
-{{- if and $langfuse.postgresql.deploy (empty $langfuse.postgresql.primary.nodeSelector) }}
-{{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.postgresql.primary.nodeSelector" }}
+{{- /* Node-scheduling isolation check, for every pod a sub-chart renders.
+       This chart pins its own pods to the tenant's dedicated nodes through
+       .Values.nodeSelector and .Values.global.nodeSelector -- set per release
+       by the deploying tooling, not by this chart's defaults (it can't know
+       the tenant name). Sub-charts cannot read the parent's top-level
+       nodeSelector, only .Values.global. On a shared multi-tenant cluster a
+       pod that misses the pin can land on a DIFFERENT tenant's nodes, and
+       DuploCloud network-isolates tenants from each other, so that pod can't
+       reach cluster DNS or its own dependencies. This has broken a real
+       deployment (CrashLoopBackOff with no obvious cause), so fail at render
+       time instead.
+       The rule: every sub-chart pod that will render must end up with every
+       key/value of the release pin (global.nodeSelector with the top-level
+       nodeSelector merged over it, i.e. what this chart's own pods get before
+       their per-component keys). The check works out the selector each pod
+       will actually get rather than looking for set keys, so one rule covers
+       every way of missing the pin:
+       - only the top-level nodeSelector is set (sub-charts can't see it);
+       - an explicit sub-chart map, including `{}`, REPLACES the inherited
+         global.nodeSelector instead of adding to it, so a map that lacks a
+         pinned key drops that key (full-dump values files carry `{}` on
+         every component);
+       - ClickHouse Keeper (off in this chart) has no global default, so it
+         must repeat the pin itself;
+       - postgresql's password-update Job has no nodeSelector setting at all.
+       Inheritance comes from tpl-string defaults that render
+       global.nodeSelector: in values.yaml for the main clickhouse and mongodb
+       pods, in the mongodb fork (15.6.26-duplocloud.1) for its arbiter,
+       hidden and backup CronJob, in the nfs-server-provisioner fork
+       (1.8.0-duplocloud.1, which also tpl-renders the value; upstream
+       does not), and in the langfuse fork
+       (1.5.38-duplocloud.3) for its bundled postgresql, valkey (redis) and
+       minio (s3), plus a coalesce fallback in langfuse web/worker. A chart
+       bump that drops one fails this check rather than silently un-pinning
+       those pods.
+       With nothing pinned (no global or top-level nodeSelector, e.g. a
+       single-tenant cluster) the check is skipped. */}}
+{{- $pin := include "duplo-ai-helpdesk.releaseNodeSelector" . | fromYaml }}
+{{- if $pin }}
+{{- $lf := index .Values "langfuse-stack" }}
+{{- $mongo := .Values.mongodb }}
+{{- $ch := .Values.clickhouse }}
+{{- $nfs := index .Values "nfs-server" }}
+{{- $pods := list }}
+{{- if $ch.enabled }}
+{{- $pods = append $pods (dict "key" "clickhouse.nodeSelector" "value" $ch.nodeSelector "scope" $ch) }}
+{{- if dig "keeper" "enabled" false $ch }}
+{{- $pods = append $pods (dict "key" "clickhouse.keeper.nodeSelector" "value" (dig "keeper" "nodeSelector" nil $ch) "scope" $ch "hint" "ClickHouse Keeper has no global.nodeSelector default (keeper is off in this chart), so set clickhouse.keeper.nodeSelector to every pinned pair") }}
 {{- end }}
-{{- if and $langfuse.redis.deploy (empty $langfuse.redis.primary.nodeSelector) }}
-{{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.redis.primary.nodeSelector" }}
 {{- end }}
-{{- if and $langfuse.s3.deploy (empty $langfuse.s3.nodeSelector) }}
-{{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.s3.nodeSelector" }}
+{{- if $mongo.enabled }}
+{{- $pods = append $pods (dict "key" "mongodb.nodeSelector" "value" $mongo.nodeSelector "scope" $mongo) }}
+{{- $replicaset := eq (toString $mongo.architecture) "replicaset" }}
+{{- if and $replicaset (dig "arbiter" "enabled" false $mongo) }}
+{{- $pods = append $pods (dict "key" "mongodb.arbiter.nodeSelector" "value" (dig "arbiter" "nodeSelector" nil $mongo) "scope" $mongo) }}
 {{- end }}
-{{- if $missingNodeSelectors }}
-{{- fail (printf "The following keys must be set to match the tenant-pinned .Values.nodeSelector (%v) used elsewhere in this chart, or their pods can schedule onto a different tenant's nodes and lose connectivity to their own dependencies: %s" .Values.nodeSelector (join ", " $missingNodeSelectors)) }}
+{{- if and $replicaset (dig "hidden" "enabled" false $mongo) }}
+{{- $pods = append $pods (dict "key" "mongodb.hidden.nodeSelector" "value" (dig "hidden" "nodeSelector" nil $mongo) "scope" $mongo) }}
+{{- end }}
+{{- if dig "backup" "enabled" false $mongo }}
+{{- $pods = append $pods (dict "key" "mongodb.backup.cronjob.nodeSelector" "value" (dig "backup" "cronjob" "nodeSelector" nil $mongo) "scope" $mongo) }}
+{{- end }}
+{{- end }}
+{{- if $lf.enabled }}
+{{- $lfShared := dig "langfuse" "nodeSelector" nil $lf }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.langfuse.web.pod.nodeSelector" "coalesce" (list (dig "langfuse" "web" "pod" "nodeSelector" nil $lf) $lfShared)) }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.langfuse.worker.pod.nodeSelector" "coalesce" (list (dig "langfuse" "worker" "pod" "nodeSelector" nil $lf) $lfShared)) }}
+{{- $pg := $lf.postgresql }}
+{{- if $pg.deploy }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.primary.nodeSelector" "value" (dig "primary" "nodeSelector" nil $pg) "scope" $pg) }}
+{{- if eq (toString $pg.architecture) "replication" }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.readReplicas.nodeSelector" "value" (dig "readReplicas" "nodeSelector" nil $pg) "scope" $pg) }}
+{{- end }}
+{{- if dig "backup" "enabled" false $pg }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.backup.cronjob.nodeSelector" "value" (dig "backup" "cronjob" "nodeSelector" nil $pg) "scope" $pg) }}
+{{- end }}
+{{- if dig "passwordUpdateJob" "enabled" false $pg }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.passwordUpdateJob" "unpinnable" true "hint" "this Job has no nodeSelector setting, so it cannot be pinned; disable it on a pinned release") }}
+{{- end }}
+{{- end }}
+{{- $redis := $lf.redis }}
+{{- if $redis.deploy }}
+{{- /* Mirrors valkey's primary/application.yaml: no primary workload with
+       primary.replicaCount 0 (unless it is a DaemonSet), or in replication
+       mode with sentinel (sentinel itself is rejected by the langfuse chart
+       while redis.deploy is true, so that branch is defensive). */}}
+{{- $redisReplication := eq (toString $redis.architecture) "replication" }}
+{{- $redisSentinel := dig "sentinel" "enabled" false $redis }}
+{{- $primaryKind := toString (dig "primary" "kind" "StatefulSet" $redis) }}
+{{- $primaryCount := int64 (dig "primary" "replicaCount" 1 $redis) }}
+{{- if and (or (eq $primaryKind "DaemonSet") (gt $primaryCount 0)) (or (not $redisReplication) (not $redisSentinel)) }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.redis.primary.nodeSelector" "value" (dig "primary" "nodeSelector" nil $redis) "scope" $redis) }}
+{{- end }}
+{{- if $redisReplication }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.redis.replica.nodeSelector" "value" (dig "replica" "nodeSelector" nil $redis) "scope" $redis) }}
+{{- end }}
+{{- end }}
+{{- $s3 := $lf.s3 }}
+{{- if $s3.deploy }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.s3.nodeSelector" "value" $s3.nodeSelector "scope" $s3) }}
+{{- if dig "provisioning" "enabled" false $s3 }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.s3.provisioning.nodeSelector" "value" (dig "provisioning" "nodeSelector" nil $s3) "scope" $s3) }}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- /* Same isolation check for the shared ClickHouse sub-chart. Deliberately
-       OUTSIDE the langfuse-stack.enabled block: the shared-ClickHouse pivot
-       moved Langfuse's ClickHouse out from under the check above, and Audit
-       Logs alone has the same exposure -- a tenant-pinned release whose
-       ClickHouse floats onto another tenant's network-isolated nodes is
-       unreachable from everything that depends on it, Langfuse or not. This
-       is the exact incident class the check above was written after. */}}
-{{- if and .Values.clickhouse.enabled (not (empty .Values.nodeSelector)) (empty .Values.clickhouse.nodeSelector) }}
-{{- fail (printf "clickhouse.nodeSelector must be set to match the tenant-pinned .Values.nodeSelector (%v) used elsewhere in this chart. The ClickHouse sub-chart does not inherit it, so the pod can schedule onto a different tenant's network-isolated nodes, where Audit Logs search -- and Langfuse's trace store, when enabled -- cannot reach it." .Values.nodeSelector) }}
+{{- if $nfs.enabled }}
+{{- $pods = append $pods (dict "key" "nfs-server.nodeSelector" "value" $nfs.nodeSelector "scope" $nfs) }}
 {{- end }}
+{{- $problems := list }}
+{{- range $pods }}
+{{- $effective := include "duplo-ai-helpdesk.subchartNodeSelector" (list $ .) | fromYaml }}
+{{- $missing := list }}
+{{- range $key, $value := $pin }}
+{{- if or (not (hasKey $effective $key)) (ne (toString (get $effective $key)) (toString $value)) }}
+{{- $missing = append $missing (printf "%s: %v" $key $value) }}
+{{- end }}
+{{- end }}
+{{- if $missing }}
+{{- $hint := "" }}
+{{- if .hint }}{{- $hint = printf " -- %s" .hint }}{{- end }}
+{{- $problems = append $problems (printf "%s (missing %s)%s" .key (join ", " $missing) $hint) }}
+{{- end }}
+{{- end }}
+{{- if $problems }}
+{{- fail (printf "These sub-chart pods would not get this release's node pinning, so they can schedule onto a different tenant's network-isolated nodes and lose connectivity to their own dependencies:\n  - %s\nSub-charts read only global.nodeSelector, never the top-level nodeSelector, and an explicit sub-chart nodeSelector (including {}) replaces global.nodeSelector instead of adding to it. Set global.nodeSelector to include every pair:\nglobal:\n  nodeSelector:%s\nthen remove the listed sub-chart nodeSelector keys from your values, or make each one repeat every pair. For a key meant only for this chart's own pods, use <component>.nodeSelector instead of the top-level nodeSelector." (join "\n  - " $problems) (toYaml $pin | nindent 4)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+The nodeSelector for one of this chart's own pods: global.nodeSelector, then
+the top-level nodeSelector, then the component's own nodeSelector, each
+overriding the one before. Builds a fresh map, so no value is modified in
+place, and treats a null at any level as empty. Takes (list $ <component
+nodeSelector>) and returns YAML; use it as
+  include "duplo-ai-helpdesk.nodeSelector" (list . .Values.backend.nodeSelector) | fromYaml
+*/}}
+{{- define "duplo-ai-helpdesk.nodeSelector" -}}
+{{- $root := index . 0 }}
+{{- mergeOverwrite (dict) (default (dict) $root.Values.global.nodeSelector) (default (dict) $root.Values.nodeSelector) (default (dict) (index . 1)) | toYaml }}
+{{- end }}
+
+{{/*
+The pin every pod in the release must carry: global.nodeSelector with the
+top-level nodeSelector merged over it. Takes the root context, returns YAML.
+*/}}
+{{- define "duplo-ai-helpdesk.releaseNodeSelector" -}}
+{{- mergeOverwrite (dict) (default (dict) .Values.global.nodeSelector) (default (dict) .Values.nodeSelector) | toYaml }}
+{{- end }}
+
+{{/*
+The nodeSelector a sub-chart pod will actually get, as the sub-chart itself
+resolves it. Takes (list $ <pod>), where <pod> is an entry from the isolation
+check in validateRequired:
+- "value": a Bitnami-style value. A string is tpl-rendered the way the
+  sub-chart renders it: against "scope", that sub-chart's own values, with
+  .Values.global set to the global values it receives. So both the default
+  (`toYaml .Values.global.nodeSelector`) and a string that reads the
+  sub-chart's own keys (e.g. `toYaml .Values.primary.extraNodeLabels`)
+  resolve as they will in the pod. A map is used as is, so it replaces
+  global rather than adding to it; anything else pins nothing.
+- "coalesce": langfuse web/worker's (pod, shared) values; the fork takes the
+  first non-empty of those and global.nodeSelector.
+- "unpinnable": the pod has no nodeSelector setting at all.
+Returns YAML.
+*/}}
+{{- define "duplo-ai-helpdesk.subchartNodeSelector" -}}
+{{- $root := index . 0 }}
+{{- $pod := index . 1 }}
+{{- $selector := dict }}
+{{- if $pod.unpinnable }}
+{{- else if hasKey $pod "coalesce" }}
+{{- $value := coalesce (index $pod.coalesce 0) (index $pod.coalesce 1) $root.Values.global.nodeSelector }}
+{{- if kindIs "map" $value }}{{- $selector = $value }}{{- end }}
+{{- else if kindIs "string" $pod.value }}
+{{- $scope := default (dict) $pod.scope }}
+{{- $global := mergeOverwrite (deepCopy (default (dict) $scope.global)) (default (dict) $root.Values.global) }}
+{{- $values := mergeOverwrite (deepCopy $scope) (dict "global" $global) }}
+{{- $selector = tpl $pod.value (dict "Values" $values "Release" $root.Release "Chart" $root.Chart "Capabilities" $root.Capabilities "Template" $root.Template) | fromYaml }}
+{{- else if kindIs "map" $pod.value }}
+{{- $selector = $pod.value }}
+{{- end }}
+{{- toYaml (default (dict) $selector) }}
+{{- end }}
+
+{{/*
+Returns "true" when global.nodeSelector carries every key of the top-level
+nodeSelector with the same value, i.e. sub-charts inherit the same pinning as
+this chart's own pods. Takes the root context.
+Kept as a marker as well: the ai-ops install skill detects a chart with
+global.nodeSelector support (DUPLOAI-4477) by grepping templates/ for this
+define, so do not rename or remove it.
+*/}}
+{{- define "duplo-ai-helpdesk.globalCoversNodeSelector" -}}
+{{- $global := default (dict) .Values.global.nodeSelector }}
+{{- $covered := true }}
+{{- range $key, $value := (default (dict) .Values.nodeSelector) }}
+{{- if or (not (hasKey $global $key)) (ne (toString (get $global $key)) (toString $value)) }}
+{{- $covered = false }}
+{{- end }}
+{{- end }}
+{{- if $covered }}true{{- end }}
 {{- end }}
 
 {{/*

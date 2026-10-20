@@ -52,9 +52,10 @@ Add `--kubeconfig <PATH>` if not using the default kubeconfig.
 > The deploying identity also needs `get` on `secrets` in the release namespace. Full explanation
 > under [Uninstall](#uninstall) next to the secret-retention note.
 >
-> **Upgrading an existing Audit Logs install** (`clickhouse.enabled=true`) that sets the top-level
-> `nodeSelector`: add `clickhouse.nodeSelector` with the same value first, or the render fails —
-> see `clickhouse.nodeSelector` in the values reference.
+> **Upgrading an install that pins pods with the top-level `nodeSelector`**: set
+> `global.nodeSelector` to the same value first, or the render fails, since MongoDB (on by default),
+> ClickHouse and Langfuse cannot read the top-level key. See
+> [Pod Scheduling](#pod-scheduling--nodeselector--tolerations).
 
 > **With `gracefulDrain.enabled=true`**, old pods may legitimately drain for up to
 > `terminationGracePeriodSeconds` (default 30 min) during a rollout. Raise `--timeout`
@@ -560,7 +561,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `clickhouse.auth.password` | `""` | ClickHouse admin password. Auto-generated and persisted across upgrades if left empty |
 | `clickhouse.image.repository` | `duplocloud/langfuse-clickhouse` | Mirrored to `quay.io/duplocloud/` (`clickhouse.image.registry`), same pattern as MongoDB — the sub-chart's own default `bitnami/clickhouse` repository on Docker Hub is empty (Bitnami moved free-tier images to the archived, no-longer-updated `bitnamilegacy/` in 2025) |
 | `clickhouse.global.security.allowInsecureImages` | `true` | Required for the mirrored image above to render: this Bitnami sub-chart version refuses to render an image repository it doesn't recognize as its own. Scoped to this sub-chart only |
-| `clickhouse.nodeSelector` | `{}` | **Required** to match the top-level `nodeSelector` on a shared multi-tenant cluster, or the pod can land on another tenant's network-isolated nodes (enforced at render time whenever the top-level `nodeSelector` is set). **Upgrade note — new in this release:** the check applies to every install with `clickhouse.enabled=true`, Langfuse or not. An existing Audit Logs install that sets the top-level `nodeSelector` but has no `clickhouse.nodeSelector` will fail to render on its next `helm upgrade` (the error names this key) — add it, matching the top-level value, before upgrading |
+| `clickhouse.nodeSelector` | renders `global.nodeSelector` | Inherits `global.nodeSelector`; set a map here only to override it. On a shared multi-tenant cluster the pod must be pinned, or it can land on another tenant's network-isolated nodes — a release pinned through the top-level `nodeSelector` alone fails to render with `clickhouse.enabled=true` until `global.nodeSelector` (or this key) is set |
 | `clickhouse.resourcesPreset` | `medium` | Bitnami sizing preset. The sub-chart default `small` was sized for Audit Logs alone; Langfuse shares this node for all trace storage |
 | `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
 | `clickhouse.configdFiles` | low-memory configuration | Caps the bundled server's mark cache, merge pool, and system logs so Audit Logs search fits the pod |
@@ -609,6 +610,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `langfuse-stack.langfuse.additionalEnv[].LANGFUSE_INIT_PROJECT_ID` | `default` | The project Langfuse seeds itself with on first start (it generates a cuid when unset). **Single source of truth** — the backend's `Langfuse__ClickHouse__ProjectId` is derived from this value, so the Sessions dashboard always queries the project Langfuse actually created. Change it and the backend follows automatically; the two cannot drift. A mismatch would not error, it would filter on a project holding no traces and render the dashboard empty |
 | `langfuse-stack.langfuse.nextauth.url` | `""` | Canonical Langfuse URL. **Must** equal `https://<langfuseProxy.hostname>` — a mismatch breaks the OAuth callback and causes a login loop (enforced at render time) |
 | `langfuseProxy.hostname` | `""` | Public hostname users reach Langfuse on, via the SSO proxy. Required when `langfuse-stack.enabled=true` |
+| `langfuseProxy.portalHost` | `""` (falls back to `config.authFrontendBaseUrl`) | The site that issues the user's login token. The proxy validates every token against `<portalHost>/admin/GetUserRoleInfo`, and also uses it as the default CSP `frame-ancestors` (who may embed Langfuse in an iframe). **Must be set explicitly on an INTEGRATED install that logs in through the DuploCloud portal** (`config.aiStudioIsMasterDisabled: false`): set it to the portal URL, e.g. `https://qa-aws.duplocloud.net`. Left empty there, the proxy checks the token against the Helpdesk URL, which did not issue it, and every Langfuse login fails with `403 No Permission to view this page`. Leave it empty for STANDALONE, or INTEGRATED with Helpdesk's own login URL (`aiStudioIsMasterDisabled: true`): the fallback is correct there. See [Langfuse login on an INTEGRATED install](#langfuse-login-on-an-integrated-install) |
 | `langfuseProxy.exposePublicApi` | `false` | Expose Langfuse's `/api/public/*` (SDK ingestion **and** the key-authenticated read API) unauthenticated on the public hostname. Off by default: `duplo-agent` reaches langfuse-web's ClusterIP Service directly and needs nothing here. Enable only for a deliberate external integration |
 | `langfuseProxy.image.tag` | `duploai-2641-42479232453c3cfa9a21742abbf0836311bba9fe` | SSO proxy image tag. `v0.0.16` fails to embed Langfuse in an iframe (Google's OAuth challenge triggers `NS_ERROR_XFO_VIOLATION` when rendered in a frame) |
 | `langfuseProxy.backendUrl` | `""` | Override the upstream Langfuse URL (defaults to the bundled `<release>-langfuse-stack-web:3000`) |
@@ -637,8 +639,36 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
 | `frontend.customConfig.enabled` | `false` | Serve custom UI branding config at `/custom-config/config.json` |
 | `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |
-| `nodeSelector` | `{}` | Global nodeSelector applied to all pods (per-component `nodeSelector` merges on top and wins) |
+| `global.nodeSelector` | `{}` | nodeSelector applied to **every** pod, sub-charts included (ClickHouse, MongoDB, Langfuse web/worker/postgresql/redis/s3, nfs-server, and their optional pods). Recommended way to pin a release to a tenant's nodes. A sub-chart's own `nodeSelector` **replaces** it rather than merging, and `clickhouse.keeper` never inherits it; see [Pod Scheduling](#pod-scheduling--nodeselector--tolerations) |
+| `nodeSelector` | `{}` | nodeSelector applied to this chart's own pods only — sub-charts cannot read it (per-component `nodeSelector` merges on top and wins; `global.nodeSelector` merges underneath). On a pinned release every pair here must also be in `global.nodeSelector`, or the render fails; for a key meant only for this chart's own pods, use `<component>.nodeSelector` |
 | `tolerations` | `[dedicated=hd:NoSchedule]` | Global tolerations applied to all pods, including the mongodb and nfs-server sub-charts (see note below) |
+
+### Langfuse login on an INTEGRATED install
+
+On an INTEGRATED install where users sign in through the DuploCloud portal
+(`config.aiStudioIsMasterDisabled: false`), the login token comes from the **portal**, not from Helpdesk. The
+Langfuse SSO proxy has to be told which site issued the token, so set `langfuseProxy.portalHost` explicitly:
+
+```yaml
+langfuseProxy:
+  hostname: langfuse-helpdesk.qa-apps.duplocloud.net
+  portalHost: https://qa-aws.duplocloud.net   # the DuploCloud portal that issues the login token
+```
+
+The proxy calls `<portalHost>/admin/GetUserRoleInfo` with the user's token to check their role; by default only
+`Administrator` is let in (`langfuseProxy.extraEnv` `ALLOWED_ROLES`). When `portalHost` is empty it falls back to `config.authFrontendBaseUrl`, the Helpdesk
+URL. That site never issued the token, so the check fails and every user sees `403 No Permission to view this
+page`. The same value is the default CSP `frame-ancestors`, so it also lets the portal embed Langfuse in its
+iframe.
+
+Leave `portalHost` empty on STANDALONE, and on INTEGRATED installs that keep Helpdesk's own login URL
+(`aiStudioIsMasterDisabled: true`). There the token is issued by Helpdesk itself, so the fallback is correct.
+
+| Setup | `aiStudioIsMasterDisabled` | `langfuseProxy.portalHost` |
+|---|---|---|
+| STANDALONE | `true` | leave empty |
+| INTEGRATED, Helpdesk's own login URL | `true` | leave empty |
+| INTEGRATED, login through the DuploCloud portal | `false` | **the portal URL**, e.g. `https://qa-aws.duplocloud.net` |
 
 ### Running docker commands from the agent
 
@@ -711,8 +741,59 @@ server first, then `helm upgrade` with the new value.
 ## Pod Scheduling — nodeSelector & tolerations
 
 Every component exposes `nodeSelector`, `tolerations`, and `affinity`. The top-level
-`nodeSelector` and `tolerations` are applied to **all** pods; per-component values are
-merged/appended on top.
+`nodeSelector` and `tolerations` are applied to all of this chart's own pods; per-component
+values are merged/appended on top.
+
+To pin a release to one tenant's nodes, set **`global.nodeSelector`**. Helm sub-charts cannot
+read the parent's top-level `nodeSelector`, only `global`, so `global.nodeSelector` is the one
+key every pod inherits — this chart's own pods, the ClickHouse and MongoDB sub-charts, and the
+whole Langfuse stack:
+
+```yaml
+global:
+  nodeSelector:
+    kubernetes.io/os: linux
+    tenantname: duploservices-<tenant>
+```
+
+Sub-chart pods include each sub-chart's optional pods: MongoDB's arbiter, hidden member and backup
+CronJob, and Langfuse's postgresql read replicas and backup CronJob, valkey replicas and minio
+provisioning Job.
+
+> ⚠️ **A sub-chart `nodeSelector` replaces `global.nodeSelector`; it does not add to it.** This
+> chart's own pods merge their selectors: per-component, then top-level, then `global`, with the
+> more specific one winning on a shared key. Sub-chart pods (ClickHouse, MongoDB, Langfuse) don't
+> merge. Their default *is* `global.nodeSelector`, and any explicit value, `{}` included, takes
+> its place:
+>
+> ```yaml
+> global:
+>   nodeSelector: {tenantname: t1}
+> clickhouse:
+>   nodeSelector: {kubernetes.io/os: linux}   # ClickHouse gets ONLY kubernetes.io/os: linux
+> ```
+>
+> If you set one, repeat every `global.nodeSelector` pair in it. Values files that carry every
+> chart value (written back by the upgrader, for example) have `nodeSelector: {}` on every
+> component; delete those so they inherit.
+
+**The render fails instead of mis-placing a pod.** When the release is pinned (`global.nodeSelector`
+or the top-level `nodeSelector` is set), every sub-chart pod that will render must end up with every
+pair of `global.nodeSelector` with the top-level `nodeSelector` merged over it. Otherwise the render
+fails, lists each pod's key with the pairs it is missing, and prints the `global.nodeSelector` block
+to use. This catches:
+
+- a release pinned through the top-level `nodeSelector` alone, which no sub-chart can read;
+- a sub-chart `nodeSelector` that lacks a pinned pair, `{}` included;
+- `clickhouse.keeper.nodeSelector`, which has no `global` default (Keeper is off in this chart) and must be set
+  explicitly when Keeper is enabled;
+- `langfuse-stack.postgresql.passwordUpdateJob`, which has no `nodeSelector` setting at all; leave
+  it disabled on a pinned release.
+
+A `null` `global.nodeSelector` (`nodeSelector: ~`) means "nothing pinned", the same as `{}`.
+
+A sub-chart `nodeSelector` given as a template string is checked the way the sub-chart renders it, against
+that sub-chart's own values, so `{{ toYaml .Values.primary.extraNodeLabels }}`-style values work.
 
 > ⚠️ **Tolerations are duplicated across sub-charts — keep them in sync.**
 > Helm sub-charts do **not** inherit parent values, so `mongodb.tolerations` and

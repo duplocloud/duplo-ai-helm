@@ -71,7 +71,7 @@ spec:
           configMap:
             name: {{ include "duplo-ai-helpdesk.frontend.customConfigMapName" . }}
         {{- end }}
-      {{- $nodeSelector := merge .Values.frontend.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.frontend.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
