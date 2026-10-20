@@ -638,6 +638,11 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `duploAgent.dind.port` | `2375` | TCP port dockerd listens on (pod-localhost only) |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
+| `duploAgent.networkEgress.enabled` | `false` | Bound where the agent's shell commands may connect (see [Network egress allowlist](#network-egress-allowlist)). No pod-spec change and no Kubernetes floor; needs an agent image carrying `socat` and the native filesystem sandbox |
+| `duploAgent.networkEgress.allowedDomains` | `[]` | Extra hosts to allow, on top of the built-in list and the ticket's own bound hosts. A domain covers its subdomains; CIDR ranges are not supported |
+| `duploAgent.networkEgress.deniedDomains` | `[]` | Hosts to deny outright. Denials win over allows |
+| `duploAgent.networkEgress.allowDefaults` | `true` | Include the agent's built-in allowlist (cloud control planes, source forges, package indexes) |
+| `duploAgent.networkEgress.deriveHosts` | `true` | Also allow hosts a ticket's own configuration binds it to (cluster API endpoint, MCP server URLs, the callback host) |
 | `collector.enabled` | `false` | Enable analytics collector deployment + bootstrap ConfigMap |
 | `collector.controlPlaneUrl` | `https://controlplane.prod-apps.duplocloud.net/` | Control plane base URL used by collector |
 | `collector.product.name` | `AiHelpdeskV2` | Product identifier included in collector bootstrap |
@@ -677,6 +682,89 @@ Requirements and caveats:
 - **Storage.** `/var/lib/docker` is a node-local `emptyDir` (overlay2 cannot run on the EFS PVC) and
   is wiped on pod restart. Bind mounts (`docker run -v /data/tickets/…`) work because the sidecar
   mounts the same `efs` volume at the same paths as the agent container.
+
+### Network egress allowlist
+
+`duploAgent.networkEgress.enabled=true` bounds where the agent's shell commands may connect, using
+Claude Code's own sandbox, which on the Bash path also takes over the filesystem and tenant boundary
+from the agent's bwrap wrapper. It is the deterministic complement to the agent's
+auto-mode classifier: that one reasons about what a command *means*, this one about where it can
+actually reach, so an exfiltration phrased convincingly enough still has nowhere to send anything.
+
+The chart's five values are the deployment's own policy and the **floor** beneath every
+admin-authored scope: an allowlist can be enforced before anyone opens Admin → Agent Policies, and
+break-glass does not depend on the backend being reachable. An authored policy can only narrow this
+— allow lists intersect, deny lists union, and `allowDefaults`/`deriveHosts` are one-way (a narrower
+scope may turn one off, never on).
+
+Whether the sandbox runs at all is **this chart's decision, not the settings page's**. The agent
+lets the broadest layer that states `enabled` decide, and `networkEgress.enabled` here always
+states it, so an admin cannot switch the boundary off from Admin → Agent Policies — that would
+remove it rather than narrow it, and workspace settings are writable on a delegable grant rather
+than by platform admins alone. They cannot switch it on either: enabling needs an agent image that
+carries `socat` and the native filesystem sandbox, which no UI toggle can arrange, and the agent
+pins `failIfUnavailable`, so a turn would fail rather than run unbounded.
+
+Requirements and caveats:
+
+- **No pod-spec change at all.** Earlier revisions of this feature set `procMount: Unmasked` and
+  `hostUsers: false` and refused to render below Kubernetes 1.33. None of that is needed any more,
+  and all three are gone. The agent now hands the filesystem to the same sandbox
+  (`denyRead`/`allowWrite`) so nothing nests, and passes `enableWeakerNestedSandbox` so the sandbox
+  binds `/proc` instead of mounting a fresh procfs the masked `/proc` would refuse. Dropping the
+  nested bwrap alone was **not** sufficient — that was measured — the flag is the part that
+  replaces `procMount`. Verified end to end against a masked `/proc`.
+- **Mutually exclusive with `duploAgent.dind.enabled`, and the render refuses the pair.** The
+  sandbox runs every Bash command in an *empty network namespace*, so `127.0.0.1` inside it is the
+  sandbox's own loopback with nothing listening, and the Docker client never routes a loopback
+  address through the sandbox's HTTP proxy. `DOCKER_HOST=tcp://127.0.0.1:<port>` therefore resolves
+  to nothing and every `docker` call from Bash fails with `Cannot connect to the Docker daemon`.
+  Measured: a listener on the pod's own `127.0.0.1:2375` answers from the pod and is unreachable
+  from inside the namespace, which shows no interfaces at all. Since `dind.enabled` defaults to
+  **true**, the two would otherwise combine by default and docker would break partway through a
+  ticket, reading as a broken agent rather than a configuration conflict — so set
+  `duploAgent.dind.enabled=false` to enable egress, or leave egress off to keep docker.
+- **Seccomp must permit `pivot_root`, and `duploAgent.podSecurityContext` is empty on purpose.**
+  Kubernetes defaults to an Unconfined seccomp profile, which allows it. Do **not** copy the
+  backend's `seccompProfile: type: RuntimeDefault` onto the agent pod: that blocks `pivot_root`,
+  and every sandboxed Bash command then fails before it runs with `bwrap: pivot_root: Operation
+  not permitted`, which reads as a broken allowlist rather than a seccomp denial. `SYS_ADMIN` and
+  `NET_ADMIN` are still required, and are already in `duploAgent.securityContext`.
+- **Why that mattered, not just tidiness.** `hostUsers: false` put the whole pod in a user
+  namespace, and a user namespace idmaps every volume mount. NFS and EFS have no idmap support, so
+  the `/data` volume could not be mounted: both `duplo-agent` and `dind` failed at container create
+  with `failed to set MOUNT_ATTR_IDMAP on … invalid argument (maybe the filesystem used doesn't
+  support idmap mounts on this kernel?)` and crash-looped. Confirmed on a test cluster against an
+  EFS-backed PVC; the same pod with only the `efs` volume removed ran 2/2. Every install that keeps
+  `/data` on NFS or EFS — which is all of them — would have been broken by the old shape.
+- **PodSecurity.** No longer constrained by this feature, since `procMount: Unmasked` is gone. The
+  agent namespace still needs the `privileged` level, since baseline does not allow the `SYS_ADMIN`
+  and `NET_ADMIN` caps the agent container adds.
+- **Agent image.** Needs `socat` (the sandbox runs commands in an empty network namespace and
+  bridges allowed traffic out over a unix socket) and a Claude CLI whose sandbox expresses the
+  filesystem lists the agent now relies on — verified on 2.1.220, which is what the agent image
+  pins.
+- **Off by default, deliberately.** An allowlist that is too narrow fails agent commands mid-run
+  rather than at configuration time. Widen `allowedDomains` before enabling it, and leave
+  `allowDefaults` on unless you have listed what `aws`/`kubectl`/`pip`/`gh` need — those break on
+  the first command otherwise.
+- **Hostnames only.** A URL or `host:port` is reduced to its hostname. An IP address matches
+  exactly (dotted quads share suffixes by arithmetic accident, so `0.1` must not admit `10.0.0.1`),
+  and a CIDR range is logged and skipped rather than honoured — the allowlist also guards
+  `WebFetch`, and a range there would let `WebFetch` reach what the Bash sandbox still blocks.
+
+Both halves were verified on CLI 2.1.220, which is the version the agent image pins. Egress
+enforcement **in Docker**: an allowlisted host returns 200 and a non-allowlisted one fails with
+`CONNECT tunnel failed, response 403`. The filesystem half on the same version: a thread dir under
+a denied parent is isolated and still writable, and a
+denied child of a writable parent keeps its denial, which is what tenant isolation and the
+memory-disabled case rely on. Both were then verified end to end against the built agent
+image on a **masked** `/proc`: a sibling ticket read fails `No such file or directory`, a listing
+of the sessions root shows only the pod's own thread, the thread dir is writable and the write
+lands on the real volume, `/app` is empty, an allowlisted host returns 200 and a non-allowlisted
+one is refused, and a denied child inside the writable thread dir stays unreadable. Still not
+exercised on a real cluster: the EFS/NFS mount under this shape — which is now expected to work
+precisely because the pod no longer enters a user namespace.
 
 ## Self-hosted MongoDB
 

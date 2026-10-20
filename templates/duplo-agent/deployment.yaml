@@ -1,4 +1,22 @@
 {{- if .Values.duploAgent.enabled }}
+{{- /* The egress sandbox and dind cannot both be on. The sandbox runs every Bash command in
+       an EMPTY network namespace and bridges only allowed traffic out over a unix socket, so
+       127.0.0.1 inside it is the sandbox's own loopback with nothing listening — and the
+       Docker client never routes a loopback address through the sandbox's HTTP proxy. So
+       DOCKER_HOST=tcp://127.0.0.1:<port> resolves to nothing and every `docker` call from
+       Bash fails with "Cannot connect to the Docker daemon". Measured: a listener on the
+       pod's 127.0.0.1:2375 answers from the pod and is unreachable from inside the namespace,
+       which shows no interfaces at all.
+
+       Refusing the render is the honest outcome, because dind defaults to ENABLED: the two
+       would otherwise combine by default and docker would break partway through a ticket,
+       reading as a broken agent rather than a configuration conflict. The operator picks one
+       at install instead. (A dind daemon listening on a unix socket on the shared volume
+       would not have this problem, but that is an agent-side and sidecar change, not this
+       one.) */}}
+{{- if and .Values.duploAgent.networkEgress.enabled .Values.duploAgent.dind.enabled }}
+{{- fail "duploAgent.networkEgress.enabled and duploAgent.dind.enabled are mutually exclusive. The egress sandbox runs each Bash command in an empty network namespace, so the agent cannot reach the dind daemon on 127.0.0.1 and every docker call fails. Set duploAgent.dind.enabled=false to enable networkEgress, or leave networkEgress disabled to keep docker." }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -44,6 +62,15 @@ spec:
         {{- toYaml .Values.duploAgent.podSecurityContext | nindent 8 }}
       containers:
         - name: duplo-agent
+          {{- /* No procMount or hostUsers override for networkEgress. The unmasked /proc the
+                 sandbox once needed came from NESTING the agent's own bwrap inside it; with
+                 the agent handing the filesystem to the same sandbox (denyRead/allowWrite,
+                 claude-code-generic-ai-agent network_policy.py) nothing nests, so the pod
+                 spec is unchanged by this feature. That also keeps the pod out of a user
+                 namespace, which could not mount the /data volume at all: a user namespace
+                 idmaps every volume and NFS/EFS has no idmap support, so the agent and dind
+                 both failed at create with "failed to set MOUNT_ATTR_IDMAP: invalid
+                 argument". */}}
           securityContext:
             {{- toYaml .Values.duploAgent.securityContext | nindent 12 }}
           image: "{{ .Values.duploAgent.image.repository }}:{{ .Values.duploAgent.image.tag }}"
@@ -158,6 +185,34 @@ spec:
             {{- end }}
             {{- with .Values.duploAgent.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- if .Values.duploAgent.networkEgress.enabled }}
+            {{- /* These five are the deployment's own policy, and the FLOOR beneath every
+                   admin-authored scope: an allowlist can be enforced before anyone opens the
+                   settings page, and break-glass does not depend on the backend being reachable.
+                   An authored policy can only narrow this — allow lists intersect, deny lists
+                   union, and allowDefaults/deriveHosts are one-way (off, never on).
+                   CCA_SANDBOX_NETWORK itself is NOT authorable: the agent lets the broadest
+                   layer that states it decide, which is always this env, so an admin cannot
+                   switch the boundary off from the settings page (it would remove it rather
+                   than narrow it) and cannot switch it on either, since enabling it needs an
+                   agent image carrying socat and the native filesystem sandbox — a
+                   precondition a UI toggle cannot satisfy, and the agent pins
+                   failIfUnavailable, so every turn would fail. */}}
+            - name: CCA_SANDBOX_NETWORK
+              value: "1"
+            {{- with .Values.duploAgent.networkEgress.allowedDomains }}
+            - name: CCA_SANDBOX_ALLOWED_DOMAINS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .Values.duploAgent.networkEgress.deniedDomains }}
+            - name: CCA_SANDBOX_DENIED_DOMAINS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            - name: CCA_SANDBOX_ALLOW_DEFAULTS
+              value: {{ ternary "1" "0" .Values.duploAgent.networkEgress.allowDefaults | quote }}
+            - name: CCA_SANDBOX_DERIVE_HOSTS
+              value: {{ ternary "1" "0" .Values.duploAgent.networkEgress.deriveHosts | quote }}
             {{- end }}
             {{- if .Values.duploAgent.dind.enabled }}
             - name: DOCKER_HOST
