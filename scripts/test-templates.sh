@@ -175,27 +175,36 @@ else
   pass "no nodeSelector set leaves every workload unpinned"
 fi
 
-if out="$(helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LANGFUSE[@]}" \
-  --set nodeSelector.tenantname=duploservices-t1 2>&1)"; then
-  fail "top-level-only nodeSelector fails the render" "render succeeded"
-elif grep -q "Set global.nodeSelector to include the same keys instead" <<<"$out"; then
-  pass "top-level-only nodeSelector fails the render and points at global.nodeSelector"
-else
-  fail "top-level-only nodeSelector fails the render and points at global.nodeSelector" \
-    "unexpected error: $(grep -v coalesce <<<"$out" | head -1)"
-fi
+# expect_unpinned <description> <expected problem line> [extra helm --set args...]
+# The isolation check must fail the render AND name the pod that misses the pin. Asserting on the
+# message keeps an unrelated error (a typo in the flags) from passing as the check firing.
+expect_unpinned() {
+  local desc="$1" needle="$2"
+  shift 2
+  local out
+  if out="$(helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LANGFUSE[@]}" "$@" 2>&1)"; then
+    fail "$desc" "render succeeded"
+  elif grep -q "would not get this release's node pinning" <<<"$out" && grep -qF -- "$needle" <<<"$out"; then
+    pass "$desc"
+  else
+    fail "$desc" "expected: $needle" "got: $(grep -v coalesce <<<"$out" | head -3)"
+  fi
+}
+
+# Sub-charts cannot read the top-level nodeSelector: setting only that pins this chart's pods and
+# leaves every sub-chart free, MongoDB included (it is enabled by default).
+expect_unpinned "top-level-only nodeSelector fails the render" \
+  "mongodb.nodeSelector (missing tenantname: duploservices-t1)" \
+  --set nodeSelector.tenantname=duploservices-t1
+expect_unpinned "top-level-only nodeSelector names the Langfuse pods too" \
+  "langfuse-stack.postgresql.primary.nodeSelector (missing tenantname: duploservices-t1)" \
+  --set nodeSelector.tenantname=duploservices-t1
 
 # A non-empty global.nodeSelector that lacks a top-level key would pin this chart's own pods
-# to the tenant but leave every sub-chart free -- the guard must still fire.
-if out="$(helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LANGFUSE[@]}" \
-  --set nodeSelector.tenantname=duploservices-t1 --set global.nodeSelector.os=linux 2>&1)"; then
-  fail "global.nodeSelector missing a top-level key fails the render" "render succeeded"
-elif grep -q "Set global.nodeSelector to include the same keys instead" <<<"$out"; then
-  pass "global.nodeSelector missing a top-level key fails the render"
-else
-  fail "global.nodeSelector missing a top-level key fails the render" \
-    "unexpected error: $(grep -v coalesce <<<"$out" | head -1)"
-fi
+# to the tenant but leave every sub-chart free -- the check must still fire.
+expect_unpinned "global.nodeSelector missing a top-level key fails the render" \
+  "clickhouse.nodeSelector (missing tenantname: duploservices-t1)" \
+  --set nodeSelector.tenantname=duploservices-t1 --set global.nodeSelector.os=linux
 
 render_all pinned-both --set nodeSelector.tenantname=duploservices-t1 \
   --set global.nodeSelector.tenantname=duploservices-t1
@@ -207,23 +216,75 @@ else
     "workloads: $workloads" "pinned:    $pinned"
 fi
 
-# An explicit `nodeSelector: {}` on a sub-chart replaces the default that renders global.nodeSelector.
-# Full-dump values files carry one on every component, so adding global there must fail loudly
-# instead of leaving ClickHouse and the Langfuse datastores unpinned.
-if out="$(helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LANGFUSE[@]}" \
+# An explicit sub-chart nodeSelector REPLACES the default that renders global.nodeSelector, it does
+# not add to it. `{}` (full-dump values files carry one on every component) and a custom map that
+# lacks the tenant key both drop the pin, so both must fail loudly.
+expect_unpinned "an explicit empty sub-chart nodeSelector under global.nodeSelector fails the render" \
+  "langfuse-stack.s3.nodeSelector (missing tenantname: duploservices-t1)" \
   --set global.nodeSelector.tenantname=duploservices-t1 \
-  --set-json 'clickhouse.nodeSelector={}' --set-json 'langfuse-stack.s3.nodeSelector={}' 2>&1)"; then
-  fail "an explicit empty sub-chart nodeSelector under global.nodeSelector fails the render" "render succeeded"
-elif grep -q "explicitly empty" <<<"$out" && grep -q "clickhouse.nodeSelector, langfuse-stack.s3.nodeSelector" <<<"$out"; then
-  pass "an explicit empty sub-chart nodeSelector under global.nodeSelector fails the render"
-else
-  fail "an explicit empty sub-chart nodeSelector under global.nodeSelector fails the render" \
-    "unexpected error: $(grep -v coalesce <<<"$out" | head -1)"
-fi
+  --set-json 'clickhouse.nodeSelector={}' --set-json 'langfuse-stack.s3.nodeSelector={}'
+expect_unpinned "a custom clickhouse nodeSelector without the global pairs fails the render" \
+  "clickhouse.nodeSelector (missing tenantname: duploservices-t1)" \
+  --set global.nodeSelector.tenantname=duploservices-t1 --set 'clickhouse.nodeSelector.kubernetes\.io/os=linux'
+expect_unpinned "a custom langfuse web nodeSelector without the global pairs fails the render" \
+  "langfuse-stack.langfuse.web.pod.nodeSelector (missing tenantname: duploservices-t1)" \
+  --set global.nodeSelector.tenantname=duploservices-t1 \
+  --set 'langfuse-stack.langfuse.web.pod.nodeSelector.kubernetes\.io/os=linux'
+expect_unpinned "a custom mongodb arbiter nodeSelector without the global pairs fails the render" \
+  "mongodb.arbiter.nodeSelector (missing tenantname: duploservices-t1)" \
+  --set global.nodeSelector.tenantname=duploservices-t1 --set mongodb.architecture=replicaset \
+  --set mongodb.arbiter.nodeSelector.a=b
+render_all pinned-custom-repeat --set global.nodeSelector.tenantname=duploservices-t1 \
+  --set 'clickhouse.nodeSelector.kubernetes\.io/os=linux' --set clickhouse.nodeSelector.tenantname=duploservices-t1
+pass "a custom sub-chart nodeSelector that repeats the global pairs renders"
+
+# Pods that cannot inherit global.nodeSelector: the check asks for an explicit selector instead.
+expect_unpinned "nfs-server without its own nodeSelector fails a pinned render" \
+  "nfs-server.nodeSelector (missing tenantname: duploservices-t1) -- nfs-server never reads global.nodeSelector" \
+  --set global.nodeSelector.tenantname=duploservices-t1 \
+  --set nfs-server.enabled=true --set backend.persistence.storageClass=
+expect_unpinned "ClickHouse Keeper without its own nodeSelector fails a pinned render" \
+  "clickhouse.keeper.nodeSelector (missing tenantname: duploservices-t1)" \
+  --set global.nodeSelector.tenantname=duploservices-t1 --set clickhouse.keeper.enabled=true
+expect_unpinned "postgresql's password-update Job fails a pinned render" \
+  "langfuse-stack.postgresql.passwordUpdateJob (missing tenantname: duploservices-t1) -- this Job has no nodeSelector setting" \
+  --set global.nodeSelector.tenantname=duploservices-t1 --set langfuse-stack.postgresql.passwordUpdateJob.enabled=true
 
 render_all unpinned-explicit-empty --set-json 'clickhouse.nodeSelector={}' \
   --set-json 'langfuse-stack.s3.nodeSelector={}'
 pass "explicit empty sub-chart nodeSelectors still render when nothing is pinned"
+
+# Every optional pod the sub-charts can render, not just the default topology: replica-set MongoDB
+# with arbiter, hidden member and backup CronJob; Keeper; postgresql read replicas and backup
+# CronJob; valkey replicas; minio provisioning; nfs-server. global.nodeSelector must reach each
+# one, so a pod added by a future sub-chart bump without the default fails here.
+render_all pinned-full-topology --set global.nodeSelector.tenantname=duploservices-t1 \
+  --set backend.persistence.storageClass= --set nfs-server.enabled=true \
+  --set nfs-server.nodeSelector.tenantname=duploservices-t1 \
+  --set mongodb.architecture=replicaset --set mongodb.hidden.enabled=true --set mongodb.backup.enabled=true \
+  --set clickhouse.keeper.enabled=true --set clickhouse.keeper.nodeSelector.tenantname=duploservices-t1 \
+  --set langfuse-stack.postgresql.architecture=replication --set langfuse-stack.postgresql.backup.enabled=true \
+  --set langfuse-stack.redis.architecture=replication --set langfuse-stack.s3.provisioning.enabled=true
+full="$(grep -cE '^kind: (Deployment|StatefulSet|Job|CronJob)$' "$RENDER_DIR/pinned-full-topology.yaml" || true)"
+pinned="$(grep -c "$TENANT_SELECTOR" "$RENDER_DIR/pinned-full-topology.yaml" || true)"
+missing=""
+for name in mongodb-arbiter mongodb-hidden mongodb-mongodump clickhouse-keeper langfuse-stack-postgresql-read \
+  langfuse-stack-postgresql-primary-pgdumpall langfuse-stack-redis-replicas langfuse-stack-s3-provisioning nfs-server; do
+  grep -q "^  name: helpdesk-$name$" "$RENDER_DIR/pinned-full-topology.yaml" || missing="$missing $name"
+done
+if [ -n "$missing" ]; then
+  fail "the full-topology render contains every optional pod" "not rendered:$missing"
+elif [ "$full" -gt "$workloads" ] && [ "$pinned" = "$full" ]; then
+  pass "global.nodeSelector reaches all $full workloads of the full topology, optional pods included"
+else
+  fail "global.nodeSelector reaches every workload of the full topology" \
+    "workloads: $full" "pinned:    $pinned"
+fi
+
+# A null global.nodeSelector (`--set global.nodeSelector=null`, or `nodeSelector: ~`) is "nothing
+# pinned", not a type error in every template.
+render_all null-global --set global.nodeSelector=null
+pass "a null global.nodeSelector renders"
 
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"

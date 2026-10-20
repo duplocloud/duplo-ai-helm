@@ -1,7 +1,7 @@
 dependencies:
 - name: mongodb
-  repository: https://charts.bitnami.com/bitnami
-  version: 15.6.26
+  repository: oci://quay.io/duplocloud
+  version: 15.6.26-duplocloud.1
 - name: clickhouse
   repository: https://charts.bitnami.com/bitnami
   version: 9.4.4
@@ -10,6 +10,6 @@ dependencies:
   version: 1.8.0
 - name: langfuse
   repository: oci://quay.io/duplocloud
-  version: 1.5.38-duplocloud.2
-digest: sha256:8064b7a685dd07d7265ec364784251809d04f9aa6b40323da29a24db1ce1dde0
-generated: "2026-10-19T15:53:53.454468+05:30"
+  version: 1.5.38-duplocloud.3
+digest: sha256:e2387196475acaf7f9d36f7b219bff92deef624ee9d7b511f8f0869792ec4eb2
+generated: "2026-10-20T13:13:46.394688+05:30"

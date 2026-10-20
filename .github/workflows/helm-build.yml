@@ -237,6 +237,7 @@ jobs:
             --set langfuse-stack.postgresql.primary.nodeSelector.tenantname=ci
             --set langfuse-stack.redis.primary.nodeSelector.tenantname=ci
             --set langfuse-stack.s3.nodeSelector.tenantname=ci
+            --set mongodb.nodeSelector.tenantname=ci
           )
           helm template helpdesk . -n helpdesk "${LF_FLAGS[@]}" > /tmp/langfuse-render.yaml
 
@@ -261,7 +262,8 @@ jobs:
           expect_fail 'must point at the same host'          --set langfuse-stack.langfuse.nextauth.url=https://other.example.com
           expect_fail 'clickhouse.enabled=false'             --set clickhouse.enabled=false
           expect_fail 'no LANGFUSE_INIT_USER_EMAIL entry'    --set 'langfuse-stack.langfuse.additionalEnv[0].name=X' --set 'langfuse-stack.langfuse.additionalEnv[0].value=y'
-          expect_fail 'clickhouse.nodeSelector'              --set clickhouse.nodeSelector=null
+          expect_fail 'clickhouse.nodeSelector (missing'     --set clickhouse.nodeSelector=null
+          expect_fail 'mongodb.nodeSelector (missing'        --set mongodb.nodeSelector=null
           expect_fail 'pinned to release'                    --set langfuse-stack.postgresql.fullnameOverride=other-langfuse-stack-postgresql
 
       # The bridge page's open-redirect gate is JavaScript, so a Helm render cannot exercise it. Run the
@@ -285,6 +287,7 @@ jobs:
             --set clickhouse.auth.password=ci
             --set nodeSelector.tenantname=ci
             --set clickhouse.nodeSelector.tenantname=ci
+            --set mongodb.nodeSelector.tenantname=ci
           )
           helm template helpdesk . -n helpdesk "${AUDIT_FLAGS[@]}" > /tmp/audit-render.yaml
           grep -q 'image: quay.io/duplocloud/langfuse-clickhouse:' /tmp/audit-render.yaml
@@ -295,7 +298,7 @@ jobs:
           if out=$(helm template helpdesk . -n helpdesk "${AUDIT_FLAGS[@]}" --set clickhouse.nodeSelector=null 2>&1 >/dev/null); then
             echo "expected the clickhouse.nodeSelector guard to fail the audit-only render" >&2; exit 1
           fi
-          grep -q 'clickhouse.nodeSelector must be set' <<<"$out" || { echo "wrong failure: $out" >&2; exit 1; }
+          grep -q 'clickhouse.nodeSelector (missing tenantname: ci)' <<<"$out" || { echo "wrong failure: $out" >&2; exit 1; }
       # Renders individual templates and asserts on the result, so a values/template regression (e.g. the mongodump
       # container silently reverting to the amd64-only Bitnami image) fails here instead of in a customer cluster.
       - name: Template assertions

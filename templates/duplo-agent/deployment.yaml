@@ -198,7 +198,7 @@ spec:
             sizeLimit: {{ .Values.duploAgent.dind.storage.sizeLimit }}
         {{- end }}
       {{- end }}
-      {{- $nodeSelector := merge .Values.duploAgent.nodeSelector .Values.nodeSelector .Values.global.nodeSelector }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.duploAgent.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

@@ -82,7 +82,7 @@ spec:
         - name: proxy-creds
           secret:
             secretName: langfuse-secrets
-      {{- $nodeSelector := merge .Values.langfuseProxy.nodeSelector .Values.nodeSelector .Values.global.nodeSelector }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.langfuseProxy.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

@@ -57,7 +57,7 @@ spec:
                   key: flask-app-secret
           resources:
             {{- toYaml .Values.xterm.proxy.resources | nindent 12 }}
-      {{- $nodeSelector := merge .Values.xterm.nodeSelector .Values.nodeSelector .Values.global.nodeSelector }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.xterm.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
