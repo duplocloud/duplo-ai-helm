@@ -752,6 +752,79 @@ assert_contains "Bedrock script runs on the copied busybox shell" "- /shell/busy
 assert_count "Bedrock containers are nonroot with nothing to escalate" "allowPrivilegeEscalation: false" 2 bedrock-default
 assert_contains "Bedrock job keeps the completion message" 'echo "Bedrock subscription setup complete."' bedrock-default
 
+echo
+echo "imagePullSecrets"
+
+# Every first-party template that creates pods must carry .Values.imagePullSecrets, or that
+# workload ImagePullBackOffs against a private registry. Optional components are switched on
+# so each template actually renders something to assert on.
+PULL_SECRET=my-registry-secret
+
+# assert_pull_secret <template> <name> — the render lists $PULL_SECRET under imagePullSecrets
+assert_pull_secret() {
+  if grep -A1 '^[[:space:]]*imagePullSecrets:' "$RENDER_DIR/$2.yaml" \
+    | grep -q "name: $PULL_SECRET"; then
+    pass "$1 renders imagePullSecrets"
+  else
+    fail "$1 renders imagePullSecrets" "expected imagePullSecrets entry: $PULL_SECRET"
+  fi
+}
+
+PULL_SECRET_ARGS=(
+  --set "imagePullSecrets[0].name=$PULL_SECRET"
+  "${COLLECTOR[@]}"
+  --set bedrockSubscription.enabled=true
+  --set coreMcp.enabled=true
+  --set config.duploMasterUrl=https://example.test
+  --set duploAgent.enabled=true
+  --set helpdeskMcp.enabled=true
+  --set installer.enabled=true
+  --set slackBackend.enabled=true
+  --set teamsBackend.enabled=true
+  --set xterm.enabled=true
+  --set mongodbBackup.enabled=true
+)
+POD_TEMPLATES=(
+  templates/backend/deployment.yaml
+  templates/bedrock-subscription/job.yaml
+  templates/collector/deployment.yaml
+  templates/core-mcp/deployment.yaml
+  templates/duplo-agent/deployment.yaml
+  templates/frontend/deployment.yaml
+  templates/helpdesk-mcp/deployment.yaml
+  templates/installer/statefulset.yaml
+  templates/mongodb-backup/cronjob.yaml
+  templates/slack-backend/deployment.yaml
+  templates/teams-backend/deployment.yaml
+  templates/xterm/deployment.yaml
+)
+
+for template in "${POD_TEMPLATES[@]}"; do
+  name="pullsecret-$(basename "$(dirname "$template")")"
+  render "$name" "$template" "${PULL_SECRET_ARGS[@]}"
+  assert_pull_secret "$template" "$name"
+done
+
+# langfuse-proxy and the self-hosted mongodb StatefulSet each need their own set of required
+# values to render, so they get separate renders rather than bloating the shared args.
+# langfuse-stack pins its sub-chart fullnameOverrides to release "helpdesk", so this one
+# can't go through render() (release "test").
+helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" \
+  --show-only templates/langfuse-proxy/deployment.yaml \
+  --set "imagePullSecrets[0].name=$PULL_SECRET" \
+  --set langfuse-stack.enabled=true \
+  --set langfuse-stack.langfuse.nextauth.url=https://langfuse.example.test \
+  --set langfuseProxy.hostname=langfuse.example.test \
+  --set langfuseProxy.embedding.frameAncestors=https://example.test \
+  --set clickhouse.enabled=true \
+  --set clickhouse.auth.password=ci-placeholder \
+  > "$RENDER_DIR/pullsecret-langfuse-proxy.yaml"
+assert_pull_secret templates/langfuse-proxy/deployment.yaml pullsecret-langfuse-proxy
+
+render pullsecret-mongodb-selfhosted templates/mongodb/statefulset.yaml "${SELF_HOSTED[@]}" \
+  --set "imagePullSecrets[0].name=$PULL_SECRET"
+assert_pull_secret templates/mongodb/statefulset.yaml pullsecret-mongodb-selfhosted
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1

@@ -1,6 +1,13 @@
 nameOverride: ''
 fullnameOverride: ''
+# Registry pull secrets applied to every pod this chart creates (Deployments,
+# StatefulSets, backup CronJob, Bedrock hook Job). Sub-charts (mongodb, clickhouse,
+# langfuse-stack, nfs-server) do not inherit this and take their own settings, e.g.
+# mongodb.global.imagePullSecrets / clickhouse.global.imagePullSecrets.
 imagePullSecrets: []
+# example:
+# imagePullSecrets:
+#   - name: my-registry-secret
 busyboxImage:
   repository: quay.io/duplocloud/dhi-busybox
   tag: 1-debian13
