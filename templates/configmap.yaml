@@ -43,5 +43,5 @@ data:
   DuploCloud__Authority: {{ include "duplo-ai-helpdesk.duploCloudAuthority" . | quote }}
   {{- /* One indexed key per column: the .NET environment-variable provider binds Name__0, Name__1 ... into a list. */}}
   {{- range $i, $col := .Values.analytics.deniedColumns }}
-  Analytics__Streams__audit-api-usage__DeniedColumns__{{ $i }}: {{ $col | quote }}
+  Analytics__Streams__audit-api-usage__DeniedColumns__{{ $i }}: {{ $col | default "" | quote }}
   {{- end }}

@@ -271,6 +271,17 @@ else
   fail "authority trims every trailing slash"
 fi
 
+# A blank list item is a YAML null; `quote` skips nil, which would render a key with no value and
+# make the API server reject the ConfigMap (data values must be strings).
+render cfg-blank-denied templates/configmap.yaml \
+  --set 'analytics.deniedColumns[0]=Payload' --set 'analytics.deniedColumns[1]=null' --set 'analytics.deniedColumns[2]=QueryString'
+if grep -Fq '__DeniedColumns__1: ""' "$RENDER_DIR/cfg-blank-denied.yaml" \
+  && ! grep -Eq '__DeniedColumns__[0-9]+:[[:space:]]*$' "$RENDER_DIR/cfg-blank-denied.yaml"; then
+  pass "a blank analytics.deniedColumns entry renders an empty string, not a null"
+else
+  fail "a blank analytics.deniedColumns entry renders an empty string, not a null"
+fi
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1
