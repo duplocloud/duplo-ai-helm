@@ -702,10 +702,12 @@ Requirements and caveats:
   EFS-backed PVC; the same pod with only the `efs` volume removed ran 2/2. Every install that keeps
   `/data` on NFS or EFS — which is all of them — would have been broken by the old shape.
 - **PodSecurity.** No longer constrained by this feature, since `procMount: Unmasked` is gone. The
-  agent namespace may still need to permit privileged containers for the `dind` sidecar, as before.
+  agent namespace still needs the `privileged` level, since baseline does not allow the `SYS_ADMIN`
+  and `NET_ADMIN` caps the agent container adds.
 - **Agent image.** Needs `socat` (the sandbox runs commands in an empty network namespace and
   bridges allowed traffic out over a unix socket) and a Claude CLI whose sandbox expresses the
-  filesystem lists the agent now relies on — verified on 2.1.299.
+  filesystem lists the agent now relies on — verified on 2.1.220, which is what the agent image
+  pins.
 - **Off by default, deliberately.** An allowlist that is too narrow fails agent commands mid-run
   rather than at configuration time. Widen `allowedDomains` before enabling it, and leave
   `allowDefaults` on unless you have listed what `aws`/`kubectl`/`pip`/`gh` need — those break on
@@ -715,11 +717,12 @@ Requirements and caveats:
   and a CIDR range is logged and skipped rather than honoured — the allowlist also guards
   `WebFetch`, and a range there would let `WebFetch` reach what the Bash sandbox still blocks.
 
-Egress enforcement was verified on CLI 2.1.220 **in Docker**: an allowlisted host returns 200 and a
-non-allowlisted one fails with `CONNECT tunnel failed, response 403`. The filesystem half was
-verified on 2.1.299: a thread dir under a denied parent is isolated and still writable, and a
+Both halves were verified on CLI 2.1.220, which is the version the agent image pins. Egress
+enforcement **in Docker**: an allowlisted host returns 200 and a non-allowlisted one fails with
+`CONNECT tunnel failed, response 403`. The filesystem half on the same version: a thread dir under
+a denied parent is isolated and still writable, and a
 denied child of a writable parent keeps its denial, which is what tenant isolation and the
-memory-disabled case rely on. Both halves were then verified end to end against the built agent
+memory-disabled case rely on. Both were then verified end to end against the built agent
 image on a **masked** `/proc`: a sibling ticket read fails `No such file or directory`, a listing
 of the sessions root shows only the pod's own thread, the thread dir is writable and the write
 lands on the real volume, `/app` is empty, an allowlisted host returns 200 and a non-allowlisted
