@@ -758,6 +758,11 @@ duploAgent:
     extraArgs: []
   apiAuth:
     enforce: false
+  # Overrides AGENT_CALLBACK_BASE_URL (the host the agent calls back and hands to skills as
+  # DUPLO_HOST). Empty = config.duploMasterUrl, or config.authFrontendBaseUrl when
+  # config.aiStudioIsMasterDisabled. Set to an in-cluster URL (e.g. http://<service>:60021)
+  # when the public host must not be used.
+  callbackBaseUrl: ''
   extraEnv: []
   nodeSelector: {}
   tolerations: []

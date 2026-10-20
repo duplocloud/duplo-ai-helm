@@ -109,9 +109,19 @@ spec:
                    callback is a fail-closed deny, so that would break every approval and
                    ask_human the moment apiAuth.enforce was set. In-cluster there is no auth layer
                    in front of the secret. The agent sends the secret ONLY to this host; anything
-                   else falls back to the per-ticket duplo_token. */}}
+                   else falls back to the per-ticket duplo_token.
+
+                   duploAgent.callbackBaseUrl overrides AGENT_CALLBACK_BASE_URL outright, for
+                   installs where the public host is not reachable from the agent pod and the
+                   callback has to stay in-cluster (e.g. http://<service>:<port>). */}}
             - name: AGENT_CALLBACK_BASE_URL
-              value: {{ if not .Values.config.aiStudioIsMasterDisabled }}{{ .Values.config.duploMasterUrl | quote }}{{ else }}{{ .Values.config.authFrontendBaseUrl | quote }}{{ end }}
+              {{- if .Values.duploAgent.callbackBaseUrl }}
+              value: {{ .Values.duploAgent.callbackBaseUrl | quote }}
+              {{- else if not .Values.config.aiStudioIsMasterDisabled }}
+              value: {{ .Values.config.duploMasterUrl | quote }}
+              {{- else }}
+              value: {{ .Values.config.authFrontendBaseUrl | quote }}
+              {{- end }}
             - name: AGENT_CALLBACK_INTERNAL_BASE_URL
               value: {{ printf "http://%s-backend:%v" (include "duplo-ai-helpdesk.fullname" .) .Values.backend.service.port | quote }}
             {{- if .Values.gracefulDrain.enabled }}
