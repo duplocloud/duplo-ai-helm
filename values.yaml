@@ -175,7 +175,6 @@ secrets:
   existingSecret: ''
   mongoDbConnectionString: ''
   clickHouseConnectionString: ''
-  langfuseClickHouseConnectionString: ''
   jwtSharedSecret: ''
   encryptionMasterKey: ''
   googleClientId: ''

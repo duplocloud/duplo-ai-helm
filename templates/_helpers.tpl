@@ -267,8 +267,8 @@ from "nobody has used it yet". Deriving both from this one value makes that drif
 than merely documented.
 
 Returns "" when langfuse-stack is disabled or the var is absent; configmap.yaml then omits the key
-rather than sending an empty one, leaving the backend's own default in force (an operator pointing
-at an external Langfuse sets Langfuse:ClickHouse:ProjectId themselves). A values file that overrides
+rather than sending an empty one, leaving the backend's own default in force (session search is
+disabled in that case anyway -- Langfuse__ClickHouse__Enabled is gated on langfuse-stack.enabled too). A values file that overrides
 additionalEnv drops every LANGFUSE_INIT_* var, since Helm replaces lists wholesale — validateRequired
 already fails the render for that case via LANGFUSE_INIT_USER_EMAIL, so this does not repeat it.
 */}}
