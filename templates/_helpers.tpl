@@ -317,7 +317,7 @@ Fails if nfs-server is enabled alongside an explicit storageClass (conflicting c
        hold it as '', which is harmless. No version in the message: the chart version and
        appVersion differ, and either would read as wrong to someone checking `helm list`. */}}
 {{- if .Values.secrets.langfuseClickHouseConnectionString }}
-{{- fail "secrets.langfuseClickHouseConnectionString has been removed. External Langfuse ClickHouse is not supported; Langfuse session search requires langfuse-stack.enabled=true. Remove the value (DUPLOAI-4514)." }}
+{{- fail "secrets.langfuseClickHouseConnectionString has been removed. External Langfuse ClickHouse is not supported (Audit Logs' externalClickhouse.* is unaffected); Langfuse session search requires langfuse-stack.enabled=true. Remove the value (DUPLOAI-4514)." }}
 {{- end }}
 {{- /* Drain budgets must stay meaningfully positive: the deployments derive the app's
 shutdown ceiling as grace - preStop - margin(30/70), so an undersized grace period

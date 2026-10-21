@@ -101,8 +101,9 @@ For detailed release process documentation, see [RELEASE_PROCESS.md](docs/RELEAS
 ### Upgrade notes
 
 **Langfuse Sessions search follows `langfuse-stack.enabled` (DUPLOAI-4514).** Earlier charts also
-switched it on when `clickhouse.enabled` or `secrets.existingSecret` was set, even with no Langfuse
-deployed, which made the Sessions page return 500. After upgrading:
+switched it on when `clickhouse.enabled`, `secrets.existingSecret` or
+`secrets.langfuseClickHouseConnectionString` was set, even with no Langfuse deployed, which made
+the Sessions page return 500. After upgrading:
 
 - Without `langfuse-stack.enabled=true` the page shows "Langfuse session search is not enabled".
 - **Breaking:** an external Langfuse ClickHouse is not supported. `secrets.langfuseClickHouseConnectionString`
