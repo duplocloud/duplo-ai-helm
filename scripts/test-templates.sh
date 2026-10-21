@@ -150,12 +150,17 @@ LANGFUSE=(
   --set langfuse-stack.langfuse.nextauth.url=https://langfuse.example.test
 )
 
-# render_all <name> [extra helm --set args...] — full render, no --show-only
+# render_all <name> [extra helm args...] — full render unless the extra args add --show-only.
+# Helm's stderr is kept: on a failed render it is printed (minus the known, harmless coalesce
+# warning about s3.nodeSelector) before `set -e` aborts, so the cause is never silent.
 render_all() {
   local name="$1"
   shift
-  helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LANGFUSE[@]}" "$@" \
-    > "$RENDER_DIR/$name.yaml" 2>/dev/null
+  if ! helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LANGFUSE[@]}" "$@" \
+    > "$RENDER_DIR/$name.yaml" 2> "$RENDER_DIR/$name.err"; then
+    grep -v 'coalesce.go' "$RENDER_DIR/$name.err" >&2 || true
+    return 1
+  fi
 }
 
 render_all pinned-global --set global.nodeSelector.tenantname=duploservices-t1
@@ -317,6 +322,59 @@ fi
 # pinned", not a type error in every template.
 render_all null-global --set global.nodeSelector=null
 pass "a null global.nodeSelector renders"
+
+echo
+echo "Langfuse session search gate (DUPLOAI-4514)"
+
+# Only Langfuse creates the traces/observations tables session search reads. With the bundled
+# ClickHouse on for Audit Trail but no Langfuse, the backend used to get Enabled=true plus a
+# connection string to the empty "langfuse" database, and the Sessions page returned 500.
+# BASE_ARGS already sets secrets.existingSecret, which on its own also used to flip Enabled on.
+# assert_contains / assert_lacks <label> <name> <fixed string>
+assert_contains() {
+  if grep -qF -- "$3" "$RENDER_DIR/$2.yaml"; then pass "$1"; else fail "$1" "expected to find: $3"; fi
+}
+assert_lacks() {
+  if grep -qF -- "$3" "$RENDER_DIR/$2.yaml"; then fail "$1" "must not contain: $3"; else pass "$1"; fi
+}
+
+CLICKHOUSE_ONLY=(--set clickhouse.enabled=true)
+render lf-off-cm templates/configmap.yaml "${CLICKHOUSE_ONLY[@]}"
+render lf-off-chsecret templates/clickhouse-secret.yaml "${CLICKHOUSE_ONLY[@]}"
+render lf-off-backend templates/backend/deployment.yaml "${CLICKHOUSE_ONLY[@]}"
+assert_contains "ClickHouse without Langfuse: session search is disabled" lf-off-cm \
+  'Langfuse__ClickHouse__Enabled: "false"'
+assert_lacks "ClickHouse without Langfuse: no Langfuse connection string in the ClickHouse Secret" \
+  lf-off-chsecret "Langfuse__ClickHouse__ConnectionString"
+assert_contains "ClickHouse without Langfuse: the audit connection string is still there" \
+  lf-off-chsecret "Audit__ClickHouse__ConnectionString"
+assert_lacks "ClickHouse without Langfuse: the backend gets no Langfuse connection string" \
+  lf-off-backend "Langfuse__ClickHouse__ConnectionString"
+
+render_all lf-on-cm --show-only templates/configmap.yaml
+render_all lf-on-chsecret --show-only templates/clickhouse-secret.yaml
+render_all lf-on-backend --show-only templates/backend/deployment.yaml
+assert_contains "Langfuse enabled: session search is enabled" lf-on-cm \
+  'Langfuse__ClickHouse__Enabled: "true"'
+assert_contains "Langfuse enabled: the ClickHouse Secret carries the Langfuse connection string" \
+  lf-on-chsecret "Langfuse__ClickHouse__ConnectionString"
+assert_contains "Langfuse enabled: the backend reads it from the ClickHouse Secret" \
+  lf-on-backend "key: Langfuse__ClickHouse__ConnectionString"
+
+# The removed external-Langfuse value must fail loudly, not be silently ignored. An explicit ''
+# (values files that carry every chart key) must still render.
+removed_msg="secrets.langfuseClickHouseConnectionString has been removed"
+if out="$(helm template test "$CHART_DIR" "${BASE_ARGS[@]}" \
+  --set secrets.langfuseClickHouseConnectionString="Host=external;Database=langfuse" 2>&1)"; then
+  fail "a set secrets.langfuseClickHouseConnectionString fails the render" "render succeeded"
+elif grep -qF -- "$removed_msg" <<<"$out"; then
+  pass "a set secrets.langfuseClickHouseConnectionString fails the render"
+else
+  fail "a set secrets.langfuseClickHouseConnectionString fails the render" \
+    "expected: $removed_msg" "got: $(grep -v coalesce <<<"$out" | head -3)"
+fi
+render lf-removed-empty templates/configmap.yaml --set-string secrets.langfuseClickHouseConnectionString=
+pass "an empty secrets.langfuseClickHouseConnectionString still renders"
 
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"

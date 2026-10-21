@@ -267,10 +267,11 @@ from "nobody has used it yet". Deriving both from this one value makes that drif
 than merely documented.
 
 Returns "" when langfuse-stack is disabled or the var is absent; configmap.yaml then omits the key
-rather than sending an empty one, leaving the backend's own default in force (an operator pointing
-at an external Langfuse sets Langfuse:ClickHouse:ProjectId themselves). A values file that overrides
-additionalEnv drops every LANGFUSE_INIT_* var, since Helm replaces lists wholesale — validateRequired
-already fails the render for that case via LANGFUSE_INIT_USER_EMAIL, so this does not repeat it.
+rather than sending an empty one, leaving the backend's own default in force (session search is
+disabled in that case anyway -- Langfuse__ClickHouse__Enabled is gated on langfuse-stack.enabled
+too). A values file that overrides additionalEnv drops every LANGFUSE_INIT_* var, since Helm
+replaces lists wholesale — validateRequired already fails the render for that case via
+LANGFUSE_INIT_USER_EMAIL, so this does not repeat it.
 */}}
 {{- define "duplo-ai-helpdesk.langfuseProjectId" -}}
 {{- $langfuse := index .Values "langfuse-stack" }}
@@ -310,6 +311,14 @@ manages that Secret's contents.
 Fails if nfs-server is enabled alongside an explicit storageClass (conflicting config).
 */}}
 {{- define "duplo-ai-helpdesk.validateRequired" -}}
+{{- /* secrets.langfuseClickHouseConnectionString was removed (DUPLOAI-4514): session search is
+       gated on langfuse-stack.enabled alone, so a value left set would be silently ignored. Fail
+       loudly instead. Only a non-empty value fails -- values files that carry every chart key
+       hold it as '', which is harmless. No version in the message: the chart version and
+       appVersion differ, and either would read as wrong to someone checking `helm list`. */}}
+{{- if .Values.secrets.langfuseClickHouseConnectionString }}
+{{- fail "secrets.langfuseClickHouseConnectionString has been removed. External Langfuse ClickHouse is not supported (Audit Logs' externalClickhouse.* is unaffected); Langfuse session search requires langfuse-stack.enabled=true. Remove the value (DUPLOAI-4514)." }}
+{{- end }}
 {{- /* Drain budgets must stay meaningfully positive: the deployments derive the app's
 shutdown ceiling as grace - preStop - margin(30/70), so an undersized grace period
 renders a zero or NEGATIVE budget — no drain at all, silently inverting the feature
