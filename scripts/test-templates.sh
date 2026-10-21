@@ -318,6 +318,49 @@ fi
 render_all null-global --set global.nodeSelector=null
 pass "a null global.nodeSelector renders"
 
+echo
+echo "Langfuse session search gate (DUPLOAI-4514)"
+
+# Only Langfuse creates the traces/observations tables session search reads. With the bundled
+# ClickHouse on for Audit Trail but no Langfuse, the backend used to get Enabled=true plus a
+# connection string to the empty "langfuse" database, and the Sessions page returned 500.
+# BASE_ARGS already sets secrets.existingSecret, which on its own also used to flip Enabled on.
+# assert_contains / assert_lacks <label> <name> <fixed string>
+assert_contains() {
+  if grep -qF -- "$3" "$RENDER_DIR/$2.yaml"; then pass "$1"; else fail "$1" "expected to find: $3"; fi
+}
+assert_lacks() {
+  if grep -qF -- "$3" "$RENDER_DIR/$2.yaml"; then fail "$1" "must not contain: $3"; else pass "$1"; fi
+}
+
+CLICKHOUSE_ONLY=(--set clickhouse.enabled=true)
+render lf-off-cm templates/configmap.yaml "${CLICKHOUSE_ONLY[@]}"
+render lf-off-chsecret templates/clickhouse-secret.yaml "${CLICKHOUSE_ONLY[@]}"
+render lf-off-backend templates/backend/deployment.yaml "${CLICKHOUSE_ONLY[@]}"
+assert_contains "ClickHouse without Langfuse: session search is disabled" lf-off-cm \
+  'Langfuse__ClickHouse__Enabled: "false"'
+assert_lacks "ClickHouse without Langfuse: no Langfuse connection string in the ClickHouse Secret" \
+  lf-off-chsecret "Langfuse__ClickHouse__ConnectionString"
+assert_contains "ClickHouse without Langfuse: the audit connection string is still there" \
+  lf-off-chsecret "Audit__ClickHouse__ConnectionString"
+assert_lacks "ClickHouse without Langfuse: the backend gets no Langfuse connection string" \
+  lf-off-backend "Langfuse__ClickHouse__ConnectionString"
+
+# Released as "helpdesk", like render_all: the langfuse-stack fullnameOverrides are pinned to it.
+render_langfuse() {
+  helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LANGFUSE[@]}" --show-only "$2" \
+    > "$RENDER_DIR/$1.yaml" 2>/dev/null
+}
+render_langfuse lf-on-cm templates/configmap.yaml
+render_langfuse lf-on-chsecret templates/clickhouse-secret.yaml
+render_langfuse lf-on-backend templates/backend/deployment.yaml
+assert_contains "Langfuse enabled: session search is enabled" lf-on-cm \
+  'Langfuse__ClickHouse__Enabled: "true"'
+assert_contains "Langfuse enabled: the ClickHouse Secret carries the Langfuse connection string" \
+  lf-on-chsecret "Langfuse__ClickHouse__ConnectionString"
+assert_contains "Langfuse enabled: the backend reads it from the ClickHouse Secret" \
+  lf-on-backend "key: Langfuse__ClickHouse__ConnectionString"
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1
