@@ -15,7 +15,7 @@ spec:
     metadata:
       annotations:
         {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
-        # Served as /release/release.json via the downwardAPI volume below (nginx cannot read env).
+        # Served as /ai-suite-dist/release/release.json via the downwardAPI volume below (nginx cannot read env).
         duplo.io/release-info: {{ dict "release_tag" (.Values.frontend.image.tag | default "" | toString) | toJson | quote }}
         {{- with omit (.Values.frontend.podAnnotations | default dict) "duplo.io/release-info" }}
         {{- toYaml . | nindent 8 }}
@@ -50,7 +50,7 @@ spec:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
           volumeMounts:
             - name: release-info
-              mountPath: /usr/share/nginx/html/release
+              mountPath: /usr/share/nginx/html/ai-suite-dist/release
               readOnly: true
             {{- if .Values.frontend.customConfig.enabled }}
             # Directory mount (no subPath): kubelet sync updates branding without a restart.
