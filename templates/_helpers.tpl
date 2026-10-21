@@ -795,3 +795,24 @@ lifecycle:
     exec:
       command: ["/bin/sh", "-c", "sleep {{ int .preStopSleepSeconds }}"]
 {{- end }}
+
+{{/*
+The operator-chosen pairing audience, or "" when the chart should generate one.
+Precedence: secrets.duploCloudPairingAudience, then an explicit collector.product.auth.audience.
+The legacy uniform audience (AiHelpDeskV2-app) and an empty value both count as UNSET: the legacy value
+can still arrive from an install's stored values or from release channel files, and must never become
+the per-deployment secret.
+*/}}
+{{- define "duplo-ai-helpdesk.pairingAudienceExplicit" -}}
+{{- $legacy := "AiHelpDeskV2-app" -}}
+{{- $fromCollector := .Values.collector.product.auth.audience | default "" | toString | trim -}}
+{{- if eq $fromCollector $legacy }}{{ $fromCollector = "" }}{{ end -}}
+{{- .Values.secrets.duploCloudPairingAudience | default $fromCollector -}}
+{{- end }}
+
+{{/*
+Authority for service-to-service token validation (JWKS at {Authority}/.well-known/jwks.json): the control plane base URL without trailing slashes.
+*/}}
+{{- define "duplo-ai-helpdesk.duploCloudAuthority" -}}
+{{- regexReplaceAll "/+$" (.Values.collector.controlPlaneUrl | default "" | toString | trim) "" -}}
+{{- end }}
