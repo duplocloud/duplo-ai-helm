@@ -1,13 +1,6 @@
 nameOverride: ''
 fullnameOverride: ''
-# Registry pull secrets applied to every pod this chart creates (Deployments,
-# StatefulSets, backup CronJob, Bedrock hook Job). Sub-charts (mongodb, clickhouse,
-# langfuse-stack, nfs-server) do not inherit this and take their own settings, e.g.
-# mongodb.global.imagePullSecrets / clickhouse.global.imagePullSecrets.
 imagePullSecrets: []
-# example:
-# imagePullSecrets:
-#   - name: my-registry-secret
 busyboxImage:
   repository: quay.io/duplocloud/dhi-busybox
   tag: 1-debian13
@@ -29,7 +22,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.0.6-5679cd9c
+    tag: dev-1.0.6-8221de55
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -127,7 +120,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: d5bf81c0cb343a7e8ecd84c42a820d9d8828db16-linux-amd64
+    tag: 80dfe765a5cc7153bf2279ff692db53322cde43d-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -640,7 +633,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-c8057ab
+    tag: dev-0.1.2-5f26c99
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 1800
