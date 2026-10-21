@@ -111,14 +111,32 @@ spec:
                    in front of the secret. The agent sends the secret ONLY to this host; anything
                    else falls back to the per-ticket duplo_token.
 
-                   duploAgent.callbackBaseUrl overrides AGENT_CALLBACK_BASE_URL outright, for
-                   installs where the public host is not reachable from the agent pod and the
-                   callback has to stay in-cluster (e.g. http://<service>:<port>). */}}
+                   duploAgent.callbackBaseUrl overrides AGENT_CALLBACK_BASE_URL on a standalone
+                   install (aiStudioIsMasterDisabled=true), where the public host is
+                   authFrontendBaseUrl and the agent may have to reach this release's backend
+                   in-cluster instead. It also becomes DUPLO_HOST, so it is refused on an
+                   integrated install: there DUPLO_HOST has to stay the portal, and pointing it
+                   anywhere else breaks every skill's Duplo API call. It is also refused next to
+                   an extraEnv entry of the same name, which would silently win as a duplicate. */}}
+            {{- $callbackOverride := .Values.duploAgent.callbackBaseUrl | default "" | trim | trimSuffix "/" }}
+            {{- if $callbackOverride }}
+            {{- if not .Values.config.aiStudioIsMasterDisabled }}
+            {{- fail "duploAgent.callbackBaseUrl is only supported when config.aiStudioIsMasterDisabled=true. AGENT_CALLBACK_BASE_URL is also the skills' DUPLO_HOST, which on an integrated install must stay config.duploMasterUrl (the portal)." }}
+            {{- end }}
+            {{- if not (or (hasPrefix "http://" $callbackOverride) (hasPrefix "https://" $callbackOverride)) }}
+            {{- fail (printf "duploAgent.callbackBaseUrl must start with http:// or https://, got %q" $callbackOverride) }}
+            {{- end }}
+            {{- range .Values.duploAgent.extraEnv }}
+            {{- if eq (toString .name) "AGENT_CALLBACK_BASE_URL" }}
+            {{- fail "Set AGENT_CALLBACK_BASE_URL with duploAgent.callbackBaseUrl or duploAgent.extraEnv, not both." }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             - name: AGENT_CALLBACK_BASE_URL
-              {{- if .Values.duploAgent.callbackBaseUrl }}
-              value: {{ .Values.duploAgent.callbackBaseUrl | quote }}
+              {{- if $callbackOverride }}
+              value: {{ $callbackOverride | quote }}
               {{- else if not .Values.config.aiStudioIsMasterDisabled }}
-              value: {{ .Values.config.duploMasterUrl | quote }}
+              value: {{ required "config.duploMasterUrl is required when config.aiStudioIsMasterDisabled=false. It is the agent's callback host and the skills' DUPLO_HOST." .Values.config.duploMasterUrl | quote }}
               {{- else }}
               value: {{ .Values.config.authFrontendBaseUrl | quote }}
               {{- end }}

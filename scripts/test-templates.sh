@@ -825,6 +825,40 @@ render pullsecret-mongodb-selfhosted templates/mongodb/statefulset.yaml "${SELF_
   --set "imagePullSecrets[0].name=$PULL_SECRET"
 assert_pull_secret templates/mongodb/statefulset.yaml pullsecret-mongodb-selfhosted
 
+# duploAgent.callbackBaseUrl overrides AGENT_CALLBACK_BASE_URL, which the agent also hands to
+# skills as DUPLO_HOST, so it is limited to standalone installs and checked at render time.
+AGENT_DEPLOYMENT=templates/duplo-agent/deployment.yaml
+STANDALONE=(--set config.aiStudioIsMasterDisabled=true --set config.authFrontendBaseUrl=https://hd.example.test)
+INTEGRATED=(--set config.aiStudioIsMasterDisabled=false --set config.duploMasterUrl=https://portal.example.test)
+
+render callback-standalone "$AGENT_DEPLOYMENT" "${STANDALONE[@]}"
+assert_has "callback: standalone defaults to authFrontendBaseUrl" callback-standalone '            - name: AGENT_CALLBACK_BASE_URL
+              value: "https://hd.example.test"'
+
+render callback-integrated "$AGENT_DEPLOYMENT" "${INTEGRATED[@]}"
+assert_has "callback: integrated defaults to duploMasterUrl" callback-integrated '            - name: AGENT_CALLBACK_BASE_URL
+              value: "https://portal.example.test"'
+
+render callback-override "$AGENT_DEPLOYMENT" "${STANDALONE[@]}" \
+  --set duploAgent.callbackBaseUrl=http://test-helpdesk-backend:60021/
+assert_has "callback: the override wins, trailing / stripped" callback-override '            - name: AGENT_CALLBACK_BASE_URL
+              value: "http://test-helpdesk-backend:60021"'
+assert_count "callback: AGENT_CALLBACK_BASE_URL is set once" "name: AGENT_CALLBACK_BASE_URL" 1 callback-override
+
+render_fails "callback: the override is refused on an integrated install" \
+  "only supported when config.aiStudioIsMasterDisabled=true" "$AGENT_DEPLOYMENT" "${INTEGRATED[@]}" \
+  --set duploAgent.callbackBaseUrl=http://test-helpdesk-backend:60021
+render_fails "callback: the override needs an http(s) scheme" \
+  "must start with http:// or https://" "$AGENT_DEPLOYMENT" "${STANDALONE[@]}" \
+  --set duploAgent.callbackBaseUrl=test-helpdesk-backend:60021
+render_fails "callback: the override and an extraEnv entry of the same name are refused together" \
+  "not both" "$AGENT_DEPLOYMENT" "${STANDALONE[@]}" \
+  --set duploAgent.callbackBaseUrl=http://test-helpdesk-backend:60021 \
+  --set "duploAgent.extraEnv[0].name=AGENT_CALLBACK_BASE_URL" \
+  --set "duploAgent.extraEnv[0].value=http://other:1"
+render_fails "callback: an integrated install needs duploMasterUrl" \
+  "config.duploMasterUrl is required" "$AGENT_DEPLOYMENT" --set config.aiStudioIsMasterDisabled=false
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1
