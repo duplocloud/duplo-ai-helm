@@ -150,7 +150,7 @@ render selfhosted-hardened-inherit "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" \
   --set mongodb.selfHosted.hardened=true \
   --set mongodbBackup.image=null
 assert_images "selfHosted hardened: image=null runs on the hardened tools image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:70ec8495bc60dc1cced1e769cc59aea4e2d02661ccb144b60152461fc66ece41" selfhosted-hardened-inherit
+  "quay.io/duplocloud/dhi-mongodb@sha256:c903372b6b65da0eac81c18078e6e7267e9a8923db59346ea5b64e3f38324886" selfhosted-hardened-inherit
 if grep -q 'key: kubernetes.io/arch' "$RENDER_DIR/selfhosted-hardened-inherit.yaml"; then
   pass "selfHosted hardened: the tools-image backup requires amd64 nodes"
 else
@@ -873,7 +873,7 @@ MONGODB_STATEFULSET=templates/mongodb/statefulset.yaml
 
 render mongo-provider-default "$MONGODB_STATEFULSET"
 assert_uses "the self-hosted StatefulSet is the default, on the hardened image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:ea2ce76965b9eccd83793d0ba9306eeef9ab2b2660cbf27fd2338b9a15b8ae4c" mongo-provider-default
+  "quay.io/duplocloud/dhi-mongodb@sha256:e000ed5f1014640af9b6da7d742e28ddc8ccc251a3d3282300356d2bca0239b1" mongo-provider-default
 assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
   "refusing to initialise it" mongo-provider-default
 assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-provider-default

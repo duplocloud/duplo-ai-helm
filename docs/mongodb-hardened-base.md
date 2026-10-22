@@ -67,8 +67,8 @@ The backend's and the collector's MongoDB waits are not part of this change; the
 ## Needs outside this repo
 
 - `quay.io/duplocloud/dhi-mongodb` carries the mirrors of `dhi.io/mongodb:8.0-debian13` and `:8.0-debian13-compat` that
-  the default pins by digest. They are from September (8.0.32); DHI publishes 8.0.34 now, so the mirror and the
-  digests in `values.yaml` need refreshing before the release. The kind proof pulls `dhi.io` directly with a pull
+  the default pins by digest (8.0.34, mirrored 2026-10-19). A mirror refresh deletes the manifests the old digests
+  named, so the pins in `values.yaml` move with every refresh. The kind proof pulls `dhi.io` directly with a pull
   secret.
 - The nightly scan (`nightly-image-scan.yml`) follows `mongodb.image.tag` for the Bitnami provider; a job for the
   hardened tags belongs with DUPLOAI-4527 (scan every HelpDesk image).
