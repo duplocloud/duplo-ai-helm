@@ -70,5 +70,5 @@ The backend's and the collector's MongoDB waits are not part of this change; the
   the default pins by digest (8.0.34, mirrored 2026-10-19). A mirror refresh deletes the manifests the old digests
   named, so the pins in `values.yaml` move with every refresh. The kind proof pulls `dhi.io` directly with a pull
   secret.
-- The nightly scan (`nightly-image-scan.yml`) follows `mongodb.image.tag` for the Bitnami provider; a job for the
-  hardened tags belongs with DUPLOAI-4527 (scan every HelpDesk image).
+- The scheduled scan (`nightly-image-scan.yml`) reads the hardened server and tools tags and the backup image's tag
+  from `values.yaml` on `main` (DUPLOAI-4527), so it follows the released chart.
