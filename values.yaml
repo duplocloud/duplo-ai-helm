@@ -727,16 +727,12 @@ duploAgent:
       - SYS_ADMIN
       - NET_ADMIN
   networkEgress:
-    enabled: true
     allowedDomains: []
     deniedDomains: []
     allowDefaults: true
     deriveHosts: true
-  # Off while networkEgress is on. The template refuses the pair: the egress sandbox
-  # puts each Bash command in an empty network namespace, so it cannot reach dockerd on
-  # 127.0.0.1. Set this true and networkEgress.enabled false to keep docker.
   dind:
-    enabled: false
+    enabled: true
     image:
       repository: docker
       tag: 27-dind
