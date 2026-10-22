@@ -149,7 +149,7 @@ spec:
           volumes:
             - name: datadir
               persistentVolumeClaim:
-                claimName: {{ .Values.mongodbBackup.storage.existingClaim | default (printf "%s-mongodump" (include "duplo-ai-helpdesk.mongodb.fullname" .)) }}
+                claimName: {{ include "duplo-ai-helpdesk.mongodb.dumpClaim" . }}
             - name: tmp
               emptyDir: {}
 {{- end }}

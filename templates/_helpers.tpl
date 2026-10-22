@@ -104,7 +104,7 @@ templates/mongodb/*.yaml is emitted before templates/validate.yaml — a raw
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.validate" -}}
 {{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled -}}
-{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the self-hosted StatefulSet." -}}
+{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. The self-hosted StatefulSet is the default (mongodb.selfHosted.enabled=true); to stay on the Bitnami sub-chart, set mongodb.enabled=true and mongodb.selfHosted.enabled=false." -}}
 {{- end -}}
 {{- end }}
 
@@ -125,6 +125,55 @@ on PVC, Service, StatefulSet, or Deployment names.
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.selfHostedFullname" -}}
 {{- printf "%s-mongodb-selfhosted" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+The self-hosted root password. mongodb.auth.rootPassword when set; otherwise the password the release already uses,
+read from the Bitnami Secret (mongodb.auth.existingSecret, else <release>-mongodb, key mongodb-root-password) or from
+the self-hosted Secret; otherwise a new random one. The result is written back to mongodb.auth.rootPassword, so the
+Secrets and the backend's connection string read the same value in one render. A Bitnami release that moves to the
+self-hosted provider keeps its password, so the restored data, the root user and the backend all agree.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.rootPassword" -}}
+{{- $auth := .Values.mongodb.auth -}}
+{{- if not $auth.rootPassword -}}
+{{- $bitnami := $auth.existingSecret | default (include "duplo-ai-helpdesk.mongodb.fullname" .) -}}
+{{- $pw := (lookup "v1" "Secret" .Release.Namespace $bitnami) | dig "data" "mongodb-root-password" "" | b64dec -}}
+{{- if not $pw -}}
+{{- $pw = (lookup "v1" "Secret" .Release.Namespace (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .)) | dig "data" "MONGO_INITDB_ROOT_PASSWORD" "" | b64dec -}}
+{{- end -}}
+{{- $_ := set $auth "rootPassword" ($pw | default (randAlphaNum 32)) -}}
+{{- end -}}
+{{- $auth.rootPassword -}}
+{{- end }}
+
+{{/*
+"true" when this upgrade moves a running Bitnami MongoDB to the self-hosted provider: self-hosted is on,
+mongodb.selfHosted.migrateFromBitnami is on, and the release namespace still holds the Bitnami workload
+(<release>-mongodb: a Deployment in standalone mode, a StatefulSet as a replica set). The lookup is empty under
+`helm template` and a client-side dry run, so those render no migration.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.migrateFromBitnami" -}}
+{{- if and .Values.mongodb.selfHosted.enabled .Values.mongodb.selfHosted.migrateFromBitnami -}}
+{{- $name := include "duplo-ai-helpdesk.mongodb.fullname" . -}}
+{{- if or (lookup "apps/v1" "Deployment" .Release.Namespace $name) (lookup "apps/v1" "StatefulSet" .Release.Namespace $name) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The PersistentVolumeClaim the mongodump CronJob writes to. The migration dump goes there too.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.dumpClaim" -}}
+{{- .Values.mongodbBackup.storage.existingClaim | default (printf "%s-mongodump" (include "duplo-ai-helpdesk.mongodb.fullname" .)) -}}
+{{- end }}
+
+{{/*
+The migration dump's path inside the dump volume (below mongodbBackup.storage.subPath when that is set).
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.migrationArchive" -}}
+helpdesk-migration/bitnami.archive.gz
 {{- end }}
 
 {{/*
@@ -194,7 +243,7 @@ Falls back to secrets.mongoDbConnectionString when neither is on (external Mongo
 {{- if .Values.mongodb.enabled -}}
 {{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.fullname" .) -}}
 {{- else if .Values.mongodb.selfHosted.enabled -}}
-{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
+{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser (include "duplo-ai-helpdesk.mongodb.rootPassword" .) (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
 {{- else -}}
 {{- .Values.secrets.mongoDbConnectionString -}}
 {{- end -}}

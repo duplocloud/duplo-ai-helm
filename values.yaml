@@ -215,7 +215,7 @@ nfs-server:
     name: nfs
   tolerations: *id001
 mongodb:
-  enabled: true
+  enabled: false
   tolerations: *id001
   image:
     registry: quay.io
@@ -231,8 +231,9 @@ mongodb:
     existingClaim: ''
     resourcePolicy: keep
   selfHosted:
-    enabled: false
+    enabled: true
     hardened: true
+    migrateFromBitnami: true
     image:
       repository: quay.io/duplocloud/mongodb
       tag: 7.0.14

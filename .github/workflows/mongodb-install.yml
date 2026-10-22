@@ -5,9 +5,10 @@
 #   Hardened Images tags pulled straight from dhi.io (pull secret from the organization credentials; the chart points
 #   at the Quay mirror of the same tags) with the backup on the tools image, and the multi-arch upstream mirror that
 #   mongodb.selfHosted.hardened=false falls back to. Both set the flag explicitly.
-# migrate: a release on the default Bitnami provider moves to the hardened self-hosted StatefulSet by the documented
-#   dump, flip, restore procedure through `helm upgrade`, keeping the Bitnami data volume, then raises the feature
-#   compatibility version.
+# migrate: a release on the Bitnami provider moves to the default hardened self-hosted StatefulSet with a plain
+#   `helm upgrade` and no password: the pre-upgrade hook dumps the Bitnami server, the bootstrap restores the dump before
+#   mongod serves, the password carries over from the Bitnami Secret, and the Bitnami data volume stays. A second
+#   upgrade then leaves the data alone. Finally it raises the feature compatibility version.
 name: MongoDB install (kind)
 
 on:
@@ -295,10 +296,12 @@ jobs:
           set -euo pipefail
           pw=$(openssl rand -hex 16)
           echo "::add-mask::$pw"
+          echo "MONGO_PW=$pw" >> "$GITHUB_ENV"
           echo "BITNAMI_URI=mongodb://authuser:$pw@$RELEASE-mongodb:27017/?authSource=admin" >> "$GITHUB_ENV"
           echo "SELFHOSTED_URI=mongodb://authuser:$pw@$RELEASE-mongodb-selfhosted:27017/?authSource=admin" >> "$GITHUB_ENV"
           # The release carries only what the migration needs; the application workloads that cannot start without a
-          # real environment are switched off or left pending.
+          # real environment are switched off or left pending. The root password is passed on the Bitnami install only:
+          # the upgrades must find it in the release's own Secret.
           cat > /tmp/common.yaml <<EOF
           secrets:
             existingSecret: ci-placeholder-secret
@@ -308,7 +311,6 @@ jobs:
           mongodb:
             auth:
               rootUser: authuser
-              rootPassword: "$pw"
           imagePullSecrets:
             - name: dhi-pull
           xterm:
@@ -366,7 +368,8 @@ jobs:
         run: |
           set -euo pipefail
           source /tmp/pods.sh
-          helm install "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml
+          helm install "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml \
+            --set mongodb.enabled=true --set mongodb.selfHosted.enabled=false --set mongodb.auth.rootPassword="$MONGO_PW"
           kubectl -n "$NS" rollout status deployment/"$RELEASE"-mongodb --timeout=300s || {
             kubectl -n "$NS" describe pod -l app.kubernetes.io/name=mongodb | tail -40; exit 1; }
           mongosh_pod "$UPSTREAM_TOOLS" marker-insert "$BITNAMI_URI" \
@@ -378,84 +381,40 @@ jobs:
             | tee /tmp/fcv-bitnami.txt
           echo "- $(cat /tmp/fcv-bitnami.txt)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Dump through the backup CronJob
+      - name: Upgrade to the chart defaults, which move the data to the hardened self-hosted StatefulSet
         run: |
           set -euo pipefail
-          cronjob=$(kubectl -n "$NS" get cronjob -l app.kubernetes.io/component=mongodb-backup -o jsonpath='{.items[0].metadata.name}')
-          kubectl -n "$NS" create job dump-before-flip --from=cronjob/"$cronjob"
-          kubectl -n "$NS" wait --for=condition=complete job/dump-before-flip --timeout=300s || {
-            kubectl -n "$NS" describe job dump-before-flip | tail -20
-            kubectl -n "$NS" logs job/dump-before-flip --tail=50 || true; exit 1; }
-          kubectl -n "$NS" logs job/dump-before-flip
-          kubectl -n "$NS" get pvc
-
-      - name: Flip to the hardened self-hosted StatefulSet with helm upgrade
-        run: |
-          set -euo pipefail
-          helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml \
-            --set mongodb.enabled=false \
-            --set mongodb.selfHosted.enabled=true \
-            --set mongodb.selfHosted.hardened=true \
-            --set mongodb.selfHosted.hardenedImage.repository=dhi.io/mongodb \
-            --set mongodb.selfHosted.hardenedImage.digest= \
-            --set mongodb.selfHosted.hardenedImage.toolsDigest=
+          # No provider flags and no password: the defaults select the hardened self-hosted provider, and the chart
+          # finds the Bitnami workload, dumps it in a pre-upgrade hook and restores it in the bootstrap.
+          printf '%s\n' --set mongodb.selfHosted.hardenedImage.repository=dhi.io/mongodb \
+            --set mongodb.selfHosted.hardenedImage.digest= --set mongodb.selfHosted.hardenedImage.toolsDigest= > /tmp/upgrade-args
+          mapfile -t args < /tmp/upgrade-args
+          helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml "${args[@]}" || {
+            kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-migrate --tail=50 || true
+            kubectl -n "$NS" describe job -l app.kubernetes.io/component=mongodb-migrate | tail -20 || true
+            exit 1; }
           kubectl -n "$NS" rollout status statefulset/"$RELEASE"-mongodb-selfhosted --timeout=300s || {
             kubectl -n "$NS" describe pod -l app.kubernetes.io/component=mongodb-selfhosted | tail -40
             kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap --tail=50 || true
             exit 1; }
           kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap | tee /tmp/bootstrap.log
           grep -q 'root user created' /tmp/bootstrap.log
+          grep -q 'Bitnami data restored' /tmp/bootstrap.log
+          got=$(kubectl -n "$NS" get secret "$RELEASE"-mongodb-selfhosted -o jsonpath='{.data.MONGO_INITDB_ROOT_PASSWORD}' | base64 -d)
+          [[ "$got" == "$MONGO_PW" ]] || { echo "::error::the self-hosted Secret does not carry the Bitnami root password"; exit 1; }
+          got=$(kubectl -n "$NS" get secret "$RELEASE"-mongodb -o jsonpath='{.data.mongodb-root-password}' | base64 -d)
+          [[ "$got" == "$MONGO_PW" ]] || { echo "::error::$RELEASE-mongodb no longer carries the root password the upgrader reads"; exit 1; }
+          echo "- the pre-upgrade hook dumped Bitnami and the bootstrap restored it; the root password carried over" >> "$GITHUB_STEP_SUMMARY"
           kubectl -n "$NS" get pvc
           if kubectl -n "$NS" get deployment "$RELEASE"-mongodb >/dev/null 2>&1; then echo "::error::the Bitnami deployment is still there"; exit 1; fi
           kubectl -n "$NS" get pvc "$RELEASE"-mongodb -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}' | tee /tmp/policy.txt; echo
           grep -q '^keep$' /tmp/policy.txt
           echo "- the Bitnami data volume $RELEASE-mongodb survived the flip (resource-policy keep); the Bitnami deployment is gone" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Restore the dump into the hardened server and raise the feature compatibility version
+      - name: The data and the password carried over; raise the feature compatibility version
         run: |
           set -euo pipefail
           source /tmp/pods.sh
-          kubectl -n "$NS" create secret generic restore-uri --from-literal=MONGO_URI="$SELFHOSTED_URI"
-          kubectl -n "$NS" apply -f - <<EOM
-          apiVersion: v1
-          kind: Pod
-          metadata:
-            name: restore
-          spec:
-            restartPolicy: Never
-            imagePullSecrets:
-              - name: dhi-pull
-            securityContext:
-              runAsUser: 999
-              runAsGroup: 999
-              fsGroup: 999
-              runAsNonRoot: true
-            containers:
-              - name: restore
-                image: $HARDENED_TOOLS
-                env:
-                  - name: HOME
-                    value: /tmp
-                envFrom:
-                  - secretRef:
-                      name: restore-uri
-                command: ["/bin/bash", "-c"]
-                args:
-                  - |
-                    set -euo pipefail
-                    dump=\$(ls -t /backup/mongodb/mongodump-*.gz | head -1)
-                    echo "restoring \$dump"
-                    mongorestore --uri="\$MONGO_URI" --gzip --archive="\$dump" --nsExclude='admin.*' --nsExclude='config.*' --nsExclude='local.*'
-                volumeMounts:
-                  - name: backup
-                    mountPath: /backup/mongodb
-                    readOnly: true
-            volumes:
-              - name: backup
-                persistentVolumeClaim:
-                  claimName: ${RELEASE}-mongodb-mongodump
-          EOM
-          wait_pod restore
           mongosh_pod "$HARDENED_TOOLS" marker-read "$SELFHOSTED_URI" \
             --eval 'print("restored marker: " + db.getSiblingDB("kindcheck").marker.findOne({k: "migration-proof"}).n)' \
             | tee /tmp/marker.txt
@@ -469,7 +428,25 @@ jobs:
           grep -q 'setFeatureCompatibilityVersion ok: 1' /tmp/fcv-after.txt
           grep -q 'featureCompatibilityVersion after 8.0' /tmp/fcv-after.txt
           {
-            echo "- $(cat /tmp/marker.txt) (dump from the Bitnami 7.0 server, restored into the hardened 8.0 server)"
+            echo "- $(cat /tmp/marker.txt) (dump from the Bitnami 7.0 server, restored into the hardened 8.0 server by the bootstrap)"
             echo "- $(cat /tmp/fcv-before.txt)"
             echo "- $(tr '\n' ';' < /tmp/fcv-after.txt)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: A second upgrade leaves the data alone
+        run: |
+          set -euo pipefail
+          source /tmp/pods.sh
+          mapfile -t args < /tmp/upgrade-args
+          helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml "${args[@]}"
+          if kubectl -n "$NS" get statefulset "$RELEASE"-mongodb-selfhosted -o jsonpath='{.spec.template.spec.volumes[*].name}' | grep -qw migration; then
+            echo "::error::the migration volume is still mounted after the Bitnami workload is gone"; exit 1
+          fi
+          kubectl -n "$NS" rollout status statefulset/"$RELEASE"-mongodb-selfhosted --timeout=300s
+          kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap | tee /tmp/bootstrap2.log
+          grep -q 'already holds data' /tmp/bootstrap2.log
+          mongosh_pod "$HARDENED_TOOLS" marker-read-again "$SELFHOSTED_URI" \
+            --eval 'print("marker after the second upgrade: " + db.getSiblingDB("kindcheck").marker.findOne({k: "migration-proof"}).n)' \
+            | tee /tmp/marker2.txt
+          grep -q '^marker after the second upgrade: 42$' /tmp/marker2.txt
+          echo "- a second upgrade dropped the migration volume, the bootstrap left the data alone: $(cat /tmp/marker2.txt)" >> "$GITHUB_STEP_SUMMARY"

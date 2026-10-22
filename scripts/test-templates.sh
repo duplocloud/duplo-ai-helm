@@ -94,7 +94,13 @@ render backup-override "$BACKUP_CRONJOB" --set mongodbBackup.image.tag=7.0.20
 assert_images "honours a mongodbBackup.image override" \
   "quay.io/duplocloud/mongodb:7.0.20" backup-override
 
-render backup-inherit "$BACKUP_CRONJOB" \
+# The Bitnami sub-chart is no longer the default provider; these cases select it explicitly.
+BITNAMI=(
+  --set mongodb.enabled=true
+  --set mongodb.selfHosted.enabled=false
+)
+
+render backup-inherit "$BACKUP_CRONJOB" "${BITNAMI[@]}" \
   --set mongodbBackup.image=null \
   --set mongodb.image.registry=example.test \
   --set mongodb.image.repository=custom/mongodb \
@@ -102,7 +108,7 @@ render backup-inherit "$BACKUP_CRONJOB" \
 assert_images "falls back to mongodb.image when mongodbBackup.image is unset" \
   "example.test/custom/mongodb:1.2.3" backup-inherit
 
-render mongodb-default "$MONGODB_WORKLOAD"
+render mongodb-default "$MONGODB_WORKLOAD" "${BITNAMI[@]}"
 assert_uses "leaves the mongodb sub-chart image alone" "$MONGODB_IMAGE_PINNED" mongodb-default
 assert_not_uses "does not leak the backup image into mongod" \
   "$BACKUP_IMAGE_DEFAULT" mongodb-default
@@ -723,22 +729,22 @@ assert_count() {
 render backend-default "$BACKEND_DEPLOYMENT"
 assert_uses "backend wait runs on the hardened busybox" "$BUSYBOX_IMAGE_DEFAULT" backend-default
 assert_not_uses "backend wait no longer pulls busybox:1.36" "busybox:1.36" backend-default
-assert_contains "backend wait connects with nc -e (busybox nc has no -z)" "until nc -w 5 test-mongodb 27017 -e true; do" backend-default
+assert_contains "backend wait connects with nc -e (busybox nc has no -z)" "until nc -w 5 test-mongodb-selfhosted 27017 -e true; do" backend-default
 assert_contains "backend wait runs as the hardened image's nonroot uid" "runAsUser: 65532" backend-default
 
 render backend-digest "$BACKEND_DEPLOYMENT" --set busyboxImage.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
 assert_uses "busyboxImage.digest replaces the tag" \
   "quay.io/duplocloud/dhi-busybox@sha256:0000000000000000000000000000000000000000000000000000000000000000" backend-digest
 
-render collector-incluster "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}"
+render collector-incluster "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" "${BITNAMI[@]}"
 assert_uses "collector wait runs on the hardened busybox" "$BUSYBOX_IMAGE_DEFAULT" collector-incluster
 assert_not_uses "collector wait no longer pulls mongo:8.3.4" "mongo:8.3.4" collector-incluster
-assert_contains "collector wait targets the in-cluster Service" "if nc -w 5 test-mongodb 27017 -e true; then" collector-incluster
+assert_contains "collector wait targets the Bitnami Service" "if nc -w 5 test-mongodb 27017 -e true; then" collector-incluster
 
 render collector-selfhosted "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" "${SELF_HOSTED[@]}"
 assert_contains "collector wait follows the self-hosted Service" "if nc -w 5 test-mongodb-selfhosted 27017 -e true; then" collector-selfhosted
 
-render collector-external "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" --set mongodb.enabled=false
+render collector-external "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" --set mongodb.enabled=false --set mongodb.selfHosted.enabled=false
 assert_not_uses "no collector wait for an external MongoDB" "$BUSYBOX_IMAGE_DEFAULT" collector-external
 assert_count "no empty initContainers key for an external MongoDB" "initContainers:" 0 collector-external
 
@@ -858,6 +864,39 @@ render_fails "callback: the override and an extraEnv entry of the same name are 
   --set "duploAgent.extraEnv[0].value=http://other:1"
 render_fails "callback: an integrated install needs duploMasterUrl" \
   "config.duploMasterUrl is required" "$AGENT_DEPLOYMENT" --set config.aiStudioIsMasterDisabled=false
+
+echo
+echo "mongodb provider default (DUPLOAI-4525)"
+
+MONGODB_SECRET=templates/mongodb/secret.yaml
+MONGODB_STATEFULSET=templates/mongodb/statefulset.yaml
+
+render mongo-provider-default "$MONGODB_STATEFULSET"
+assert_uses "the self-hosted StatefulSet is the default, on the hardened image" \
+  "quay.io/duplocloud/dhi-mongodb@sha256:ea2ce76965b9eccd83793d0ba9306eeef9ab2b2660cbf27fd2338b9a15b8ae4c" mongo-provider-default
+assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
+  "refusing to initialise it" mongo-provider-default
+assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-provider-default
+
+# No rootPassword is set: the render generates one, and both Secrets carry the same value.
+render mongo-secret-default "$MONGODB_SECRET"
+self_pw=$(sed -n 's/^  MONGO_INITDB_ROOT_PASSWORD: "\(.*\)"$/\1/p' "$RENDER_DIR/mongo-secret-default.yaml")
+compat_pw=$(sed -n 's/^  mongodb-root-password: "\(.*\)"$/\1/p' "$RENDER_DIR/mongo-secret-default.yaml")
+if [ -n "$self_pw" ] && [ "$self_pw" = "$compat_pw" ]; then
+  pass "a generated root password lands in both the self-hosted Secret and the <release>-mongodb Secret"
+else
+  fail "a generated root password lands in both the self-hosted Secret and the <release>-mongodb Secret" \
+    "self-hosted: ${self_pw:-<empty>}" "compat:      ${compat_pw:-<empty>}"
+fi
+
+render mongo-secret-existing "$MONGODB_SECRET" --set mongodb.auth.existingSecret=helpdesk-mongodb
+assert_count "mongodb.auth.existingSecret: no <release>-mongodb Secret is rendered over it" "mongodb-root-password:" 0 mongo-secret-existing
+
+render_all mongo-no-migration
+assert_count "helm template renders no migration hook (the Bitnami lookup is empty)" "mongodb-migrate-dump" 0 mongo-no-migration
+
+render_fails "both providers on is still refused" "mutually exclusive" "$MONGODB_STATEFULSET" \
+  --set mongodb.enabled=true
 
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
