@@ -751,6 +751,13 @@ duploAgent:
     extraArgs: []
   apiAuth:
     enforce: false
+  # Overrides AGENT_CALLBACK_BASE_URL, standalone installs only (config.aiStudioIsMasterDisabled=true;
+  # the render fails otherwise). Empty = config.authFrontendBaseUrl. Use it to keep the agent's
+  # callback in-cluster, e.g. http://<release>-helpdesk-backend:60021 (this release's backend Service).
+  # The agent also hands this URL to skills as DUPLO_HOST, so it must serve the same APIs as the
+  # public host. Must start with http:// or https://; a trailing / is stripped. Do not also set
+  # AGENT_CALLBACK_BASE_URL in extraEnv (the render fails).
+  callbackBaseUrl: ''
   extraEnv: []
   nodeSelector: {}
   tolerations: []
