@@ -101,8 +101,9 @@ jobs:
           kubectl -n "$NS" run mongo-stub --image=dhi.io/busybox:1-debian13 --labels=app=mongo-stub --port=27017 \
             --overrides='{"spec":{"imagePullSecrets":[{"name":"dhi-pull"}],"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"runAsGroup":65532}}}' \
             --command -- nc -ll -p 27017 -e sleep 30
-          kubectl -n "$NS" create service clusterip "$RELEASE-mongodb" --tcp=27017:27017
-          kubectl -n "$NS" patch service "$RELEASE-mongodb" --type=merge -p '{"spec":{"selector":{"app":"mongo-stub"}}}'
+          # The waits target the default provider's Service, the self-hosted <release>-mongodb-selfhosted.
+          kubectl -n "$NS" create service clusterip "$RELEASE-mongodb-selfhosted" --tcp=27017:27017
+          kubectl -n "$NS" patch service "$RELEASE-mongodb-selfhosted" --type=merge -p '{"spec":{"selector":{"app":"mongo-stub"}}}'
           for p in wait-for-mongo wait-for-mongodb; do
             kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$p" --timeout=180s
           done

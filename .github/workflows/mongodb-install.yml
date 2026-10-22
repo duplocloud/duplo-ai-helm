@@ -166,7 +166,7 @@ jobs:
             kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap --tail=50 || true
             kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c mongodb --tail=50 || true
             exit 1; }
-          kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap | tee /tmp/bootstrap-1.log
+          kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap --tail=-1 | tee /tmp/bootstrap-1.log
           grep -q 'root user created' /tmp/bootstrap-1.log
 
       - name: Root authentication through the tools image
@@ -199,7 +199,7 @@ jobs:
             sleep 2
           done
           kubectl -n "$NS" wait --for=condition=Ready pod/"$pod" --timeout=300s
-          kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap | tee /tmp/bootstrap-2.log
+          kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap --tail=-1 | tee /tmp/bootstrap-2.log
           grep -q 'already holds data' /tmp/bootstrap-2.log
           mongosh_pod mongosh-check2 "$MONGO_URI" \
             --eval 'print(db.getSiblingDB("kindcheck").marker.findOne({k: "restore-proof"}).n)' | tee /tmp/marker.txt
@@ -397,7 +397,7 @@ jobs:
             kubectl -n "$NS" describe pod -l app.kubernetes.io/component=mongodb-selfhosted | tail -40
             kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap --tail=50 || true
             exit 1; }
-          kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap | tee /tmp/bootstrap.log
+          kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap --tail=-1 | tee /tmp/bootstrap.log
           grep -q 'root user created' /tmp/bootstrap.log
           grep -q 'Bitnami data restored' /tmp/bootstrap.log
           got=$(kubectl -n "$NS" get secret "$RELEASE"-mongodb-selfhosted -o jsonpath='{.data.MONGO_INITDB_ROOT_PASSWORD}' | base64 -d)
@@ -443,7 +443,7 @@ jobs:
             echo "::error::the migration volume is still mounted after the Bitnami workload is gone"; exit 1
           fi
           kubectl -n "$NS" rollout status statefulset/"$RELEASE"-mongodb-selfhosted --timeout=300s
-          kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap | tee /tmp/bootstrap2.log
+          kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap --tail=-1 | tee /tmp/bootstrap2.log
           grep -q 'already holds data' /tmp/bootstrap2.log
           mongosh_pod "$HARDENED_TOOLS" marker-read-again "$SELFHOSTED_URI" \
             --eval 'print("marker after the second upgrade: " + db.getSiblingDB("kindcheck").marker.findOne({k: "migration-proof"}).n)' \

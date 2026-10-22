@@ -110,7 +110,6 @@ spec:
               mongod --dbpath "$DBPATH" --bind_ip 127.0.0.1 --port 27017 --fork --logpath /tmp/bootstrap.log
               mongosh --quiet --host 127.0.0.1 --port 27017 --eval '
                 db.getSiblingDB("admin").createUser({user: process.env.MONGO_INITDB_ROOT_USERNAME, pwd: process.env.MONGO_INITDB_ROOT_PASSWORD, roles: [{role: "root", db: "admin"}]})'
-              echo "bootstrap: root user created"
               restored=""
               if [ -n "${MIGRATION_ARCHIVE:-}" ] && [ -f "$MIGRATION_ARCHIVE" ]; then
                 echo "bootstrap: restoring the Bitnami dump $MIGRATION_ARCHIVE"
@@ -120,6 +119,7 @@ spec:
               fi
               mongod --dbpath "$DBPATH" --shutdown
               rm -f "$marker"
+              echo "bootstrap: root user created"
               if [ -n "$restored" ]; then
                 mv "$MIGRATION_ARCHIVE" "${MIGRATION_ARCHIVE%.gz}.restored-$(date -u +%Y%m%dT%H%M%SZ).gz"
                 echo "bootstrap: Bitnami data restored"
