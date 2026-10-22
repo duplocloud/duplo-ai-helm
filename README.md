@@ -633,7 +633,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `teamsBackend.envFromSecret.data.MS_APP_ID` | `""` | Microsoft App ID from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Tenant ID (customer's Entra tenant) |
-| `duploAgent.dind.enabled` | `true` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run` |
+| `duploAgent.dind.enabled` | `false` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run`. Off so an install that sets `duploAgent.networkEgress.enabled=true` still renders; the two are mutually exclusive |
 | `duploAgent.dind.image.tag` | `27-dind` | DinD daemon image tag |
 | `duploAgent.dind.port` | `2375` | TCP port dockerd listens on (pod-localhost only) |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
@@ -668,8 +668,8 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 
 ### Running docker commands from the agent
 
-The agent pod runs a Docker-in-Docker sidecar by default (`duploAgent.dind.enabled=true`; set it
-to `false` to drop it). The chart then injects `DOCKER_HOST=tcp://127.0.0.1:2375` and `CCA_ENABLE_DOCKER=true` into the agent
+The agent pod can run a Docker-in-Docker sidecar (`duploAgent.dind.enabled=true`). It is off by
+default, because the egress allowlist is turned on outside this chart and the two cannot render together. The chart then injects `DOCKER_HOST=tcp://127.0.0.1:2375` and `CCA_ENABLE_DOCKER=true` into the agent
 container, and the agent can run `docker run <image> …` for customer third-party tooling without
 installing it in the main image.
 
@@ -721,10 +721,11 @@ Requirements and caveats:
   address through the sandbox's HTTP proxy. `DOCKER_HOST=tcp://127.0.0.1:<port>` therefore resolves
   to nothing and every `docker` call from Bash fails with `Cannot connect to the Docker daemon`.
   Measured: a listener on the pod's own `127.0.0.1:2375` answers from the pod and is unreachable
-  from inside the namespace, which shows no interfaces at all. Since `dind.enabled` defaults to
-  **true**, the two would otherwise combine by default and docker would break partway through a
-  ticket, reading as a broken agent rather than a configuration conflict — so set
-  `duploAgent.dind.enabled=false` to enable egress, or leave egress off to keep docker.
+  from inside the namespace, which shows no interfaces at all. `dind.enabled` defaults to
+  **false** because `networkEgress.enabled` is set by the install, not this chart. Helm merges
+  those values before render and refuses the release when both are true, so a stock chart plus
+  an install that only sets `networkEgress.enabled=true` still installs. To run docker instead,
+  set `duploAgent.dind.enabled=true` and leave `networkEgress.enabled` unset or false.
 - **Seccomp must permit `pivot_root`, and `duploAgent.podSecurityContext` is empty on purpose.**
   Kubernetes defaults to an Unconfined seccomp profile, which allows it. Do **not** copy the
   backend's `seccompProfile: type: RuntimeDefault` onto the agent pod: that blocks `pivot_root`,

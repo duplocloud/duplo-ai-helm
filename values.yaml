@@ -731,8 +731,11 @@ duploAgent:
     deniedDomains: []
     allowDefaults: true
     deriveHosts: true
+  # Off so an install that sets networkEgress.enabled=true still renders. The template
+  # refuses the pair: the egress sandbox cannot reach dockerd on 127.0.0.1. Set this
+  # true only when that install leaves networkEgress off.
   dind:
-    enabled: true
+    enabled: false
     image:
       repository: docker
       tag: 27-dind
