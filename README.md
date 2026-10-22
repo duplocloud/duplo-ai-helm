@@ -633,12 +633,12 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `teamsBackend.envFromSecret.data.MS_APP_ID` | `""` | Microsoft App ID from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Tenant ID (customer's Entra tenant) |
-| `duploAgent.dind.enabled` | `true` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run` |
+| `duploAgent.dind.enabled` | `false` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run`. Off by default because it is mutually exclusive with `duploAgent.networkEgress.enabled` |
 | `duploAgent.dind.image.tag` | `27-dind` | DinD daemon image tag |
 | `duploAgent.dind.port` | `2375` | TCP port dockerd listens on (pod-localhost only) |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
-| `duploAgent.networkEgress.enabled` | `false` | Bound where the agent's shell commands may connect (see [Network egress allowlist](#network-egress-allowlist)). No pod-spec change and no Kubernetes floor; needs an agent image carrying `socat` and the native filesystem sandbox |
+| `duploAgent.networkEgress.enabled` | `true` | Bound where the agent's shell commands may connect (see [Network egress allowlist](#network-egress-allowlist)). No pod-spec change and no Kubernetes floor; needs an agent image carrying `socat` and the native filesystem sandbox |
 | `duploAgent.networkEgress.allowedDomains` | `[]` | Extra hosts to allow, on top of the built-in list and the ticket's own bound hosts. A domain covers its subdomains; CIDR ranges are not supported |
 | `duploAgent.networkEgress.deniedDomains` | `[]` | Hosts to deny outright. Denials win over allows |
 | `duploAgent.networkEgress.allowDefaults` | `true` | Include the agent's built-in allowlist (cloud control planes, source forges, package indexes) |
@@ -668,8 +668,8 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 
 ### Running docker commands from the agent
 
-The agent pod runs a Docker-in-Docker sidecar by default (`duploAgent.dind.enabled=true`; set it
-to `false` to drop it). The chart then injects `DOCKER_HOST=tcp://127.0.0.1:2375` and `CCA_ENABLE_DOCKER=true` into the agent
+The agent pod can run a Docker-in-Docker sidecar (`duploAgent.dind.enabled=true`). It is off by
+default, because it cannot be combined with the egress allowlist. The chart then injects `DOCKER_HOST=tcp://127.0.0.1:2375` and `CCA_ENABLE_DOCKER=true` into the agent
 container, and the agent can run `docker run <image> …` for customer third-party tooling without
 installing it in the main image.
 
@@ -721,10 +721,10 @@ Requirements and caveats:
   address through the sandbox's HTTP proxy. `DOCKER_HOST=tcp://127.0.0.1:<port>` therefore resolves
   to nothing and every `docker` call from Bash fails with `Cannot connect to the Docker daemon`.
   Measured: a listener on the pod's own `127.0.0.1:2375` answers from the pod and is unreachable
-  from inside the namespace, which shows no interfaces at all. Since `dind.enabled` defaults to
-  **true**, the two would otherwise combine by default and docker would break partway through a
-  ticket, reading as a broken agent rather than a configuration conflict — so set
-  `duploAgent.dind.enabled=false` to enable egress, or leave egress off to keep docker.
+  from inside the namespace, which shows no interfaces at all. `networkEgress.enabled` defaults to
+  **true** and `dind.enabled` to **false**, so a stock install keeps the allowlist. To run docker,
+  set `duploAgent.networkEgress.enabled=false` and `duploAgent.dind.enabled=true`. Turning both on
+  is refused at render, so docker cannot break partway through a ticket and read as a broken agent.
 - **Seccomp must permit `pivot_root`, and `duploAgent.podSecurityContext` is empty on purpose.**
   Kubernetes defaults to an Unconfined seccomp profile, which allows it. Do **not** copy the
   backend's `seccompProfile: type: RuntimeDefault` onto the agent pod: that blocks `pivot_root`,
