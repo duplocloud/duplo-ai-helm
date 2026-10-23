@@ -335,7 +335,7 @@ xterm:
     port: 80
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: rc-0.2.24-6cdf181
+    tag: rc-0.2.24-f7a1ee4
     pullPolicy: IfNotPresent
   resources: {}
   nodeSelector: {}
