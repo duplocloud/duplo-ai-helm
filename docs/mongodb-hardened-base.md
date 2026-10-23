@@ -61,8 +61,10 @@ The backend's and the collector's MongoDB waits are not part of this change; the
     leaves the data alone.
 - **Not rehearsed:** the in-place switch of a self-hosted upstream volume to the hardened image, and the bootstrap's
   data check on EFS or block volumes, which is argued above, not measured. The automatic move is rehearsed on a small
-  database only: the dump hook runs inside Helm's timeout (5 minutes unless `--timeout` raises it), and the restore
-  inside the StatefulSet's startup budget, so a large database needs both measured before it ships to that install.
+  database only. The dump hook and the restore both run inside Helm's timeout (5 minutes unless `--timeout` raises
+  it): the hook always, and the restore when the upgrade runs with `--wait`. The restore runs in the bootstrap init
+  container, which no probe covers, so nothing else limits it. A large database needs both measured before it ships to
+  that install.
 
 ## Needs outside this repo
 

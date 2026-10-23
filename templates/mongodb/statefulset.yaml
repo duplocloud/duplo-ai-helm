@@ -92,6 +92,14 @@ spec:
               else
                 for f in WiredTiger storage.bson journal local.0; do
                   if [ -e "$DBPATH/$f" ]; then
+                    # A dump waiting here means a Bitnami release is moving over again, after a rollback or a failed
+                    # upgrade, onto a volume that holds the earlier copy. Serving it would drop every write Bitnami
+                    # took since, so the pod stops instead.
+                    if [ -n "${MIGRATION_ARCHIVE:-}" ] && [ -f "$MIGRATION_ARCHIVE" ]; then
+                      echo "bootstrap: $DBPATH already holds data from an earlier move, and a newer Bitnami dump is waiting at $MIGRATION_ARCHIVE." >&2
+                      echo "bootstrap: delete this StatefulSet's PersistentVolumeClaim so the dump is restored onto an empty volume, then restart the pod." >&2
+                      exit 1
+                    fi
                     echo "bootstrap: $DBPATH already holds data, leaving it as it is"
                     exit 0
                   fi

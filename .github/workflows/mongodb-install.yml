@@ -419,6 +419,11 @@ jobs:
             --eval 'print("restored marker: " + db.getSiblingDB("kindcheck").marker.findOne({k: "migration-proof"}).n)' \
             | tee /tmp/marker.txt
           grep -q '^restored marker: 42$' /tmp/marker.txt
+          # A connection string kept in secrets.existingSecret names the Bitnami Service, which now points here.
+          mongosh_pod "$HARDENED_TOOLS" marker-read-old-name "$BITNAMI_URI" \
+            --eval 'print("marker via the old name: " + db.getSiblingDB("kindcheck").marker.findOne({k: "migration-proof"}).n)' \
+            | tee /tmp/marker-old-name.txt
+          grep -q '^marker via the old name: 42$' /tmp/marker-old-name.txt
           mongosh_pod "$HARDENED_TOOLS" fcv-before "$SELFHOSTED_URI" \
             --eval 'print("hardened server " + db.adminCommand({buildInfo: 1}).version + ", featureCompatibilityVersion before " + db.adminCommand({getParameter: 1, featureCompatibilityVersion: 1}).featureCompatibilityVersion.version)' \
             | tee /tmp/fcv-before.txt

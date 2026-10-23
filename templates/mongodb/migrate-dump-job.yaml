@@ -1,7 +1,7 @@
 {{- include "duplo-ai-helpdesk.mongodb.validate" . }}
 {{- if include "duplo-ai-helpdesk.mongodb.migrateFromBitnami" . }}
 {{- if not .Values.mongodbBackup.enabled }}
-{{- fail "This upgrade moves the Bitnami MongoDB to the self-hosted provider, and the move dumps through the backup volume, which mongodbBackup.enabled=false leaves out. Enable mongodbBackup for this upgrade, or set mongodb.selfHosted.migrateFromBitnami=false and move the data by hand (docs/mongodb-hardened-base.md)." }}
+{{- fail "This upgrade moves the Bitnami MongoDB to the self-hosted provider, and the move dumps through the backup volume, which mongodbBackup.enabled=false leaves out. The volume is created with the release's other objects, after this upgrade's pre-upgrade hook, so first run an upgrade that stays on Bitnami (mongodb.enabled=true, mongodb.selfHosted.enabled=false) with mongodbBackup.enabled=true, then this one. Or set mongodb.selfHosted.migrateFromBitnami=false and move the data by hand (docs/mongodb-hardened-base.md)." }}
 {{- end }}
 {{- if .Values.mongodb.persistence.existingClaim }}
 {{- fail "This upgrade moves the Bitnami MongoDB to the self-hosted provider, and mongodb.persistence.existingClaim is set, so the self-hosted server would start on the Bitnami volume. Point existingClaim at a new, empty volume (or unset it), or set mongodb.selfHosted.migrateFromBitnami=false and move the data by hand (docs/mongodb-hardened-base.md)." }}

@@ -895,6 +895,13 @@ assert_count "mongodb.auth.existingSecret: no <release>-mongodb Secret is render
 render_all mongo-no-migration
 assert_count "helm template renders no migration hook (the Bitnami lookup is empty)" "mongodb-migrate-dump" 0 mongo-no-migration
 
+assert_contains "the bootstrap stops on a second move instead of serving the earlier copy" \
+  "a newer Bitnami dump is waiting" mongo-provider-default
+
+render mongo-services "templates/mongodb/service.yaml"
+assert_count "the self-hosted pod answers under its own name and the Bitnami one" "app.kubernetes.io/component: mongodb-selfhosted" 4 mongo-services
+assert_count "a <release>-mongodb Service keeps an existingSecret connection string working (test-mongodb and test-mongodb-selfhosted)" "  name: test-mongodb" 2 mongo-services
+
 render_fails "both providers on is still refused" "mutually exclusive" "$MONGODB_STATEFULSET" \
   --set mongodb.enabled=true
 

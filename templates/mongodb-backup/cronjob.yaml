@@ -65,14 +65,22 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           {{- $hardenedTools := and $selfHosted .Values.mongodb.selfHosted.hardened (not .Values.mongodbBackup.image) }}
+          {{- $affinity := deepCopy (default (dict) .Values.mongodbBackup.affinity) }}
           {{- if $hardenedTools }}
-          affinity:
-            {{- include "duplo-ai-helpdesk.mongodb.amd64Affinity" .Values.mongodbBackup.affinity | nindent 12 }}
-          {{- else }}
-          {{- with .Values.mongodbBackup.affinity }}
+          {{- $affinity = include "duplo-ai-helpdesk.mongodb.amd64Affinity" .Values.mongodbBackup.affinity | fromYaml }}
+          {{- end }}
+          {{- /*
+          While a Bitnami release moves over, the mongod pod mounts the dump volume until the next upgrade. On a
+          ReadWriteOnce volume a backup pod on another node would wait on the attach forever, so it joins the mongod pod.
+          */}}
+          {{- if include "duplo-ai-helpdesk.mongodb.migrateFromBitnami" . }}
+          {{- $_ := set $affinity "podAffinity" (dict "requiredDuringSchedulingIgnoredDuringExecution" (list (dict
+                "labelSelector" (dict "matchLabels" (dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "mongodb-selfhosted"))
+                "topologyKey" "kubernetes.io/hostname"))) }}
+          {{- end }}
+          {{- with $affinity }}
           affinity:
             {{- toYaml . | nindent 12 }}
-          {{- end }}
           {{- end }}
           {{- $tolerations := concat (default (list) .Values.mongodbBackup.tolerations) (default (list) .Values.tolerations) }}
           {{- with $tolerations }}

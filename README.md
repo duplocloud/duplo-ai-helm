@@ -825,7 +825,8 @@ self-hosted default, with no value change:
    root user, restores the dump (excluding `admin`, `config` and `local`) and only then lets mongod serve, so the
    backend never connects to an empty database. The dump is renamed `*.restored-<time>.gz` afterwards.
 3. The root password carries over from the Bitnami Secret, and `<release>-mongodb` keeps the `mongodb-root-password`
-   key, which the ai-release upgrader reads before every run.
+   key, which the ai-release upgrader reads before every run. A `<release>-mongodb` Service points at the self-hosted
+   pod too, so a connection string kept in `secrets.existingSecret` still resolves.
 4. The Bitnami data volume stays (`mongodb.persistence.resourcePolicy: keep`), so a rollback is the reverse flip.
    Delete it by hand once the new server is verified.
 
