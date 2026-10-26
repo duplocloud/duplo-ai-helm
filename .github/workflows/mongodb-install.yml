@@ -144,7 +144,18 @@ jobs:
               --env=HOME=/tmp --command -- "$@" >/dev/null
             wait_pod "$name"
           }
-          mongosh_pod() { local name=$1; shift; tools_pod "$name" mongosh --quiet "$@"; }
+          # A pod that is Ready is not yet behind its Service, and a Service with no ready endpoint refuses the
+          # connection, so each mongosh pod first waits for one.
+          mongosh_pod() { local name=$1; shift; wait_endpoint "$RELEASE"-mongodb-selfhosted; tools_pod "$name" mongosh --quiet "$@"; }
+          wait_endpoint() {
+            local svc=$1
+            for i in $(seq 1 60); do
+              kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name="$svc" \
+                -o jsonpath='{.items[*].endpoints[?(@.conditions.ready==true)].addresses[0]}' | grep -q . && return 0
+              sleep 2
+            done
+            echo "::error::$svc has no ready endpoint"; return 1
+          }
           wait_pod() {
             local name=$1 phase=
             for i in $(seq 1 120); do
