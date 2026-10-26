@@ -876,9 +876,7 @@ assert_has "dind: the socket directory is an emptyDir" dind-egress '        - na
           emptyDir: {}'
 
 render dind-no-persistence "$AGENT_DEPLOYMENT" "${DIND_EGRESS[@]}" --set duploAgent.persistence.enabled=false
-assert_has "dind: the agent mounts the socket even without persistence" dind-no-persistence '          volumeMounts:
-            - name: dind-socket
-              mountPath: /var/run/dind'
+assert_count "dind: the agent mounts the socket even without persistence" "mountPath: /var/run/dind" 2 dind-no-persistence
 
 render agent-default "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true
 assert_has "egress: the allowlist is on by default" agent-default '            - name: CCA_SANDBOX_NETWORK

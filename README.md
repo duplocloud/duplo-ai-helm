@@ -683,6 +683,10 @@ Requirements and caveats:
 - **Storage.** `/var/lib/docker` is a node-local `emptyDir` (overlay2 cannot run on the EFS PVC) and
   is wiped on pod restart. Bind mounts (`docker run -v /data/tickets/…`) work because the sidecar
   mounts the same `efs` volume at the same paths as the agent container.
+- **One daemon for every ticket.** Every ticket's Bash drives the same dockerd, so
+  `docker run -v /data/tickets:/x` reads other tickets' files, and `docker ps`/`exec` reach their
+  containers. This holds whatever `duploAgent.networkEgress.enabled` is. Turn dind on only where
+  tickets may read each other's files.
 
 ### Network egress allowlist
 
@@ -724,7 +728,7 @@ Requirements and caveats:
   pushes, and `RUN` steps in builds reach any host, and every ticket shares the one daemon and
   whatever it mounts. With `dind.enabled`, the allowlist bounds the shell, not docker. Needs an
   agent image that sets `allowAllUnixSockets`; an older one fails every `docker` call with
-  `Cannot connect to the Docker daemon`.
+  `permission denied while trying to connect to the Docker daemon socket`.
 - **Seccomp must permit `pivot_root`, and `duploAgent.podSecurityContext` is empty on purpose.**
   Kubernetes defaults to an Unconfined seccomp profile, which allows it. Do **not** copy the
   backend's `seccompProfile: type: RuntimeDefault` onto the agent pod: that blocks `pivot_root`,
