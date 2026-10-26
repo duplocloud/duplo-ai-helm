@@ -22,7 +22,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.0.6-8221de55
+    tag: dev-1.0.9-5119218b
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -120,7 +120,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 80dfe765a5cc7153bf2279ff692db53322cde43d-linux-amd64
+    tag: 87c376705bd80f8a5d8029e7ccf3bb26edef5466-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -637,7 +637,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-5f26c99
+    tag: dev-0.1.2-1ff285f
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 1800
@@ -755,12 +755,6 @@ duploAgent:
     extraArgs: []
   apiAuth:
     enforce: false
-  # Overrides AGENT_CALLBACK_BASE_URL, standalone installs only (config.aiStudioIsMasterDisabled=true;
-  # the render fails otherwise). Empty = config.authFrontendBaseUrl. Use it to keep the agent's
-  # callback in-cluster, e.g. http://<release>-helpdesk-backend:60021 (this release's backend Service).
-  # The agent also hands this URL to skills as DUPLO_HOST, so it must serve the same APIs as the
-  # public host. Must start with http:// or https://; a trailing / is stripped. Do not also set
-  # AGENT_CALLBACK_BASE_URL in extraEnv (the render fails).
   callbackBaseUrl: ''
   extraEnv: []
   nodeSelector: {}
@@ -977,7 +971,7 @@ collector:
   enabled: false
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: dev-4c34b9c19d7fdb2497c8cba1d74c58547ba58506
+    tag: dev-d4954028d55c858d3289faa638dc916fcdacb3be
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
