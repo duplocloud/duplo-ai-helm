@@ -733,7 +733,7 @@ duploAgent:
     allowDefaults: true
     deriveHosts: true
   dind:
-    enabled: false
+    enabled: true
     image:
       repository: docker
       tag: 27-dind

@@ -633,7 +633,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `teamsBackend.envFromSecret.data.MS_APP_ID` | `""` | Microsoft App ID from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Tenant ID (customer's Entra tenant) |
-| `duploAgent.dind.enabled` | `false` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run`. Works with `duploAgent.networkEgress.enabled=true`, but the allowlist does not bound docker (see [Network egress allowlist](#network-egress-allowlist)) |
+| `duploAgent.dind.enabled` | `true` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run`. Works with `duploAgent.networkEgress.enabled=true`, but the allowlist does not bound docker (see [Network egress allowlist](#network-egress-allowlist)) |
 | `duploAgent.dind.image.tag` | `27-dind` | DinD daemon image tag |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
@@ -667,7 +667,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 
 ### Running docker commands from the agent
 
-The agent pod can run a Docker-in-Docker sidecar (`duploAgent.dind.enabled=true`). It is off by
+The agent pod can run a Docker-in-Docker sidecar (`duploAgent.dind.enabled=true`). It is on by
 default. When it is on, dockerd listens on a unix socket in an `emptyDir` shared with the agent
 container, and the chart injects `DOCKER_HOST=unix:///var/run/dind/docker.sock` and `CCA_ENABLE_DOCKER=true` into the agent
 container, and the agent can run `docker run <image> …` for customer third-party tooling without

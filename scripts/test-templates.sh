@@ -880,9 +880,14 @@ assert_has "dind: the agent mounts the socket even without persistence" dind-no-
             - name: dind-socket
               mountPath: /var/run/dind'
 
-render dind-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true
+render agent-default "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true
+assert_has "egress: the allowlist is on by default" agent-default '            - name: CCA_SANDBOX_NETWORK
+              value: "1"'
+assert_contains "dind: on by default, on the socket" "exec dockerd --host=unix:///var/run/dind/docker.sock" agent-default
+
+render dind-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.dind.enabled=false
 assert_lacks "dind off: no socket volume or DOCKER_HOST" dind-off 'dind-socket|DOCKER_HOST'
-assert_has "egress: the allowlist is on by default" dind-off '            - name: CCA_SANDBOX_NETWORK
+assert_has "egress: still on with dind off" dind-off '            - name: CCA_SANDBOX_NETWORK
               value: "1"'
 
 if [ "$failures" -ne 0 ]; then
