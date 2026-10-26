@@ -18,7 +18,7 @@ env_value() { r "${@:2}" --show-only "templates/$1/deployment.yaml" | grep -A1 '
 
 fe=$(r --set frontend.image.tag=f1 --show-only templates/frontend/deployment.yaml)
 grep -qF 'duplo.io/release-info: "{\"release_tag\":\"f1\"}"' <<< "$fe" || fail "frontend annotation"
-grep -qF 'mountPath: /usr/share/nginx/html/release' <<< "$fe" || fail "frontend mount"
+grep -qF 'mountPath: /usr/share/nginx/html/ai-suite-dist/release' <<< "$fe" || fail "frontend mount"
 grep -qF "fieldPath: metadata.annotations['duplo.io/release-info']" <<< "$fe" || fail "frontend downwardAPI"
 
 fe=$(r --set frontend.image.tag=f1 --set-string 'frontend.podAnnotations.duplo\.io/release-info=x' \

@@ -114,7 +114,7 @@ spec:
             - name: bootstrap-config
               readOnly: true
               mountPath: /mnt/bootstrap-config/
-      {{- $nodeSelector := merge .Values.collector.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.collector.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

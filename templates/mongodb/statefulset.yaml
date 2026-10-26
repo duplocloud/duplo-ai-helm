@@ -45,7 +45,7 @@ spec:
         runAsGroup: 999
         seccompProfile:
           type: RuntimeDefault
-      {{- $nodeSelector := merge (default (dict) .Values.mongodb.selfHosted.nodeSelector) (default (dict) .Values.nodeSelector) }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.mongodb.selfHosted.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

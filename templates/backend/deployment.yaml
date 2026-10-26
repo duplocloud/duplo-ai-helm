@@ -131,8 +131,10 @@ spec:
                 secretKeyRef:
                   name: {{ $chSecretName }}
                   key: {{ include "duplo-ai-helpdesk.clickHouseEnvSecretKey" . }}
-            {{- if .Values.clickhouse.enabled }}
+            {{- if (index .Values "langfuse-stack").enabled }}
             # Same dedicated Secret, same generated password — so it also works with secrets.existingSecret.
+            # Gated like the key itself in clickhouse-secret.yaml: only when Langfuse is deployed (DUPLOAI-4514).
+            # langfuse-stack.enabled already requires clickhouse.enabled, so $chSecretName is that Secret.
             - name: Langfuse__ClickHouse__ConnectionString
               valueFrom:
                 secretKeyRef:
@@ -192,7 +194,7 @@ spec:
           persistentVolumeClaim:
             claimName: {{ .Values.backend.persistence.existingClaim | default (printf "%s-backend" (include "duplo-ai-helpdesk.fullname" .)) }}
       {{- end }}
-      {{- $nodeSelector := merge .Values.backend.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.backend.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
