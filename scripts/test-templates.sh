@@ -859,6 +859,32 @@ render_fails "callback: the override and an extraEnv entry of the same name are 
 render_fails "callback: an integrated install needs duploMasterUrl" \
   "config.duploMasterUrl is required" "$AGENT_DEPLOYMENT" --set config.aiStudioIsMasterDisabled=false
 
+# dind serves docker on a unix socket in a shared emptyDir rather than on 127.0.0.1, because the
+# egress sandbox gives each Bash command an empty network namespace with no route to the pod's
+# loopback. A socket is reached through the filesystem, so dind and networkEgress render together.
+DIND_EGRESS=(--set duploAgent.enabled=true --set duploAgent.dind.enabled=true --set duploAgent.networkEgress.enabled=true)
+render dind-egress "$AGENT_DEPLOYMENT" "${DIND_EGRESS[@]}"
+assert_has "dind: renders alongside networkEgress" dind-egress '            - name: CCA_SANDBOX_NETWORK
+              value: "1"'
+assert_count "dind: the agent and dind both get the socket as DOCKER_HOST" \
+  'value: "unix:///var/run/dind/docker.sock"' 2 dind-egress
+assert_contains "dind: dockerd listens only on the socket, group-owned by the agent's gid" \
+  "exec dockerd --host=unix:///var/run/dind/docker.sock --group=1001" dind-egress
+assert_lacks "dind: nothing listens on TCP" dind-egress 'host=tcp://|value: "tcp://'
+assert_count "dind: both containers mount the socket directory" "mountPath: /var/run/dind" 2 dind-egress
+assert_has "dind: the socket directory is an emptyDir" dind-egress '        - name: dind-socket
+          emptyDir: {}'
+
+render dind-no-persistence "$AGENT_DEPLOYMENT" "${DIND_EGRESS[@]}" --set duploAgent.persistence.enabled=false
+assert_has "dind: the agent mounts the socket even without persistence" dind-no-persistence '          volumeMounts:
+            - name: dind-socket
+              mountPath: /var/run/dind'
+
+render dind-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true
+assert_lacks "dind off: no socket volume or DOCKER_HOST" dind-off 'dind-socket|DOCKER_HOST'
+assert_has "egress: the allowlist is on by default" dind-off '            - name: CCA_SANDBOX_NETWORK
+              value: "1"'
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1
