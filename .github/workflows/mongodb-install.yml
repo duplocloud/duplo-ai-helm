@@ -160,20 +160,23 @@ jobs:
             done
             echo "::error::$svc has no ready endpoint"; return 1
           }
-          # Right after a pod restart, the first connection is sometimes refused although the pod is Ready and behind
-          # its Service. retry_refused <fn> <name> <args...> runs fn <pod name> <args...> and retries a refused connection
-          # twice under a new pod name, with the server's state on stderr, so the cause shows in the log. Any other
-          # failure fails at once.
+          # Right after a pod restart, the first connection is sometimes refused, or times out, although the pod is
+          # Ready and behind its Service. retry_refused <fn> <name> <args...> runs fn <pod name> <args...> and retries
+          # either connection error twice under a new pod name, with the server's state on stderr, so the cause shows in
+          # the log. Any other failure fails at once.
           retry_refused() {
             local fn=$1 name=$2 out attempt pod; shift 2
             for attempt in 1 2 3; do
               pod=$name; (( attempt > 1 )) && pod="$name-retry$attempt"
               if out=$("$fn" "$pod" "$@" 2>&1); then printf '%s\n' "$out"; return 0; fi
-              if [[ "$out" != *ECONNREFUSED* ]] || (( attempt == 3 )); then printf '%s\n' "$out"; return 1; fi
+              if [[ "$out" != *MongoNetworkError* && "$out" != *MongoServerSelectionError* ]] || (( attempt == 3 )); then
+                printf '%s\n' "$out"; return 1
+              fi
               {
-                echo "::warning::$name: connection refused on attempt $attempt, retrying"
+                echo "::warning::$name: could not connect on attempt $attempt, retrying: $(grep -m1 Mongo <<<"$out")"
                 kubectl -n "$NS" get pods -o wide
                 kubectl -n "$NS" get endpointslices -o wide
+                kubectl -n "$NS" describe pod -l app.kubernetes.io/component=mongodb-selfhosted | sed -n '/^Events:/,$p'
                 kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c mongodb --tail=20 || true
               } >&2
               sleep 5
@@ -403,20 +406,23 @@ jobs:
             done
             echo "::error::$svc has no ready endpoint"; return 1
           }
-          # Right after a pod restart, the first connection is sometimes refused although the pod is Ready and behind
-          # its Service. retry_refused <fn> <name> <args...> runs fn <pod name> <args...> and retries a refused connection
-          # twice under a new pod name, with the server's state on stderr, so the cause shows in the log. Any other
-          # failure fails at once.
+          # Right after a pod restart, the first connection is sometimes refused, or times out, although the pod is
+          # Ready and behind its Service. retry_refused <fn> <name> <args...> runs fn <pod name> <args...> and retries
+          # either connection error twice under a new pod name, with the server's state on stderr, so the cause shows in
+          # the log. Any other failure fails at once.
           retry_refused() {
             local fn=$1 name=$2 out attempt pod; shift 2
             for attempt in 1 2 3; do
               pod=$name; (( attempt > 1 )) && pod="$name-retry$attempt"
               if out=$("$fn" "$pod" "$@" 2>&1); then printf '%s\n' "$out"; return 0; fi
-              if [[ "$out" != *ECONNREFUSED* ]] || (( attempt == 3 )); then printf '%s\n' "$out"; return 1; fi
+              if [[ "$out" != *MongoNetworkError* && "$out" != *MongoServerSelectionError* ]] || (( attempt == 3 )); then
+                printf '%s\n' "$out"; return 1
+              fi
               {
-                echo "::warning::$name: connection refused on attempt $attempt, retrying"
+                echo "::warning::$name: could not connect on attempt $attempt, retrying: $(grep -m1 Mongo <<<"$out")"
                 kubectl -n "$NS" get pods -o wide
                 kubectl -n "$NS" get endpointslices -o wide
+                kubectl -n "$NS" describe pod -l app.kubernetes.io/component=mongodb-selfhosted | sed -n '/^Events:/,$p'
                 kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c mongodb --tail=20 || true
               } >&2
               sleep 5
