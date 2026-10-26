@@ -147,7 +147,7 @@ see no cluster, so they still render a generated one.
 {{- $pw = (lookup "v1" "Secret" .Release.Namespace (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .)) | dig "data" "MONGO_INITDB_ROOT_PASSWORD" "" | b64dec -}}
 {{- end -}}
 {{- if and (not $pw) .Values.secrets.existingSecret (lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret) -}}
-{{- fail (printf "secrets.existingSecret (%s) holds the backend's MongoDB__ConnectionString, and no MongoDB root password was found for the self-hosted server to match it. Set mongodb.auth.rootPassword to the password in that connection string." .Values.secrets.existingSecret) -}}
+{{- fail (printf "secrets.existingSecret (%s) holds the backend's MongoDB__ConnectionString, and no MongoDB root password was found for the self-hosted server to match it. If that connection string names an external MongoDB, set mongodb.selfHosted.enabled=false. If it names the in-cluster server, set mongodb.auth.rootPassword to the password in it." .Values.secrets.existingSecret) -}}
 {{- end -}}
 {{- $_ := set $auth "rootPassword" ($pw | default (randAlphaNum 32)) -}}
 {{- end -}}

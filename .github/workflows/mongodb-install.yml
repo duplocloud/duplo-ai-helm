@@ -560,7 +560,10 @@ jobs:
           if helm install "$RELEASE" . --namespace "$ns" -f /tmp/common.yaml --dry-run=server > /tmp/existing-secret.txt 2>&1; then
             echo "::error::the install rendered a generated root password next to secrets.existingSecret"; exit 1
           fi
-          grep -q 'Set mongodb.auth.rootPassword' /tmp/existing-secret.txt || { cat /tmp/existing-secret.txt; exit 1; }
+          # The error names both fixes: self-hosted off for an external MongoDB, the root password for the in-cluster one.
+          for fix in 'set mongodb.selfHosted.enabled=false' 'set mongodb.auth.rootPassword'; do
+            grep -q "$fix" /tmp/existing-secret.txt || { cat /tmp/existing-secret.txt; exit 1; }
+          done
           helm install "$RELEASE" . --namespace "$ns" -f /tmp/common.yaml --set mongodb.auth.rootPassword=not-generated \
             --dry-run=server > /dev/null
           echo "- a fresh install with secrets.existingSecret needs mongodb.auth.rootPassword, and renders once it is set" >> "$GITHUB_STEP_SUMMARY"
