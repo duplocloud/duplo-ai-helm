@@ -133,6 +133,9 @@ read from the Bitnami Secret (mongodb.auth.existingSecret, else <release>-mongod
 the self-hosted Secret; otherwise a new random one. The result is written back to mongodb.auth.rootPassword, so the
 Secrets and the backend's connection string read the same value in one render. A Bitnami release that moves to the
 self-hosted provider keeps its password, so the restored data, the root user and the backend all agree.
+With secrets.existingSecret the backend's connection string comes from that Secret instead, so a generated password
+would never match it: when the render can see that Secret and finds no password, it fails. helm template and lint
+see no cluster, so they still render a generated one.
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.rootPassword" -}}
 {{- $auth := .Values.mongodb.auth -}}
@@ -142,21 +145,49 @@ self-hosted provider keeps its password, so the restored data, the root user and
 {{- if not $pw -}}
 {{- $pw = (lookup "v1" "Secret" .Release.Namespace (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .)) | dig "data" "MONGO_INITDB_ROOT_PASSWORD" "" | b64dec -}}
 {{- end -}}
+{{- if and (not $pw) .Values.secrets.existingSecret (lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret) -}}
+{{- fail (printf "secrets.existingSecret (%s) holds the backend's MongoDB__ConnectionString, and no MongoDB root password was found for the self-hosted server to match it. Set mongodb.auth.rootPassword to the password in that connection string." .Values.secrets.existingSecret) -}}
+{{- end -}}
 {{- $_ := set $auth "rootPassword" ($pw | default (randAlphaNum 32)) -}}
 {{- end -}}
 {{- $auth.rootPassword -}}
 {{- end }}
 
 {{/*
-"true" when this upgrade moves a running Bitnami MongoDB to the self-hosted provider: self-hosted is on,
+"true" when this upgrade dumps a running Bitnami MongoDB for the move to the self-hosted provider: self-hosted is on,
 mongodb.selfHosted.migrateFromBitnami is on, and the release namespace still holds the Bitnami workload
 (<release>-mongodb: a Deployment in standalone mode, a StatefulSet as a replica set). The lookup is empty under
-`helm template` and a client-side dry run, so those render no migration.
+`helm template` and a client-side dry run, so those render no migration. Helm deletes that workload in the same
+upgrade, so this is true for one upgrade only. What depends on the restore uses restorePending below.
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.migrateFromBitnami" -}}
 {{- if and .Values.mongodb.selfHosted.enabled .Values.mongodb.selfHosted.migrateFromBitnami -}}
 {{- $name := include "duplo-ai-helpdesk.mongodb.fullname" . -}}
 {{- if or (lookup "apps/v1" "Deployment" .Release.Namespace $name) (lookup "apps/v1" "StatefulSet" .Release.Namespace $name) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The annotation the self-hosted StatefulSet carries while the dump waits to be restored.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.restorePendingAnnotation" -}}
+duplocloud.net/mongodb-restore-pending
+{{- end }}
+
+{{/*
+"true" from the upgrade that dumps the Bitnami MongoDB until the self-hosted pod has restored the dump. The bootstrap
+restores it before mongod serves, so a ready pod means the restore is done. Until then the StatefulSet carries the
+restorePendingAnnotation, so an upgrade run during the restore, after Helm has deleted the Bitnami workload, keeps the
+dump mounted instead of starting the server on an empty database.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.restorePending" -}}
+{{- if include "duplo-ai-helpdesk.mongodb.migrateFromBitnami" . -}}
+true
+{{- else if and .Values.mongodb.selfHosted.enabled .Values.mongodb.selfHosted.migrateFromBitnami -}}
+{{- $sts := lookup "apps/v1" "StatefulSet" .Release.Namespace (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
+{{- if and $sts (eq (dig "metadata" "annotations" (include "duplo-ai-helpdesk.mongodb.restorePendingAnnotation" .) "" $sts) "true") (not (dig "status" "readyReplicas" 0 $sts)) -}}
 true
 {{- end -}}
 {{- end -}}

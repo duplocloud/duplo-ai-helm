@@ -1,7 +1,10 @@
 {{- include "duplo-ai-helpdesk.mongodb.validate" . }}
 {{- if .Values.mongodb.selfHosted.enabled }}
 {{- $sh := .Values.mongodb.selfHosted }}
-{{- $migrate := include "duplo-ai-helpdesk.mongodb.migrateFromBitnami" . }}
+{{- $migrate := include "duplo-ai-helpdesk.mongodb.restorePending" . }}
+{{- if and $migrate (not (include "duplo-ai-helpdesk.mongodb.migrateFromBitnami" .)) (not .Values.mongodbBackup.enabled) }}
+{{- fail "The self-hosted MongoDB has not finished restoring the Bitnami dump, which it reads from the backup volume, and mongodbBackup.enabled=false leaves that volume out. Keep mongodbBackup.enabled=true until the mongodb-selfhosted pod is ready, then run this upgrade." }}
+{{- end }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -10,6 +13,11 @@ metadata:
   labels:
     {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
     app.kubernetes.io/component: mongodb-selfhosted
+  {{- if $migrate }}
+  annotations:
+    # Marks the Bitnami dump as still waiting to be restored (mongodb.restorePending in _helpers.tpl).
+    {{ include "duplo-ai-helpdesk.mongodb.restorePendingAnnotation" . }}: "true"
+  {{- end }}
 spec:
   serviceName: {{ include "duplo-ai-helpdesk.mongodb.selfHostedFullname" . }}
   replicas: 1
@@ -231,7 +239,8 @@ spec:
         - name: tmp
           emptyDir: {}
       {{- if $migrate }}
-        # Only on the upgrade that moves a Bitnami release here. Later renders drop it, which restarts mongod once.
+        # From the upgrade that moves a Bitnami release here until the pod has restored the dump. The first upgrade
+        # after that drops it, which restarts mongod once.
         - name: migration
           persistentVolumeClaim:
             claimName: {{ include "duplo-ai-helpdesk.mongodb.dumpClaim" . }}

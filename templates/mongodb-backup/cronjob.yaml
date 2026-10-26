@@ -70,10 +70,10 @@ spec:
           {{- $affinity = include "duplo-ai-helpdesk.mongodb.amd64Affinity" .Values.mongodbBackup.affinity | fromYaml }}
           {{- end }}
           {{- /*
-          While a Bitnami release moves over, the mongod pod mounts the dump volume until the next upgrade. On a
+          While a Bitnami release moves over, the mongod pod mounts the dump volume until an upgrade after the restore. On a
           ReadWriteOnce volume a backup pod on another node would wait on the attach forever, so it joins the mongod pod.
           */}}
-          {{- if include "duplo-ai-helpdesk.mongodb.migrateFromBitnami" . }}
+          {{- if include "duplo-ai-helpdesk.mongodb.restorePending" . }}
           {{- $_ := set $affinity "podAffinity" (dict "requiredDuringSchedulingIgnoredDuringExecution" (list (dict
                 "labelSelector" (dict "matchLabels" (dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "mongodb-selfhosted"))
                 "topologyKey" "kubernetes.io/hostname"))) }}

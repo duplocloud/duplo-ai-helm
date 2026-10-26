@@ -549,7 +549,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `config.storageLocation` | `""` | Bucket / container name for object storage |
 | `secrets.licensingToken` | `""` | **Required.** License token issued by DuploCloud. The backend refuses to start without a valid license (not applicable with `secrets.existingSecret`, which must then carry `Licensing__Token`) |
 | `secrets.jwtSharedSecret` | `""` | JWT signing secret. Auto-generated and persisted across upgrades if left empty (not applicable with `secrets.existingSecret`) |
-| `mongodb.auth.rootPassword` | `""` | MongoDB root password. Required for the Bitnami sub-chart. The self-hosted provider reuses the release's existing password (the Bitnami Secret, then its own) when this is empty, and generates one on a fresh install |
+| `mongodb.auth.rootPassword` | `""` | MongoDB root password. Required for the Bitnami sub-chart. The self-hosted provider reuses the release's existing password (the Bitnami Secret, then its own) when this is empty, and generates one on a fresh install. A fresh install with `secrets.existingSecret` needs it set to the password in that Secret's `MongoDB__ConnectionString`, and the render fails without it |
 | `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
 | `mongodb.persistence.resourcePolicy` | `"keep"` | PVC retention — `"keep"` preserves the volume on uninstall or provider switch; `""` deletes with the release |
@@ -830,7 +830,9 @@ self-hosted default, with no value change:
 4. The Bitnami data volume stays (`mongodb.persistence.resourcePolicy: keep`), so a rollback is the reverse flip.
    Delete it by hand once the new server is verified.
 
-The next upgrade drops the dump volume from the StatefulSet, which restarts mongod once. Writes the backend makes
+The first upgrade after the self-hosted pod is ready drops the dump volume from the StatefulSet, which restarts
+mongod once. An upgrade run while the restore is still going keeps the dump mounted, since the StatefulSet carries
+a `duplocloud.net/mongodb-restore-pending` annotation until then. Writes the backend makes
 between the dump and its own restart are not carried over, so run the upgrade in a quiet window. A 7.0 dump restores
 into 8.0, which starts at feature compatibility version 8.0, so there is nothing to raise afterwards.
 

@@ -7,8 +7,10 @@
 #   mongodb.selfHosted.hardened=false falls back to. Both set the flag explicitly.
 # migrate: a release on the Bitnami provider moves to the default hardened self-hosted StatefulSet with a plain
 #   `helm upgrade` and no password: the pre-upgrade hook dumps the Bitnami server, the bootstrap restores the dump before
-#   mongod serves, the password carries over from the Bitnami Secret, and the Bitnami data volume stays. A second
-#   upgrade then leaves the data alone. Finally it raises the feature compatibility version.
+#   mongod serves, the password carries over from the Bitnami Secret, and the Bitnami data volume stays. An upgrade run
+#   while the restore is still going keeps the dump mounted, and one after it leaves the data alone. Finally it raises
+#   the feature compatibility version. It also checks that a fresh install with secrets.existingSecret and no root
+#   password is refused.
 name: MongoDB install (kind)
 
 on:
@@ -393,6 +395,18 @@ jobs:
             kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-migrate --tail=50 || true
             kubectl -n "$NS" describe job -l app.kubernetes.io/component=mongodb-migrate | tail -20 || true
             exit 1; }
+          # Helm has deleted the Bitnami workload by now, while the new pod is still pulling its images or restoring.
+          # An upgrade at this point must keep the dump mounted. A pod that is already ready leaves nothing to check.
+          sts="$RELEASE"-mongodb-selfhosted
+          if [[ -z "$(kubectl -n "$NS" get statefulset "$sts" -o jsonpath='{.status.readyReplicas}')" ]]; then
+            helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml "${args[@]}"
+            kubectl -n "$NS" get statefulset "$sts" -o jsonpath='{.spec.template.spec.volumes[*].name}' | grep -qw migration || {
+              echo "::error::an upgrade during the restore dropped the migration volume"; exit 1; }
+            kubectl -n "$NS" get statefulset "$sts" -o jsonpath='{.metadata.annotations.duplocloud\.net/mongodb-restore-pending}' | grep -q '^true$'
+            echo "- an upgrade run during the restore kept the dump mounted" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::the self-hosted pod was ready before the in-restore upgrade could run, so that check was skipped"
+          fi
           kubectl -n "$NS" rollout status statefulset/"$RELEASE"-mongodb-selfhosted --timeout=300s || {
             kubectl -n "$NS" describe pod -l app.kubernetes.io/component=mongodb-selfhosted | tail -40
             kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap --tail=50 || true
@@ -445,7 +459,10 @@ jobs:
           mapfile -t args < /tmp/upgrade-args
           helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml "${args[@]}"
           if kubectl -n "$NS" get statefulset "$RELEASE"-mongodb-selfhosted -o jsonpath='{.spec.template.spec.volumes[*].name}' | grep -qw migration; then
-            echo "::error::the migration volume is still mounted after the Bitnami workload is gone"; exit 1
+            echo "::error::the migration volume is still mounted after the restore finished"; exit 1
+          fi
+          if [[ -n "$(kubectl -n "$NS" get statefulset "$RELEASE"-mongodb-selfhosted -o jsonpath='{.metadata.annotations.duplocloud\.net/mongodb-restore-pending}')" ]]; then
+            echo "::error::the restore-pending annotation is still on the StatefulSet after the restore finished"; exit 1
           fi
           kubectl -n "$NS" rollout status statefulset/"$RELEASE"-mongodb-selfhosted --timeout=300s
           kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c bootstrap --tail=-1 | tee /tmp/bootstrap2.log
@@ -455,3 +472,18 @@ jobs:
             | tee /tmp/marker2.txt
           grep -q '^marker after the second upgrade: 42$' /tmp/marker2.txt
           echo "- a second upgrade dropped the migration volume, the bootstrap left the data alone: $(cat /tmp/marker2.txt)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: A fresh install with secrets.existingSecret and no root password is refused
+        run: |
+          set -euo pipefail
+          ns=mongo-existing-secret
+          kubectl create namespace "$ns"
+          kubectl -n "$ns" create secret generic ci-placeholder-secret \
+            --from-literal=MongoDB__ConnectionString="mongodb://authuser:not-generated@$RELEASE-mongodb-selfhosted:27017/"
+          if helm install "$RELEASE" . --namespace "$ns" -f /tmp/common.yaml --dry-run=server > /tmp/existing-secret.txt 2>&1; then
+            echo "::error::the install rendered a generated root password next to secrets.existingSecret"; exit 1
+          fi
+          grep -q 'Set mongodb.auth.rootPassword' /tmp/existing-secret.txt || { cat /tmp/existing-secret.txt; exit 1; }
+          helm install "$RELEASE" . --namespace "$ns" -f /tmp/common.yaml --set mongodb.auth.rootPassword=not-generated \
+            --dry-run=server > /dev/null
+          echo "- a fresh install with secrets.existingSecret needs mongodb.auth.rootPassword, and renders once it is set" >> "$GITHUB_STEP_SUMMARY"

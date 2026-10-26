@@ -16,7 +16,7 @@ restores that dump into its empty data directory before mongod serves. The Bitna
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ include "duplo-ai-helpdesk.fullname" . }}-mongodb-migrate-dump
+  name: {{ printf "%s-mongodb-migrate-dump" (include "duplo-ai-helpdesk.fullname" .) | trunc 63 | trimSuffix "-" }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
