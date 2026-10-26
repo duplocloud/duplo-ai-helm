@@ -95,9 +95,12 @@ jobs:
           backup=()
           [[ -n "$BACKUP_IMAGE" ]] && backup=(--set "mongodbBackup.image=$BACKUP_IMAGE")
           digests=()
+          # The pinned tags are the Quay mirror's own, so dhi.io gets its floating tags.
           [[ "$CLEAR_DIGESTS" == true ]] && digests=(
             --set mongodb.selfHosted.hardenedImage.digest=
             --set mongodb.selfHosted.hardenedImage.toolsDigest=
+            --set mongodb.selfHosted.hardenedImage.tag=8.0-debian13
+            --set mongodb.selfHosted.hardenedImage.toolsTag=8.0-debian13-compat
           )
           helm template "$RELEASE" . \
             --namespace "$NS" \
@@ -400,7 +403,9 @@ jobs:
           # No provider flags and no password: the defaults select the hardened self-hosted provider, and the chart
           # finds the Bitnami workload, dumps it in a pre-upgrade hook and restores it in the bootstrap.
           printf '%s\n' --set mongodb.selfHosted.hardenedImage.repository=dhi.io/mongodb \
-            --set mongodb.selfHosted.hardenedImage.digest= --set mongodb.selfHosted.hardenedImage.toolsDigest= > /tmp/upgrade-args
+            --set mongodb.selfHosted.hardenedImage.digest= --set mongodb.selfHosted.hardenedImage.toolsDigest= \
+            --set mongodb.selfHosted.hardenedImage.tag=8.0-debian13 \
+            --set mongodb.selfHosted.hardenedImage.toolsTag=8.0-debian13-compat > /tmp/upgrade-args
           mapfile -t args < /tmp/upgrade-args
           helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml "${args[@]}" || {
             kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-migrate --tail=50 || true

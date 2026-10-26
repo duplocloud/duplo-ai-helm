@@ -243,10 +243,13 @@ mongodb:
       pullPolicy: IfNotPresent
     hardenedImage:
       repository: quay.io/duplocloud/dhi-mongodb
-      tag: 8.0-debian13
-      toolsTag: 8.0-debian13-compat
-      digest: sha256:e000ed5f1014640af9b6da7d742e28ddc8ccc251a3d3282300356d2bca0239b1
-      toolsDigest: sha256:c903372b6b65da0eac81c18078e6e7267e9a8923db59346ea5b64e3f38324886
+      # The mirror tags each build <tag>-<first 12 hex of its digest>, and those tags never move, so a pinned build
+      # stays in Quay after the floating tag moves on. The digest decides what is pulled; the tag names the same build,
+      # and the scheduled scan reads it.
+      tag: 8.0-debian13-0c95df579537
+      toolsTag: 8.0-debian13-compat-167d4ac8c9fb
+      digest: sha256:0c95df57953768769685395fd0caacdf222ac8840587e2a4a13f46cc27946b2c
+      toolsDigest: sha256:167d4ac8c9fb81671f8d209fab66af103fbf94302ca7106f373fab0482a14e19
     extraArgs: []
     resources:
       requests:
