@@ -905,6 +905,12 @@ assert_count "a <release>-mongodb Service keeps an existingSecret connection str
 render_fails "both providers on is still refused" "mutually exclusive" "$MONGODB_STATEFULSET" \
   --set mongodb.enabled=true
 
+# A long release name keeps the self-hosted names within the 52 characters a StatefulSet can have.
+long_release=a-release-name-of-thirty-three-ch-plus-more
+helm template "$long_release" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only "$MONGODB_STATEFULSET" > "$RENDER_DIR/mongo-long-release.yaml"
+assert_contains "a 43-character release name keeps the self-hosted StatefulSet name to 52 characters" \
+  "  name: a-release-name-of-thirty-three-ch-mongodb-selfhosted" mongo-long-release
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1

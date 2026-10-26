@@ -121,10 +121,11 @@ both the MongoDB Service and the root-password Secret it creates.
 Fully-qualified name of the self-hosted MongoDB StatefulSet, Service, and Secret.
 Deliberately distinct from the Bitnami sub-chart's name so the two providers can
 co-exist side by side during a mongodump/mongorestore migration and never collide
-on PVC, Service, StatefulSet, or Deployment names.
+on PVC, Service, StatefulSet, or Deployment names. At most 52 characters, as installer.name is: the StatefulSet
+controller labels each pod with the name plus an 11-character revision hash, and a label value stops at 63.
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.selfHostedFullname" -}}
-{{- printf "%s-mongodb-selfhosted" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- printf "%s-mongodb-selfhosted" (.Release.Name | trunc 33 | trimSuffix "-") }}
 {{- end }}
 
 {{/*
