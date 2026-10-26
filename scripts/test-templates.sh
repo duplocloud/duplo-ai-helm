@@ -897,6 +897,11 @@ render egress-off-extraenv "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --s
   --set "duploAgent.extraEnv[0].name=CCA_SANDBOX_NETWORK" --set-string "duploAgent.extraEnv[0].value=1"
 assert_count "egress off: an extraEnv CCA_SANDBOX_NETWORK is left as the only entry" "name: CCA_SANDBOX_NETWORK" 1 egress-off-extraenv
 assert_lacks "egress off: the chart does not override extraEnv with 0" egress-off-extraenv 'value: "0"$'
+render egress-on-extraenv-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true \
+  --set "duploAgent.extraEnv[0].name=CCA_SANDBOX_NETWORK" --set-string "duploAgent.extraEnv[0].value=0"
+assert_count "egress on: an extraEnv CCA_SANDBOX_NETWORK is left as the only entry" "name: CCA_SANDBOX_NETWORK" 1 egress-on-extraenv-off
+assert_has "egress on: the chart does not override an extraEnv 0 with 1" egress-on-extraenv-off '            - name: CCA_SANDBOX_NETWORK
+              value: "0"'
 
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"

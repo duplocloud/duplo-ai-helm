@@ -196,6 +196,14 @@ spec:
             {{- with .Values.duploAgent.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            {{- /* An extraEnv CCA_SANDBOX_NETWORK renders above and the last entry of a name wins, so
+                   when extraEnv states it the chart renders neither its "1" nor its "0". */}}
+            {{- $egressInExtraEnv := false }}
+            {{- range .Values.duploAgent.extraEnv }}
+            {{- if eq (toString .name) "CCA_SANDBOX_NETWORK" }}
+            {{- $egressInExtraEnv = true }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.duploAgent.networkEgress.enabled }}
             {{- /* These five are the deployment's own policy, and the FLOOR beneath every
                    admin-authored scope: an allowlist can be enforced before anyone opens the
@@ -209,8 +217,10 @@ spec:
                    agent image carrying socat and the native filesystem sandbox — a
                    precondition a UI toggle cannot satisfy, and the agent pins
                    failIfUnavailable, so every turn would fail. */}}
+            {{- if not $egressInExtraEnv }}
             - name: CCA_SANDBOX_NETWORK
               value: "1"
+            {{- end }}
             {{- with .Values.duploAgent.networkEgress.allowedDomains }}
             - name: CCA_SANDBOX_ALLOWED_DOMAINS
               value: {{ join "," . | quote }}
@@ -224,15 +234,7 @@ spec:
             - name: CCA_SANDBOX_DERIVE_HOSTS
               value: {{ ternary "1" "0" .Values.duploAgent.networkEgress.deriveHosts | quote }}
             {{- else }}
-            {{- /* The agent reads an unset CCA_SANDBOX_NETWORK as on, so off has to be stated. An
-                   extraEnv entry of the same name renders earlier and the last entry wins, so
-                   leave it alone rather than override it. */}}
-            {{- $egressInExtraEnv := false }}
-            {{- range .Values.duploAgent.extraEnv }}
-            {{- if eq (toString .name) "CCA_SANDBOX_NETWORK" }}
-            {{- $egressInExtraEnv = true }}
-            {{- end }}
-            {{- end }}
+            {{- /* The agent reads an unset CCA_SANDBOX_NETWORK as on, so off has to be stated. */}}
             {{- if not $egressInExtraEnv }}
             - name: CCA_SANDBOX_NETWORK
               value: "0"

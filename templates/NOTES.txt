@@ -63,8 +63,8 @@
 {{- end }}
 {{- $egressOn := .Values.duploAgent.networkEgress.enabled }}
 {{- range .Values.duploAgent.extraEnv }}
-{{- if and (eq (toString .name) "CCA_SANDBOX_NETWORK") (has (lower (trim (toString .value))) (list "1" "true" "yes")) }}
-{{- $egressOn = true }}
+{{- if eq (toString .name) "CCA_SANDBOX_NETWORK" }}
+{{- $egressOn = has (lower (trim (toString .value))) (list "1" "true" "yes") }}
 {{- end }}
 {{- end }}
 {{- if and .Values.duploAgent.enabled $egressOn .Values.duploAgent.dind.enabled }}
