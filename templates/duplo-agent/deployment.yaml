@@ -223,6 +223,20 @@ spec:
               value: {{ ternary "1" "0" .Values.duploAgent.networkEgress.allowDefaults | quote }}
             - name: CCA_SANDBOX_DERIVE_HOSTS
               value: {{ ternary "1" "0" .Values.duploAgent.networkEgress.deriveHosts | quote }}
+            {{- else }}
+            {{- /* The agent reads an unset CCA_SANDBOX_NETWORK as on, so off has to be stated. An
+                   extraEnv entry of the same name renders earlier and the last entry wins, so
+                   leave it alone rather than override it. */}}
+            {{- $egressInExtraEnv := false }}
+            {{- range .Values.duploAgent.extraEnv }}
+            {{- if eq (toString .name) "CCA_SANDBOX_NETWORK" }}
+            {{- $egressInExtraEnv = true }}
+            {{- end }}
+            {{- end }}
+            {{- if not $egressInExtraEnv }}
+            - name: CCA_SANDBOX_NETWORK
+              value: "0"
+            {{- end }}
             {{- end }}
             {{- if .Values.duploAgent.dind.enabled }}
             - name: DOCKER_HOST

@@ -888,6 +888,16 @@ assert_lacks "dind off: no socket volume or DOCKER_HOST" dind-off 'dind-socket|D
 assert_has "egress: still on with dind off" dind-off '            - name: CCA_SANDBOX_NETWORK
               value: "1"'
 
+# The agent reads an unset CCA_SANDBOX_NETWORK as on, so networkEgress.enabled=false must render "0".
+render egress-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.networkEgress.enabled=false
+assert_has "egress off: renders CCA_SANDBOX_NETWORK=0" egress-off '            - name: CCA_SANDBOX_NETWORK
+              value: "0"'
+assert_count "egress off: CCA_SANDBOX_NETWORK is set once" "name: CCA_SANDBOX_NETWORK" 1 egress-off
+render egress-off-extraenv "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.networkEgress.enabled=false \
+  --set "duploAgent.extraEnv[0].name=CCA_SANDBOX_NETWORK" --set-string "duploAgent.extraEnv[0].value=1"
+assert_count "egress off: an extraEnv CCA_SANDBOX_NETWORK is left as the only entry" "name: CCA_SANDBOX_NETWORK" 1 egress-off-extraenv
+assert_lacks "egress off: the chart does not override extraEnv with 0" egress-off-extraenv 'value: "0"$'
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1
