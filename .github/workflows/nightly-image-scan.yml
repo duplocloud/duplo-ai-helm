@@ -22,3 +22,33 @@ jobs:
     secrets:
       REGISTRY_USERNAME: ${{ secrets.QUAY_USERNAME }}
       REGISTRY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
+
+  # The older releases customers still run, as the release channels pin them (DUPLOAI-4527). Each one is a scan of its
+  # own, named <image>-<version>, so the digest reports it; none opens an issue here (contents: read only).
+  mongodb-release-tags:
+    uses: duplocloud-internal/.github/.github/workflows/release-tags.yml@main
+    with:
+      image_path: mongodb.image
+      name: mongodb
+    secrets:
+      TAG_SOURCE_TOKEN: ${{ secrets.RELEASE_BOT_GITHUB_TOKEN }}
+
+  mongodb-releases:
+    needs: mongodb-release-tags
+    if: needs.mongodb-release-tags.outputs.count != '0'
+    name: ${{ matrix.short_name }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.mongodb-release-tags.outputs.matrix) }}
+    uses: duplocloud-internal/.github/.github/workflows/nightly-scan.yml@main
+    with:
+      image_name: ${{ matrix.image_name }}
+      registry: ${{ matrix.registry }}
+      tag: ${{ matrix.tag }}
+      short_name: ${{ matrix.short_name }}
+      smoke-test: none
+    secrets:
+      REGISTRY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      REGISTRY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
