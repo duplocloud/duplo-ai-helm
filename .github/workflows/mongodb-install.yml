@@ -366,7 +366,22 @@ jobs:
               --env=HOME=/tmp --command -- "$@" >/dev/null
             wait_pod "$name"
           }
-          mongosh_pod() { local image=$1 name=$2; shift 2; tools_pod "$image" "$name" mongosh --quiet "$@"; }
+          # As in the install job, each mongosh pod first waits for a ready endpoint behind the Service its URI names.
+          mongosh_pod() {
+            local image=$1 name=$2 host; shift 2
+            host=${1#mongodb://}; host=${host#*@}; host=${host%%[:/]*}
+            wait_endpoint "$host"
+            tools_pod "$image" "$name" mongosh --quiet "$@"
+          }
+          wait_endpoint() {
+            local svc=$1
+            for i in $(seq 1 60); do
+              kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name="$svc" \
+                -o jsonpath='{.items[*].endpoints[?(@.conditions.ready==true)].addresses[0]}' | grep -q . && return 0
+              sleep 2
+            done
+            echo "::error::$svc has no ready endpoint"; return 1
+          }
           wait_pod() {
             local name=$1 phase=
             for i in $(seq 1 150); do
