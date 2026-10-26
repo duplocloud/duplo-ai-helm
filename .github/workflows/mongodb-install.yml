@@ -149,7 +149,8 @@ jobs:
           }
           # A pod that is Ready is not yet behind its Service, and a Service with no ready endpoint refuses the
           # connection, so each mongosh pod first waits for one.
-          mongosh_pod() { local name=$1; shift; wait_endpoint "$RELEASE"-mongodb-selfhosted; tools_pod "$name" mongosh --quiet "$@"; }
+          mongosh_pod() { local name=$1; shift; wait_endpoint "$RELEASE"-mongodb-selfhosted; retry_refused mongosh_once "$name" "$@"; }
+          mongosh_once() { local name=$1; shift; tools_pod "$name" mongosh --quiet "$@"; }
           wait_endpoint() {
             local svc=$1
             for i in $(seq 1 60); do
@@ -158,6 +159,25 @@ jobs:
               sleep 2
             done
             echo "::error::$svc has no ready endpoint"; return 1
+          }
+          # Right after a pod restart, the first connection is sometimes refused although the pod is Ready and behind
+          # its Service. retry_refused <fn> <name> <args...> runs fn <pod name> <args...> and retries a refused connection
+          # twice under a new pod name, with the server's state on stderr, so the cause shows in the log. Any other
+          # failure fails at once.
+          retry_refused() {
+            local fn=$1 name=$2 out attempt pod; shift 2
+            for attempt in 1 2 3; do
+              pod=$name; (( attempt > 1 )) && pod="$name-retry$attempt"
+              if out=$("$fn" "$pod" "$@" 2>&1); then printf '%s\n' "$out"; return 0; fi
+              if [[ "$out" != *ECONNREFUSED* ]] || (( attempt == 3 )); then printf '%s\n' "$out"; return 1; fi
+              {
+                echo "::warning::$name: connection refused on attempt $attempt, retrying"
+                kubectl -n "$NS" get pods -o wide
+                kubectl -n "$NS" get endpointslices -o wide
+                kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c mongodb --tail=20 || true
+              } >&2
+              sleep 5
+            done
           }
           wait_pod() {
             local name=$1 phase=
@@ -371,8 +391,9 @@ jobs:
             local image=$1 name=$2 host; shift 2
             host=${1#mongodb://}; host=${host#*@}; host=${host%%[:/]*}
             wait_endpoint "$host"
-            tools_pod "$image" "$name" mongosh --quiet "$@"
+            retry_refused mongosh_once "$name" "$image" "$@"
           }
+          mongosh_once() { local name=$1 image=$2; shift 2; tools_pod "$image" "$name" mongosh --quiet "$@"; }
           wait_endpoint() {
             local svc=$1
             for i in $(seq 1 60); do
@@ -381,6 +402,25 @@ jobs:
               sleep 2
             done
             echo "::error::$svc has no ready endpoint"; return 1
+          }
+          # Right after a pod restart, the first connection is sometimes refused although the pod is Ready and behind
+          # its Service. retry_refused <fn> <name> <args...> runs fn <pod name> <args...> and retries a refused connection
+          # twice under a new pod name, with the server's state on stderr, so the cause shows in the log. Any other
+          # failure fails at once.
+          retry_refused() {
+            local fn=$1 name=$2 out attempt pod; shift 2
+            for attempt in 1 2 3; do
+              pod=$name; (( attempt > 1 )) && pod="$name-retry$attempt"
+              if out=$("$fn" "$pod" "$@" 2>&1); then printf '%s\n' "$out"; return 0; fi
+              if [[ "$out" != *ECONNREFUSED* ]] || (( attempt == 3 )); then printf '%s\n' "$out"; return 1; fi
+              {
+                echo "::warning::$name: connection refused on attempt $attempt, retrying"
+                kubectl -n "$NS" get pods -o wide
+                kubectl -n "$NS" get endpointslices -o wide
+                kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-selfhosted -c mongodb --tail=20 || true
+              } >&2
+              sleep 5
+            done
           }
           wait_pod() {
             local name=$1 phase=
