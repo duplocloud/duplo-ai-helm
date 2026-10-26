@@ -220,7 +220,7 @@ nfs-server:
     name: nfs
   tolerations: *id001
 mongodb:
-  enabled: true
+  enabled: false
   tolerations: *id001
   nodeSelector: '{{- toYaml .Values.global.nodeSelector }}'
   image:
@@ -237,8 +237,9 @@ mongodb:
     existingClaim: ''
     resourcePolicy: keep
   selfHosted:
-    enabled: false
+    enabled: true
     hardened: true
+    migrateFromBitnami: true
     image:
       repository: quay.io/duplocloud/mongodb
       tag: 7.0.14
@@ -248,12 +249,13 @@ mongodb:
       pullPolicy: IfNotPresent
     hardenedImage:
       repository: quay.io/duplocloud/dhi-mongodb
-      tag: 8.0-debian13
-      toolsTag: 8.0-debian13-compat
-      # Pinned by digest, so a refresh of the mirror cannot change what a pod pulls when it lands on a node
-      # without the image cached. The tags above stay for readability and move together with these.
-      digest: sha256:ea2ce76965b9eccd83793d0ba9306eeef9ab2b2660cbf27fd2338b9a15b8ae4c
-      toolsDigest: sha256:70ec8495bc60dc1cced1e769cc59aea4e2d02661ccb144b60152461fc66ece41
+      # The mirror tags each build <tag>-<first 12 hex of its digest>, and those tags never move, so a pinned build
+      # stays in Quay after the floating tag moves on. The digest decides what is pulled; the tag names the same build,
+      # and the scheduled scan reads it.
+      tag: 8.0-debian13-0c95df579537
+      toolsTag: 8.0-debian13-compat-167d4ac8c9fb
+      digest: sha256:0c95df57953768769685395fd0caacdf222ac8840587e2a4a13f46cc27946b2c
+      toolsDigest: sha256:167d4ac8c9fb81671f8d209fab66af103fbf94302ca7106f373fab0482a14e19
     extraArgs: []
     resources:
       requests:

@@ -1,0 +1,119 @@
+{{- include "duplo-ai-helpdesk.mongodb.validate" . }}
+{{- if include "duplo-ai-helpdesk.mongodb.migrateFromBitnami" . }}
+{{- if not .Values.mongodbBackup.enabled }}
+{{- fail "This upgrade moves the Bitnami MongoDB to the self-hosted provider, and the move dumps through the backup volume, which mongodbBackup.enabled=false leaves out. The volume is created with the release's other objects, after this upgrade's pre-upgrade hook, so first run an upgrade that stays on Bitnami (mongodb.enabled=true, mongodb.selfHosted.enabled=false) with mongodbBackup.enabled=true, then this one. Or set mongodb.selfHosted.migrateFromBitnami=false and move the data by hand (docs/mongodb-hardened-base.md)." }}
+{{- end }}
+{{- if .Values.mongodb.persistence.existingClaim }}
+{{- fail "This upgrade moves the Bitnami MongoDB to the self-hosted provider, and mongodb.persistence.existingClaim is set, so the self-hosted server would start on the Bitnami volume. Point existingClaim at a new, empty volume (or unset it), or set mongodb.selfHosted.migrateFromBitnami=false and move the data by hand (docs/mongodb-hardened-base.md)." }}
+{{- end }}
+{{- $sh := .Values.mongodb.selfHosted }}
+{{- /*
+Pre-upgrade hook for the upgrade that moves a running Bitnami MongoDB to the self-hosted provider. It dumps the
+Bitnami server, which is still running at this point, onto the backup volume. The self-hosted StatefulSet's bootstrap
+restores that dump into its empty data directory before mongod serves. The Bitnami data volume is kept
+(mongodb.persistence.resourcePolicy: keep), so the reverse flip is the rollback.
+*/}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-mongodb-migrate-dump" (include "duplo-ai-helpdesk.fullname" .) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mongodb-migrate
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        {{- include "duplo-ai-helpdesk.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: mongodb-migrate
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      restartPolicy: Never
+      securityContext:
+        fsGroup: 999
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      {{- $nodeSelector := merge (deepCopy .Values.mongodbBackup.nodeSelector) .Values.nodeSelector }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $sh.hardened }}
+      affinity:
+        {{- include "duplo-ai-helpdesk.mongodb.amd64Affinity" .Values.mongodbBackup.affinity | nindent 8 }}
+      {{- else }}
+      {{- with .Values.mongodbBackup.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- end }}
+      {{- $tolerations := concat (default (list) .Values.mongodbBackup.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: mongodump
+          image: {{ include "duplo-ai-helpdesk.mongodb.selfHostedToolsImage" . | quote }}
+          imagePullPolicy: {{ $sh.image.pullPolicy | default "IfNotPresent" }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: MONGODB_ROOT_USER
+              value: {{ .Values.mongodb.auth.rootUser | quote }}
+            - name: MONGODB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.mongodb.auth.existingSecret | default (include "duplo-ai-helpdesk.mongodb.fullname" .) }}
+                  key: mongodb-root-password
+            - name: MONGODB_HOST
+              value: {{ include "duplo-ai-helpdesk.mongodb.fullname" . }}
+            - name: ARCHIVE
+              value: /backup/{{ include "duplo-ai-helpdesk.mongodb.migrationArchive" . }}
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              mkdir -p "$(dirname "$ARCHIVE")"
+              echo "migrate: dumping $MONGODB_HOST to $ARCHIVE"
+              mongodump --host="$MONGODB_HOST" --port=27017 --username="$MONGODB_ROOT_USER" --password="$MONGODB_ROOT_PASSWORD" \
+                --authenticationDatabase=admin --gzip --archive="$ARCHIVE.partial"
+              mv -f "$ARCHIVE.partial" "$ARCHIVE"
+              echo "migrate: dump written, $(du -h "$ARCHIVE" | cut -f1)"
+          volumeMounts:
+            - name: dump
+              mountPath: /backup
+              {{- with .Values.mongodbBackup.storage.subPath }}
+              subPath: {{ . | quote }}
+              {{- end }}
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            {{- toYaml .Values.mongodbBackup.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 999
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: dump
+          persistentVolumeClaim:
+            claimName: {{ include "duplo-ai-helpdesk.mongodb.dumpClaim" . }}
+        - name: tmp
+          emptyDir: {}
+{{- end }}
