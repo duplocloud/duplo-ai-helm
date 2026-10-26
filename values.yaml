@@ -19,7 +19,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: 0.2.24.1
+    tag: 0.2.24
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -109,7 +109,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 0.2.24.1
+    tag: 0.2.24
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -176,6 +176,9 @@ secrets:
   mongoDbConnectionString: ''
   clickHouseConnectionString: ''
   jwtSharedSecret: ''
+  # Pairing audience for intra-portal service communication. Generated and persisted if empty
+  # (duplo-helpdesk-pairing:<namespace>:<32 random chars>). Not applicable with secrets.existingSecret.
+  duploCloudPairingAudience: ''
   encryptionMasterKey: ''
   googleClientId: ''
   googleClientSecret: ''
@@ -195,6 +198,14 @@ secrets:
   licensingToken: ''
   azureClientId: ''
   azureApiKey: ''
+analytics:
+  # Columns of the audit-api-usage stream the backend never serves, whatever the manifest asks for.
+  # Rendered as Analytics__Streams__audit-api-usage__DeniedColumns__<n> (backend key
+  # Analytics:Streams:audit-api-usage:DeniedColumns). Helm replaces lists wholesale: an override is the full list.
+  deniedColumns:
+  - Payload
+  - AdditionalHeaders
+  - QueryString
 nfs-server:
   enabled: false
   storageClass:
@@ -335,7 +346,7 @@ xterm:
     port: 80
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: 0.2.24.1
+    tag: 0.2.24
     pullPolicy: IfNotPresent
   resources: {}
   nodeSelector: {}
@@ -606,7 +617,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: 0.2.24.1
+    tag: 0.2.24
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 1800
@@ -724,7 +735,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: 0.2.24.1
+    tag: 0.2.24
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -775,7 +786,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: 0.2.24.1
+    tag: 0.2.24
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -837,7 +848,7 @@ helpdeskMcp:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: 0.2.24.1
+    tag: 0.2.24
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -931,7 +942,7 @@ collector:
   enabled: false
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: 0.2.24.1
+    tag: 0.2.24
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -949,7 +960,10 @@ collector:
     instance: ''
     auth:
       mode: duplo_jwt
-      audience: AiHelpDeskV2-app
+      # Leave empty: the pairing audience is generated into the Secret (key DuploCloud__PairingAudience) and
+      # delivered to the collector as HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE. The legacy AiHelpDeskV2-app counts as unset.
+      # An explicit non-legacy value is used as the pairing audience (both sides read it from the Secret).
+      audience: ''
     features:
     - reporting
     - billing
