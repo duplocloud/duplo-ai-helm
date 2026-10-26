@@ -904,6 +904,13 @@ assert_count "a <release>-mongodb Service keeps an existingSecret connection str
 
 render_fails "both providers on is still refused" "mutually exclusive" "$MONGODB_STATEFULSET" \
   --set mongodb.enabled=true
+render_fails "an external MongoDB connection string with the self-hosted default is refused" \
+  "set mongodb.selfHosted.enabled=false" "$MONGODB_STATEFULSET" \
+  --set secrets.existingSecret= --set secrets.mongoDbConnectionString=mongodb://external:27017/
+render secrets-external-mongo templates/secret.yaml --set secrets.existingSecret= \
+  --set secrets.mongoDbConnectionString=mongodb://external:27017/ --set mongodb.selfHosted.enabled=false
+assert_contains "with mongodb.selfHosted.enabled=false the external connection string is used" \
+  "MongoDB__ConnectionString: \"$(printf %s mongodb://external:27017/ | base64 | tr -d '\n')\"" secrets-external-mongo
 
 # A long release name keeps the self-hosted names within the 52 characters a StatefulSet can have.
 long_release=a-release-name-of-thirty-three-ch-plus-more

@@ -6,6 +6,12 @@
   {{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. The self-hosted StatefulSet is the default (mongodb.selfHosted.enabled=true); to stay on the Bitnami sub-chart, set mongodb.enabled=true and mongodb.selfHosted.enabled=false." }}
 {{- end }}
 
+{{- /* A release on an external MongoDB that upgrades into the self-hosted default would point the backend at an empty
+in-cluster server and ignore its own connection string without an error. */}}
+{{- if and .Values.secrets.mongoDbConnectionString .Values.mongodb.selfHosted.enabled }}
+  {{- fail "secrets.mongoDbConnectionString is set, which names an external MongoDB, and mongodb.selfHosted.enabled is true (the default), which would point the backend at an empty in-cluster server instead. To keep the external MongoDB, set mongodb.selfHosted.enabled=false." }}
+{{- end }}
+
 {{- if and .Values.externalClickhouse.connectionUrl .Values.externalClickhouse.existingSecret }}
   {{- fail "externalClickhouse.connectionUrl and externalClickhouse.existingSecret are mutually exclusive. Set only one" }}
 {{- end }}
