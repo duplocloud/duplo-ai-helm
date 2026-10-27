@@ -467,12 +467,16 @@ expected_rules='rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     resourceNames: ["test-installer-selection", "test-installer-status"]
-    verbs: ["get", "patch", "watch"]'
+    verbs: ["get", "patch", "watch"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["helpdesk-enrollment"]
+    verbs: ["get"]'
 actual="$(sed -n '/^rules:/,$p' "$RENDER_DIR/installer-role.yaml")"
 if [ "$actual" = "$expected_rules" ]; then
-  pass "the Role grants exactly its six rules"
+  pass "the Role grants exactly its seven rules"
 else
-  fail "the Role grants exactly its six rules" "expected:" "$expected_rules" "actual:" "$actual"
+  fail "the Role grants exactly its seven rules" "expected:" "$expected_rules" "actual:" "$actual"
 fi
 assert_lacks "no rule reaches a Secret" installer-role 'secrets|"\*"'
 assert_has "the Role is namespaced" installer-role "kind: Role
