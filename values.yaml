@@ -22,7 +22,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.0.9-5119218b
+    tag: dev-1.0.13-ef480754
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -120,7 +120,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 87c376705bd80f8a5d8029e7ccf3bb26edef5466-linux-amd64
+    tag: ae42f501402c79a1614194108afa763066d2e6b1-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -243,9 +243,6 @@ mongodb:
       pullPolicy: IfNotPresent
     hardenedImage:
       repository: quay.io/duplocloud/dhi-mongodb
-      # The mirror tags each build <tag>-<first 12 hex of its digest>, and those tags never move, so a pinned build
-      # stays in Quay after the floating tag moves on. The digest decides what is pulled; the tag names the same build,
-      # and the scheduled scan reads it.
       tag: 8.0-debian13-0c95df579537
       toolsTag: 8.0-debian13-compat-167d4ac8c9fb
       digest: sha256:0c95df57953768769685395fd0caacdf222ac8840587e2a4a13f46cc27946b2c
@@ -363,7 +360,7 @@ xterm:
     port: 80
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: dev-0.1.2-8cd5703
+    tag: dev-0.1.2-2638536
     pullPolicy: IfNotPresent
   resources: {}
   nodeSelector: {}
@@ -637,7 +634,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-1ff285f
+    tag: dev-0.1.2-e8d4a10
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 1800
@@ -764,7 +761,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: dev-0.1.5-06dd3ea
+    tag: dev-0.1.5-f72b080
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -815,7 +812,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: dev-0.1.5-06dd3ea
+    tag: dev-0.1.5-f72b080
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
