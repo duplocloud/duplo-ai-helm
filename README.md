@@ -636,15 +636,14 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `teamsBackend.envFromSecret.data.MS_APP_ID` | `""` | Microsoft App ID from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Tenant ID (customer's Entra tenant) |
-| `duploAgent.dind.enabled` | `true` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run` |
+| `duploAgent.dind.enabled` | `true` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run`. Works with `duploAgent.networkEgress.enabled=true`, but the allowlist does not bound docker (see [Network egress allowlist](#network-egress-allowlist)) |
 | `duploAgent.dind.image.tag` | `27-dind` | DinD daemon image tag |
-| `duploAgent.dind.port` | `2375` | TCP port dockerd listens on (pod-localhost only) |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
-| `duploAgent.networkEgress.enabled` | `false` | Bound where the agent's shell commands may connect (see [Network egress allowlist](#network-egress-allowlist)). No pod-spec change and no Kubernetes floor; needs an agent image carrying `socat` and the native filesystem sandbox |
-| `duploAgent.networkEgress.allowedDomains` | `[]` | Extra hosts to allow, on top of the built-in list and the ticket's own bound hosts. A domain covers its subdomains; CIDR ranges are not supported |
+| `duploAgent.networkEgress.enabled` | `true` | Bound where the agent's shell commands may connect (see [Network egress allowlist](#network-egress-allowlist)). `false` renders `CCA_SANDBOX_NETWORK=0`, since the agent reads an unset variable as on. No pod-spec change and no Kubernetes floor; needs an agent image carrying `socat` and the native filesystem sandbox |
+| `duploAgent.networkEgress.allowedDomains` | `[]` | Extra hosts to allow, on top of the floor and the ticket's derived hosts. A domain covers its subdomains; CIDR ranges are not supported |
 | `duploAgent.networkEgress.deniedDomains` | `[]` | Hosts to deny outright. Denials win over allows |
-| `duploAgent.networkEgress.allowDefaults` | `true` | Include the agent's built-in allowlist (cloud control planes, source forges, package indexes) |
+| `duploAgent.networkEgress.allowDefaults` | `false` | Break-glass: add the agent's popular-domain suggestions (cloud control planes, source forges, package indexes) to every ticket. Leave off and add what a deployment needs through the settings page's "Add Popular Domains" or `allowedDomains` |
 | `duploAgent.networkEgress.deriveHosts` | `true` | Also allow hosts a ticket's own configuration binds it to (cluster API endpoint, MCP server URLs, the callback host) |
 | `collector.enabled` | `false` | Enable analytics collector deployment + bootstrap ConfigMap |
 | `collector.controlPlaneUrl` | `https://controlplane.prod-apps.duplocloud.net/` | Control plane base URL used by collector |
@@ -671,8 +670,9 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 
 ### Running docker commands from the agent
 
-The agent pod runs a Docker-in-Docker sidecar by default (`duploAgent.dind.enabled=true`; set it
-to `false` to drop it). The chart then injects `DOCKER_HOST=tcp://127.0.0.1:2375` and `CCA_ENABLE_DOCKER=true` into the agent
+The agent pod can run a Docker-in-Docker sidecar (`duploAgent.dind.enabled=true`). It is on by
+default. When it is on, dockerd listens on a unix socket in an `emptyDir` shared with the agent
+container, and the chart injects `DOCKER_HOST=unix:///var/run/dind/docker.sock` and `CCA_ENABLE_DOCKER=true` into the agent
 container, and the agent can run `docker run <image> …` for customer third-party tooling without
 installing it in the main image.
 
@@ -686,6 +686,10 @@ Requirements and caveats:
 - **Storage.** `/var/lib/docker` is a node-local `emptyDir` (overlay2 cannot run on the EFS PVC) and
   is wiped on pod restart. Bind mounts (`docker run -v /data/tickets/…`) work because the sidecar
   mounts the same `efs` volume at the same paths as the agent container.
+- **One daemon for every ticket.** Every ticket's Bash drives the same dockerd, so
+  `docker run -v /data/tickets:/x` reads other tickets' files, and `docker ps`/`exec` reach their
+  containers. This holds whatever `duploAgent.networkEgress.enabled` is. Turn dind on only where
+  tickets may read each other's files.
 
 ### Network egress allowlist
 
@@ -718,16 +722,16 @@ Requirements and caveats:
   binds `/proc` instead of mounting a fresh procfs the masked `/proc` would refuse. Dropping the
   nested bwrap alone was **not** sufficient — that was measured — the flag is the part that
   replaces `procMount`. Verified end to end against a masked `/proc`.
-- **Mutually exclusive with `duploAgent.dind.enabled`, and the render refuses the pair.** The
-  sandbox runs every Bash command in an *empty network namespace*, so `127.0.0.1` inside it is the
-  sandbox's own loopback with nothing listening, and the Docker client never routes a loopback
-  address through the sandbox's HTTP proxy. `DOCKER_HOST=tcp://127.0.0.1:<port>` therefore resolves
-  to nothing and every `docker` call from Bash fails with `Cannot connect to the Docker daemon`.
-  Measured: a listener on the pod's own `127.0.0.1:2375` answers from the pod and is unreachable
-  from inside the namespace, which shows no interfaces at all. Since `dind.enabled` defaults to
-  **true**, the two would otherwise combine by default and docker would break partway through a
-  ticket, reading as a broken agent rather than a configuration conflict — so set
-  `duploAgent.dind.enabled=false` to enable egress, or leave egress off to keep docker.
+- **Docker works, but the allowlist does not bound it.** The sandbox runs every Bash command in an
+  *empty network namespace*, so a TCP `DOCKER_HOST` on the pod's `127.0.0.1` is unreachable from
+  inside it. dind therefore listens on a unix socket in a shared `emptyDir`, which is reached
+  through the filesystem, and the agent sets `allowAllUnixSockets` so the sandbox lets Bash open it.
+  On Linux the sandbox cannot allow a single socket path, so this opens every unix socket visible
+  to Bash. The daemon itself runs outside the sandbox: containers it starts, image pulls and
+  pushes, and `RUN` steps in builds reach any host, and every ticket shares the one daemon and
+  whatever it mounts. With `dind.enabled`, the allowlist bounds the shell, not docker. Needs an
+  agent image that sets `allowAllUnixSockets`; an older one fails every `docker` call with
+  `permission denied while trying to connect to the Docker daemon socket`.
 - **Seccomp must permit `pivot_root`, and `duploAgent.podSecurityContext` is empty on purpose.**
   Kubernetes defaults to an Unconfined seccomp profile, which allows it. Do **not** copy the
   backend's `seccompProfile: type: RuntimeDefault` onto the agent pod: that blocks `pivot_root`,
@@ -748,10 +752,10 @@ Requirements and caveats:
   bridges allowed traffic out over a unix socket) and a Claude CLI whose sandbox expresses the
   filesystem lists the agent now relies on — verified on 2.1.220, which is what the agent image
   pins.
-- **Off by default, deliberately.** An allowlist that is too narrow fails agent commands mid-run
-  rather than at configuration time. Widen `allowedDomains` before enabling it, and leave
-  `allowDefaults` on unless you have listed what `aws`/`kubectl`/`pip`/`gh` need — those break on
-  the first command otherwise.
+- **On by default.** An allowlist that is too narrow fails agent commands mid-run rather than at
+  configuration time. `deriveHosts` brings each scope's own control plane (cluster API endpoint,
+  MCP server URLs, the callback host); add the rest — package indexes, source forges — through the
+  settings page's "Add Popular Domains" or `allowedDomains` before installing.
 - **Hostnames only.** A URL or `host:port` is reduced to its hostname. An IP address matches
   exactly (dotted quads share suffixes by arithmetic accident, so `0.1` must not admit `10.0.0.1`),
   and a CIDR range is logged and skipped rather than honoured — the allowlist also guards

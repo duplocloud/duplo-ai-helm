@@ -636,7 +636,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-ac1b42a
+    tag: dev-0.1.2-327deed
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 1800
@@ -730,10 +730,10 @@ duploAgent:
       - SYS_ADMIN
       - NET_ADMIN
   networkEgress:
-    enabled: false
+    enabled: true
     allowedDomains: []
     deniedDomains: []
-    allowDefaults: true
+    allowDefaults: false
     deriveHosts: true
   dind:
     enabled: true
@@ -741,7 +741,6 @@ duploAgent:
       repository: docker
       tag: 27-dind
       pullPolicy: IfNotPresent
-    port: 2375
     resources:
       requests:
         cpu: 50m
