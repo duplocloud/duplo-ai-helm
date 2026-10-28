@@ -168,9 +168,22 @@ jobs:
           done
           echo "frontend port $name=$port, both probes target $name"
 
-      # Bitnami mongo path (mongodb.enabled=true, mongodb.selfHosted.enabled=false)
-      # is covered by the default `Helm template (values)` step above. This step
-      # covers the self-hosted path with `hardened=false`, the escape hatch for a
+      # The default `Helm template (values)` step above covers the self-hosted path on the hardened image, the
+      # default provider since DUPLOAI-4525. The Bitnami sub-chart is still selectable (mongodb.enabled=true,
+      # mongodb.selfHosted.enabled=false) for a release that stays on it.
+      - name: Helm template (Bitnami mongo path, opt-in)
+        run: |
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set mongodb.enabled=true \
+            --set mongodb.selfHosted.enabled=false \
+            --set mongodb.auth.rootPassword=ci-placeholder-password > /tmp/bitnami.yaml
+          grep -q 'name: test-mongodb$' /tmp/bitnami.yaml || { echo "::error::Bitnami render has no test-mongodb workload"; exit 1; }
+          ! grep -q 'test-mongodb-selfhosted' /tmp/bitnami.yaml || { echo "::error::Bitnami render also rendered the self-hosted provider"; exit 1; }
+
+      # This step covers the self-hosted path with `hardened=false`, the escape hatch for a
       # cluster that cannot schedule the amd64-only hardened image, so a nil-pointer
       # or bad-indent regression in templates/mongodb/*.yaml is caught in CI.
       - name: Helm template (selfHosted mongo path, multi-arch fallback)
@@ -205,7 +218,7 @@ jobs:
             --set mongodb.auth.rootPassword=ci-placeholder-password \
             --show-only templates/mongodb/statefulset.yaml \
             > /tmp/selfhosted-mongodb-hardened.yaml
-          for s in 'image: "quay.io/duplocloud/dhi-mongodb@sha256:ea2ce76965b9eccd83793d0ba9306eeef9ab2b2660cbf27fd2338b9a15b8ae4c"' 'image: "quay.io/duplocloud/dhi-mongodb@sha256:70ec8495bc60dc1cced1e769cc59aea4e2d02661ccb144b60152461fc66ece41"' 'key: kubernetes.io/arch' '- amd64' 'name: bootstrap' 'tcpSocket:'; do
+          for s in 'image: "quay.io/duplocloud/dhi-mongodb@sha256:0c95df57953768769685395fd0caacdf222ac8840587e2a4a13f46cc27946b2c"' 'image: "quay.io/duplocloud/dhi-mongodb@sha256:167d4ac8c9fb81671f8d209fab66af103fbf94302ca7106f373fab0482a14e19"' 'key: kubernetes.io/arch' '- amd64' 'name: bootstrap' 'tcpSocket:'; do
             grep -q -- "$s" /tmp/selfhosted-mongodb-hardened.yaml || { echo "::error::hardened self-hosted mongodb render lacks: $s"; exit 1; }
           done
 

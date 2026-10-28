@@ -22,7 +22,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.0.6-8221de55
+    tag: dev-1.0.15-54f93ca3
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -120,7 +120,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 80dfe765a5cc7153bf2279ff692db53322cde43d-linux-amd64
+    tag: 5e27f789e0eb60689546e561a623bdd5eadbb8d1-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -215,7 +215,7 @@ nfs-server:
     name: nfs
   tolerations: *id001
 mongodb:
-  enabled: true
+  enabled: false
   tolerations: *id001
   image:
     registry: quay.io
@@ -231,8 +231,9 @@ mongodb:
     existingClaim: ''
     resourcePolicy: keep
   selfHosted:
-    enabled: false
+    enabled: true
     hardened: true
+    migrateFromBitnami: true
     image:
       repository: quay.io/duplocloud/mongodb
       tag: 7.0.14
@@ -242,10 +243,10 @@ mongodb:
       pullPolicy: IfNotPresent
     hardenedImage:
       repository: quay.io/duplocloud/dhi-mongodb
-      tag: 8.0-debian13
-      toolsTag: 8.0-debian13-compat
-      digest: sha256:ea2ce76965b9eccd83793d0ba9306eeef9ab2b2660cbf27fd2338b9a15b8ae4c
-      toolsDigest: sha256:70ec8495bc60dc1cced1e769cc59aea4e2d02661ccb144b60152461fc66ece41
+      tag: 8.0-debian13-0c95df579537
+      toolsTag: 8.0-debian13-compat-167d4ac8c9fb
+      digest: sha256:0c95df57953768769685395fd0caacdf222ac8840587e2a4a13f46cc27946b2c
+      toolsDigest: sha256:167d4ac8c9fb81671f8d209fab66af103fbf94302ca7106f373fab0482a14e19
     extraArgs: []
     resources:
       requests:
@@ -359,7 +360,7 @@ xterm:
     port: 80
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: dev-0.1.2-8cd5703
+    tag: dev-0.1.2-2638536
     pullPolicy: IfNotPresent
   resources: {}
   nodeSelector: {}
@@ -633,7 +634,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-5f26c99
+    tag: dev-0.1.2-ac1b42a
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 1800
@@ -750,12 +751,6 @@ duploAgent:
     extraArgs: []
   apiAuth:
     enforce: false
-  # Overrides AGENT_CALLBACK_BASE_URL, standalone installs only (config.aiStudioIsMasterDisabled=true;
-  # the render fails otherwise). Empty = config.authFrontendBaseUrl. Use it to keep the agent's
-  # callback in-cluster, e.g. http://<release>-helpdesk-backend:60021 (this release's backend Service).
-  # The agent also hands this URL to skills as DUPLO_HOST, so it must serve the same APIs as the
-  # public host. Must start with http:// or https://; a trailing / is stripped. Do not also set
-  # AGENT_CALLBACK_BASE_URL in extraEnv (the render fails).
   callbackBaseUrl: ''
   extraEnv: []
   nodeSelector: {}
@@ -765,7 +760,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: dev-0.1.5-06dd3ea
+    tag: dev-0.1.5-f72b080
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -816,7 +811,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: dev-0.1.5-06dd3ea
+    tag: dev-0.1.5-f72b080
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -972,7 +967,7 @@ collector:
   enabled: false
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: dev-4c34b9c19d7fdb2497c8cba1d74c58547ba58506
+    tag: dev-d4954028d55c858d3289faa638dc916fcdacb3be
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true

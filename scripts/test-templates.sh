@@ -94,7 +94,13 @@ render backup-override "$BACKUP_CRONJOB" --set mongodbBackup.image.tag=7.0.20
 assert_images "honours a mongodbBackup.image override" \
   "quay.io/duplocloud/mongodb:7.0.20" backup-override
 
-render backup-inherit "$BACKUP_CRONJOB" \
+# The Bitnami sub-chart is no longer the default provider; these cases select it explicitly.
+BITNAMI=(
+  --set mongodb.enabled=true
+  --set mongodb.selfHosted.enabled=false
+)
+
+render backup-inherit "$BACKUP_CRONJOB" "${BITNAMI[@]}" \
   --set mongodbBackup.image=null \
   --set mongodb.image.registry=example.test \
   --set mongodb.image.repository=custom/mongodb \
@@ -102,7 +108,7 @@ render backup-inherit "$BACKUP_CRONJOB" \
 assert_images "falls back to mongodb.image when mongodbBackup.image is unset" \
   "example.test/custom/mongodb:1.2.3" backup-inherit
 
-render mongodb-default "$MONGODB_WORKLOAD"
+render mongodb-default "$MONGODB_WORKLOAD" "${BITNAMI[@]}"
 assert_uses "leaves the mongodb sub-chart image alone" "$MONGODB_IMAGE_PINNED" mongodb-default
 assert_not_uses "does not leak the backup image into mongod" \
   "$BACKUP_IMAGE_DEFAULT" mongodb-default
@@ -144,7 +150,7 @@ render selfhosted-hardened-inherit "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" \
   --set mongodb.selfHosted.hardened=true \
   --set mongodbBackup.image=null
 assert_images "selfHosted hardened: image=null runs on the hardened tools image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:70ec8495bc60dc1cced1e769cc59aea4e2d02661ccb144b60152461fc66ece41" selfhosted-hardened-inherit
+  "quay.io/duplocloud/dhi-mongodb@sha256:167d4ac8c9fb81671f8d209fab66af103fbf94302ca7106f373fab0482a14e19" selfhosted-hardened-inherit
 if grep -q 'key: kubernetes.io/arch' "$RENDER_DIR/selfhosted-hardened-inherit.yaml"; then
   pass "selfHosted hardened: the tools-image backup requires amd64 nodes"
 else
@@ -723,22 +729,22 @@ assert_count() {
 render backend-default "$BACKEND_DEPLOYMENT"
 assert_uses "backend wait runs on the hardened busybox" "$BUSYBOX_IMAGE_DEFAULT" backend-default
 assert_not_uses "backend wait no longer pulls busybox:1.36" "busybox:1.36" backend-default
-assert_contains "backend wait connects with nc -e (busybox nc has no -z)" "until nc -w 5 test-mongodb 27017 -e true; do" backend-default
+assert_contains "backend wait connects with nc -e (busybox nc has no -z)" "until nc -w 5 test-mongodb-selfhosted 27017 -e true; do" backend-default
 assert_contains "backend wait runs as the hardened image's nonroot uid" "runAsUser: 65532" backend-default
 
 render backend-digest "$BACKEND_DEPLOYMENT" --set busyboxImage.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
 assert_uses "busyboxImage.digest replaces the tag" \
   "quay.io/duplocloud/dhi-busybox@sha256:0000000000000000000000000000000000000000000000000000000000000000" backend-digest
 
-render collector-incluster "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}"
+render collector-incluster "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" "${BITNAMI[@]}"
 assert_uses "collector wait runs on the hardened busybox" "$BUSYBOX_IMAGE_DEFAULT" collector-incluster
 assert_not_uses "collector wait no longer pulls mongo:8.3.4" "mongo:8.3.4" collector-incluster
-assert_contains "collector wait targets the in-cluster Service" "if nc -w 5 test-mongodb 27017 -e true; then" collector-incluster
+assert_contains "collector wait targets the Bitnami Service" "if nc -w 5 test-mongodb 27017 -e true; then" collector-incluster
 
 render collector-selfhosted "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" "${SELF_HOSTED[@]}"
 assert_contains "collector wait follows the self-hosted Service" "if nc -w 5 test-mongodb-selfhosted 27017 -e true; then" collector-selfhosted
 
-render collector-external "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" --set mongodb.enabled=false
+render collector-external "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" --set mongodb.enabled=false --set mongodb.selfHosted.enabled=false
 assert_not_uses "no collector wait for an external MongoDB" "$BUSYBOX_IMAGE_DEFAULT" collector-external
 assert_count "no empty initContainers key for an external MongoDB" "initContainers:" 0 collector-external
 
@@ -902,6 +908,59 @@ render egress-on-extraenv-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true 
 assert_count "egress on: an extraEnv CCA_SANDBOX_NETWORK is left as the only entry" "name: CCA_SANDBOX_NETWORK" 1 egress-on-extraenv-off
 assert_has "egress on: the chart does not override an extraEnv 0 with 1" egress-on-extraenv-off '            - name: CCA_SANDBOX_NETWORK
               value: "0"'
+
+echo
+echo "mongodb provider default (DUPLOAI-4525)"
+
+MONGODB_SECRET=templates/mongodb/secret.yaml
+MONGODB_STATEFULSET=templates/mongodb/statefulset.yaml
+
+render mongo-provider-default "$MONGODB_STATEFULSET"
+assert_uses "the self-hosted StatefulSet is the default, on the hardened image" \
+  "quay.io/duplocloud/dhi-mongodb@sha256:0c95df57953768769685395fd0caacdf222ac8840587e2a4a13f46cc27946b2c" mongo-provider-default
+assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
+  "refusing to initialise it" mongo-provider-default
+assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-provider-default
+
+# No rootPassword is set: the render generates one, and both Secrets carry the same value.
+render mongo-secret-default "$MONGODB_SECRET"
+self_pw=$(sed -n 's/^  MONGO_INITDB_ROOT_PASSWORD: "\(.*\)"$/\1/p' "$RENDER_DIR/mongo-secret-default.yaml")
+compat_pw=$(sed -n 's/^  mongodb-root-password: "\(.*\)"$/\1/p' "$RENDER_DIR/mongo-secret-default.yaml")
+if [ -n "$self_pw" ] && [ "$self_pw" = "$compat_pw" ]; then
+  pass "a generated root password lands in both the self-hosted Secret and the <release>-mongodb Secret"
+else
+  fail "a generated root password lands in both the self-hosted Secret and the <release>-mongodb Secret" \
+    "self-hosted: ${self_pw:-<empty>}" "compat:      ${compat_pw:-<empty>}"
+fi
+
+render mongo-secret-existing "$MONGODB_SECRET" --set mongodb.auth.existingSecret=helpdesk-mongodb
+assert_count "mongodb.auth.existingSecret: no <release>-mongodb Secret is rendered over it" "mongodb-root-password:" 0 mongo-secret-existing
+
+render_all mongo-no-migration
+assert_count "helm template renders no migration hook (the Bitnami lookup is empty)" "mongodb-migrate-dump" 0 mongo-no-migration
+
+assert_contains "the bootstrap stops on a second move instead of serving the earlier copy" \
+  "a newer Bitnami dump is waiting" mongo-provider-default
+
+render mongo-services "templates/mongodb/service.yaml"
+assert_count "the self-hosted pod answers under its own name and the Bitnami one" "app.kubernetes.io/component: mongodb-selfhosted" 4 mongo-services
+assert_count "a <release>-mongodb Service keeps an existingSecret connection string working (test-mongodb and test-mongodb-selfhosted)" "  name: test-mongodb" 2 mongo-services
+
+render_fails "both providers on is still refused" "mutually exclusive" "$MONGODB_STATEFULSET" \
+  --set mongodb.enabled=true
+render_fails "an external MongoDB connection string with the self-hosted default is refused" \
+  "set mongodb.selfHosted.enabled=false" "$MONGODB_STATEFULSET" \
+  --set secrets.existingSecret= --set secrets.mongoDbConnectionString=mongodb://external:27017/
+render secrets-external-mongo templates/secret.yaml --set secrets.existingSecret= \
+  --set secrets.mongoDbConnectionString=mongodb://external:27017/ --set mongodb.selfHosted.enabled=false
+assert_contains "with mongodb.selfHosted.enabled=false the external connection string is used" \
+  "MongoDB__ConnectionString: \"$(printf %s mongodb://external:27017/ | base64 | tr -d '\n')\"" secrets-external-mongo
+
+# A long release name keeps the self-hosted names within the 52 characters a StatefulSet can have.
+long_release=a-release-name-of-thirty-three-ch-plus-more
+helm template "$long_release" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only "$MONGODB_STATEFULSET" > "$RENDER_DIR/mongo-long-release.yaml"
+assert_contains "a 43-character release name keeps the self-hosted StatefulSet name to 52 characters" \
+  "  name: a-release-name-of-thirty-three-ch-mongodb-selfhosted" mongo-long-release
 
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"

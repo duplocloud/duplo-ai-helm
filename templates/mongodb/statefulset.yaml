@@ -1,6 +1,10 @@
 {{- include "duplo-ai-helpdesk.mongodb.validate" . }}
 {{- if .Values.mongodb.selfHosted.enabled }}
 {{- $sh := .Values.mongodb.selfHosted }}
+{{- $migrate := include "duplo-ai-helpdesk.mongodb.restorePending" . }}
+{{- if and $migrate (not (include "duplo-ai-helpdesk.mongodb.migrateFromBitnami" .)) (not .Values.mongodbBackup.enabled) }}
+{{- fail "The self-hosted MongoDB has not finished restoring the Bitnami dump, which it reads from the backup volume, and mongodbBackup.enabled=false leaves that volume out. Keep mongodbBackup.enabled=true until the mongodb-selfhosted pod is ready, then run this upgrade." }}
+{{- end }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -9,6 +13,11 @@ metadata:
   labels:
     {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
     app.kubernetes.io/component: mongodb-selfhosted
+  {{- if $migrate }}
+  annotations:
+    # Marks the Bitnami dump as still waiting to be restored (mongodb.restorePending in _helpers.tpl).
+    {{ include "duplo-ai-helpdesk.mongodb.restorePendingAnnotation" . }}: "true"
+  {{- end }}
 spec:
   serviceName: {{ include "duplo-ai-helpdesk.mongodb.selfHostedFullname" . }}
   replicas: 1
@@ -71,6 +80,12 @@ spec:
         # image (mongod, mongosh, bash), for either image set. A volume that
         # already holds a database is left alone; its files are what decides,
         # since a volume root can carry lost+found.
+        # On the upgrade that moves a Bitnami release here, it also restores the
+        # dump the pre-upgrade hook took (mongodb/migrate-dump-job.yaml), before
+        # the server container starts, so the backend never sees an empty
+        # database. A marker file covers a bootstrap that stops part way: the
+        # next start clears what it wrote and begins again, since the source is
+        # still the dump and the kept Bitnami volume.
         - name: bootstrap
           image: {{ include "duplo-ai-helpdesk.mongodb.selfHostedToolsImage" . | quote }}
           imagePullPolicy: {{ $sh.image.pullPolicy | default "IfNotPresent" }}
@@ -78,23 +93,62 @@ spec:
           args:
             - |
               set -euo pipefail
-              for f in WiredTiger storage.bson journal local.0; do
-                if [ -e "$DBPATH/$f" ]; then
-                  echo "bootstrap: $DBPATH already holds data, leaving it as it is"
-                  exit 0
+              marker="$DBPATH/.bootstrap-incomplete"
+              if [ -e "$marker" ]; then
+                echo "bootstrap: an earlier bootstrap did not finish, clearing what it wrote"
+                find "$DBPATH" -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf {} +
+              else
+                for f in WiredTiger storage.bson journal local.0; do
+                  if [ -e "$DBPATH/$f" ]; then
+                    # A dump waiting here means a Bitnami release is moving over again, after a rollback or a failed
+                    # upgrade, onto a volume that holds the earlier copy. Serving it would drop every write Bitnami
+                    # took since, so the pod stops instead.
+                    if [ -n "${MIGRATION_ARCHIVE:-}" ] && [ -f "$MIGRATION_ARCHIVE" ]; then
+                      echo "bootstrap: $DBPATH already holds data from an earlier move, and a newer Bitnami dump is waiting at $MIGRATION_ARCHIVE." >&2
+                      echo "bootstrap: delete this StatefulSet's PersistentVolumeClaim so the dump is restored onto an empty volume, then restart the pod." >&2
+                      exit 1
+                    fi
+                    echo "bootstrap: $DBPATH already holds data, leaving it as it is"
+                    exit 0
+                  fi
+                done
+                # Anything else on the volume is not ours to build over (a Bitnami volume keeps its database under
+                # data/db, for one), so the pod stops here instead.
+                other=$(find "$DBPATH" -mindepth 1 -maxdepth 1 ! -name lost+found | head -5)
+                if [ -n "$other" ]; then
+                  echo "bootstrap: $DBPATH holds files that are not a MongoDB data directory, refusing to initialise it:" >&2
+                  echo "$other" >&2
+                  exit 1
                 fi
-              done
+              fi
+              touch "$marker"
               echo "bootstrap: empty data directory, creating the root user"
               mongod --dbpath "$DBPATH" --bind_ip 127.0.0.1 --port 27017 --fork --logpath /tmp/bootstrap.log
               mongosh --quiet --host 127.0.0.1 --port 27017 --eval '
                 db.getSiblingDB("admin").createUser({user: process.env.MONGO_INITDB_ROOT_USERNAME, pwd: process.env.MONGO_INITDB_ROOT_PASSWORD, roles: [{role: "root", db: "admin"}]})'
+              restored=""
+              if [ -n "${MIGRATION_ARCHIVE:-}" ] && [ -f "$MIGRATION_ARCHIVE" ]; then
+                echo "bootstrap: restoring the Bitnami dump $MIGRATION_ARCHIVE"
+                mongorestore --host 127.0.0.1 --port 27017 --gzip --archive="$MIGRATION_ARCHIVE" --stopOnError \
+                  --nsExclude='admin.*' --nsExclude='config.*' --nsExclude='local.*'
+                restored=yes
+              fi
               mongod --dbpath "$DBPATH" --shutdown
+              rm -f "$marker"
               echo "bootstrap: root user created"
+              if [ -n "$restored" ]; then
+                mv "$MIGRATION_ARCHIVE" "${MIGRATION_ARCHIVE%.gz}.restored-$(date -u +%Y%m%dT%H%M%SZ).gz"
+                echo "bootstrap: Bitnami data restored"
+              fi
           env:
             - name: DBPATH
               value: /data/db
             - name: HOME
               value: /tmp
+            {{- if $migrate }}
+            - name: MIGRATION_ARCHIVE
+              value: /migration/{{ include "duplo-ai-helpdesk.mongodb.migrationArchive" . }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ include "duplo-ai-helpdesk.mongodb.selfHostedFullname" . }}
@@ -116,6 +170,13 @@ spec:
               mountPath: /data/db
             - name: tmp
               mountPath: /tmp
+            {{- if $migrate }}
+            - name: migration
+              mountPath: /migration
+              {{- with .Values.mongodbBackup.storage.subPath }}
+              subPath: {{ . | quote }}
+              {{- end }}
+            {{- end }}
       containers:
         - name: mongodb
           image: {{ include "duplo-ai-helpdesk.mongodb.selfHostedImage" . | quote }}
@@ -177,6 +238,13 @@ spec:
         # mongod's unix socket and the bootstrap's fork log; the root filesystem is read-only.
         - name: tmp
           emptyDir: {}
+      {{- if $migrate }}
+        # From the upgrade that moves a Bitnami release here until the pod has restored the dump. The first upgrade
+        # after that drops it, which restarts mongod once.
+        - name: migration
+          persistentVolumeClaim:
+            claimName: {{ include "duplo-ai-helpdesk.mongodb.dumpClaim" . }}
+      {{- end }}
       {{- if and .Values.mongodb.persistence.enabled .Values.mongodb.persistence.existingClaim }}
         - name: data
           persistentVolumeClaim:
