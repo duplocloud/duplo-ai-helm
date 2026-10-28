@@ -93,6 +93,11 @@ spec:
                 secretKeyRef:
                   name: {{ include "duplo-ai-helpdesk.secretName" . }}
                   key: MongoDB__ConnectionString
+            - name: HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.secretName" . }}
+                  key: DuploCloud__PairingAudience
             - name: COLLECTOR_BOOTSTRAP_CONFIG_PATH
               value: /mnt/bootstrap-config/bootstrap.yaml
             - name: DOCKER_IMAGE
@@ -106,7 +111,7 @@ spec:
             - name: bootstrap-config
               readOnly: true
               mountPath: /mnt/bootstrap-config/
-      {{- $nodeSelector := merge .Values.collector.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.collector.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

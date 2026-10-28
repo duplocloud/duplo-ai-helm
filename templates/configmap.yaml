@@ -30,11 +30,22 @@ data:
   Audit__ClickHouse__Enabled: {{ or .Values.clickhouse.enabled (ne .Values.externalClickhouse.connectionUrl "") (ne .Values.externalClickhouse.existingSecret "") (ne .Values.secrets.clickHouseConnectionString "") | quote }}
   Audit__ClickHouse__TableName: {{ .Values.config.auditClickHouseTableName | quote }}
   Audit__ClickHouse__RetentionDays: {{ .Values.config.auditClickHouseRetentionDays | quote }}
-  Langfuse__ClickHouse__Enabled: {{ or .Values.clickhouse.enabled (ne .Values.secrets.langfuseClickHouseConnectionString "") (ne .Values.secrets.existingSecret "") | quote }}
+  {{- /* Gated on langfuse-stack.enabled alone: only Langfuse itself creates the traces/observations
+         tables session search reads. clickhouse.enabled (needed by Audit Trail too) or a set
+         existingSecret says nothing about whether those tables exist -- with ClickHouse up but no
+         Langfuse, the query hit UNKNOWN_TABLE and the page returned 500 (DUPLOAI-4514). */}}
+  Langfuse__ClickHouse__Enabled: {{ (index .Values "langfuse-stack").enabled | quote }}
   {{- /* Derived from LANGFUSE_INIT_PROJECT_ID so the backend cannot drift from the project Langfuse
          actually seeds -- a mismatch renders the dashboard empty rather than erroring. Omitted when
          the chart does not know the value, leaving the backend's own default in force. */}}
   {{- $langfuseProjectId := include "duplo-ai-helpdesk.langfuseProjectId" . }}
   {{- if $langfuseProjectId }}
   Langfuse__ClickHouse__ProjectId: {{ $langfuseProjectId | quote }}
+  {{- end }}
+  # Authority = the control plane base URL (collector.controlPlaneUrl, no trailing slash).
+  # The pairing audience itself is in the Secret (DuploCloud__PairingAudience).
+  DuploCloud__Authority: {{ include "duplo-ai-helpdesk.duploCloudAuthority" . | quote }}
+  {{- /* One indexed key per column: the .NET environment-variable provider binds Name__0, Name__1 ... into a list. */}}
+  {{- range $i, $col := .Values.analytics.deniedColumns }}
+  Analytics__Streams__audit-api-usage__DeniedColumns__{{ $i }}: {{ $col | default "" | quote }}
   {{- end }}

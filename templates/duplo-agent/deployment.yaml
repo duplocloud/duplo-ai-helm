@@ -90,6 +90,11 @@ spec:
           {{- if .Values.gracefulDrain.enabled }}
           {{- include "duplo-ai-helpdesk.drainPreStop" .Values.duploAgent | nindent 10 }}
           {{- end }}
+          {{- range .Values.duploAgent.extraEnv }}
+          {{- if eq (toString .name) "RELEASE_TAG" }}
+          {{- fail "duploAgent.extraEnv cannot set RELEASE_TAG; the chart sets it from duploAgent.image.tag" }}
+          {{- end }}
+          {{- end }}
           env:
             {{- /* Two different hosts, deliberately.
 
@@ -142,6 +147,9 @@ spec:
               {{- end }}
             - name: AGENT_CALLBACK_INTERNAL_BASE_URL
               value: {{ printf "http://%s-backend:%v" (include "duplo-ai-helpdesk.fullname" .) .Values.backend.service.port | quote }}
+            # This pod's own image tag; reported on /version (images are retagged, not rebuilt).
+            - name: RELEASE_TAG
+              value: {{ .Values.duploAgent.image.tag | default "" | toString | quote }}
             {{- if .Values.gracefulDrain.enabled }}
             # Drain-budget arithmetic (DUPLOAI-225): bound uvicorn's graceful shutdown to
             # (terminationGracePeriodSeconds - preStopSleepSeconds - 30s margin) so chart
@@ -322,7 +330,7 @@ spec:
             sizeLimit: {{ .Values.duploAgent.dind.storage.sizeLimit }}
         {{- end }}
       {{- end }}
-      {{- $nodeSelector := merge .Values.duploAgent.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.duploAgent.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

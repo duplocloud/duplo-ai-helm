@@ -115,8 +115,15 @@ spec:
             - secretRef:
                 name: {{ include "duplo-ai-helpdesk.secretName" . }}
           {{- $chSecretName := include "duplo-ai-helpdesk.clickHouseEnvSecretName" . }}
-          {{- if or .Values.installer.enabled .Values.gracefulDrain.enabled .Values.backend.extraEnv $chSecretName }}
+          {{- range .Values.backend.extraEnv }}
+          {{- if eq (toString .name) "RELEASE_TAG" }}
+          {{- fail "backend.extraEnv cannot set RELEASE_TAG; the chart sets it from backend.image.tag" }}
+          {{- end }}
+          {{- end }}
           env:
+            # This pod's own image tag; reported on /v1/aistudio/version (images are retagged, not rebuilt).
+            - name: RELEASE_TAG
+              value: {{ .Values.backend.image.tag | default "" | toString | quote }}
             {{- if $chSecretName }}
             # Read explicitly rather than through envFrom's Secret: when clickhouse.enabled, this
             # key only ever lands in the dedicated clickhouse-secret.yaml, not in secrets.existingSecret
@@ -128,8 +135,10 @@ spec:
                 secretKeyRef:
                   name: {{ $chSecretName }}
                   key: {{ include "duplo-ai-helpdesk.clickHouseEnvSecretKey" . }}
-            {{- if .Values.clickhouse.enabled }}
+            {{- if (index .Values "langfuse-stack").enabled }}
             # Same dedicated Secret, same generated password — so it also works with secrets.existingSecret.
+            # Gated like the key itself in clickhouse-secret.yaml: only when Langfuse is deployed (DUPLOAI-4514).
+            # langfuse-stack.enabled already requires clickhouse.enabled, so $chSecretName is that Secret.
             - name: Langfuse__ClickHouse__ConnectionString
               valueFrom:
                 secretKeyRef:
@@ -172,7 +181,6 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
             {{- end }}
-          {{- end }}
           livenessProbe:
             {{- toYaml .Values.backend.livenessProbe | nindent 12 }}
           readinessProbe:
@@ -209,7 +217,7 @@ spec:
           persistentVolumeClaim:
             claimName: {{ .Values.backend.persistence.existingClaim | default (printf "%s-backend" (include "duplo-ai-helpdesk.fullname" .)) }}
       {{- end }}
-      {{- $nodeSelector := merge .Values.backend.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.backend.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
