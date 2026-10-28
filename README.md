@@ -578,7 +578,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodb.selfHosted.hardenedImage.repository` | `quay.io/duplocloud/dhi-mongodb` | Mirror of the Docker Hardened Images MongoDB tags, kept apart from the upstream and Bitnami mirrors so the source of a tag is clear from its name |
 | `mongodb.selfHosted.hardenedImage.tag` | `8.0-debian13-3a691cc255b5` | Hardened MongoDB 8.0 server image (bare `mongod`: no shell, no `mongosh`). The mirror's own tag for the pinned build, which never moves |
 | `mongodb.selfHosted.hardenedImage.toolsTag` | `8.0-debian13-compat-30a3580702a7` | Its compat flavor (`mongosh`, database tools, bash), by the same kind of tag |
-| `mongodb.selfHosted.hardenedImage.digest` / `toolsDigest` | the 8.0.34 builds | Digest pins for the two images. A digest replaces its tag when both are set |
+| `mongodb.selfHosted.hardenedImage.digest` / `toolsDigest` | the 8.0.34 builds | Digest pins for the two images. A digest replaces its tag when both are set, so a private mirror has to keep the same digests, or these two values have to be set to the mirror's. A mirror also needs `imagePullSecrets` for its registry |
 | `mongodb.selfHosted.extraArgs` | `[]` | Extra `mongod` arguments |
 | `clickhouse.enabled` | `false` | Deploy the shared ClickHouse instance. **Required** (along with `clickhouse.auth.password`) when Audit Logs is used, and always when `langfuse-stack.enabled=true` — Langfuse stores its traces in this same instance rather than bundling its own (enforced at render time) |
 | `clickhouse.auth.password` | `""` | ClickHouse admin password. Auto-generated and persisted across upgrades if left empty |
@@ -794,6 +794,34 @@ mongod once. An upgrade run while the restore is still going keeps the dump moun
 a `duplocloud.net/mongodb-restore-pending` annotation until then. Writes the backend makes
 between the dump and its own restart are not carried over, so run the upgrade in a quiet window. A 7.0 dump restores
 into 8.0, which starts at feature compatibility version 8.0, so there is nothing to raise afterwards.
+
+What to plan for around the move:
+
+- **Writes.** The dump is one `mongodump` of the live server with no write freeze, so a write that lands after it is not
+  in the restore. The dump is a pre-upgrade hook, which Helm runs before it applies the upgrade's other changes, so
+  `backend.replicaCount=0` on the move upgrade itself comes too late. For a window with no loss, first run an upgrade
+  that stays on Bitnami (`mongodb.enabled=true`, `mongodb.selfHosted.enabled=false`) with `backend.replicaCount=0` and
+  `collector.replicaCount=0` (the collector only when `collector.enabled` is on), which stops the only two workloads that
+  write to MongoDB. Then run the move with those values still at 0, and upgrade once more with the usual values after the
+  `<release>-mongodb-selfhosted` pod is ready.
+- **Users.** The restore skips the `admin` database, so only the root user is recreated. A MongoDB user or role you
+  created yourself is gone afterwards, and has to be created again on the new server. The backend connects as root.
+- **A large database.** The restore runs in the bootstrap init container, under the pod's `mongodb.selfHosted.resources`
+  limit (768Mi by default) with no cache cap. If it is OOMKilled, the next start clears what it wrote and restores
+  again, so the same failure repeats as a crash loop. Raise `mongodb.selfHosted.resources.limits.memory` before
+  upgrading a large database, and watch the init container's restarts.
+- **arm64-only nodes.** The hardened image is amd64 only. On a cluster with no amd64 nodes the StatefulSet and the dump
+  Job stay Pending, and the upgrade fails on Helm's timeout. Set `mongodb.selfHosted.hardened: false` first.
+
+If the dump is waiting when the pod starts and its volume already holds data (a second move after a rollback, or an
+interrupted restore), the bootstrap stops with "a newer Bitnami dump is waiting". Delete the StatefulSet's PVC
+(`data-<release>-mongodb-selfhosted-0`) so the dump is restored onto an empty volume, then restart the pod. A rerun of a
+timed-out upgrade is safe: the chart keeps the dump mounted until the pod has restored it.
+
+Nothing prunes what the move leaves behind. The backup CronJob has no retention, so the `*.restored-<time>.gz` archive
+under `helpdesk-migration/` on the backup volume stays next to the nightly dumps until it is deleted by hand. The kept
+Bitnami volume (`datadir-<release>-mongodb-0` for a StatefulSet install, `<release>-mongodb` for a Deployment install)
+is removed with `kubectl delete pvc` once the rollback window has passed.
 
 The move needs a cluster lookup, so `helm template | kubectl apply` and other client-side renders skip it: they
 would start the self-hosted server empty, next to the kept Bitnami volume. Set `mongodb.selfHosted.migrateFromBitnami:
