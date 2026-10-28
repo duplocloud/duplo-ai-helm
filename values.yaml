@@ -22,7 +22,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.0.15-54f93ca3
+    tag: dev-1.0.16-d9f51217
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -120,7 +120,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 5e27f789e0eb60689546e561a623bdd5eadbb8d1-linux-amd64
+    tag: ce304a419b13514ed854b32df17410557bb78d26-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
