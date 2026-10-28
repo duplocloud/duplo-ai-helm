@@ -938,9 +938,11 @@ What to plan for around the move:
 - **Writes.** The dump is one `mongodump` of the live server with no write freeze, so a write that lands after it is not
   in the restore. The dump is a pre-upgrade hook, which Helm runs before it applies the upgrade's other changes, so
   `backend.replicaCount=0` on the move upgrade itself comes too late. For a window with no loss, first run an upgrade
-  that stays on Bitnami (`mongodb.enabled=true`, `mongodb.selfHosted.enabled=false`) with `backend.replicaCount=0` and
-  `collector.replicaCount=0` (the collector only when `collector.enabled` is on), which stops the only two workloads that
-  write to MongoDB. Then run the move with those values still at 0, and upgrade once more with the usual values after the
+  that stays on Bitnami (`mongodb.enabled=true`, `mongodb.selfHosted.enabled=false`) with `backend.replicaCount=0`,
+  `backend.hpa.enabled=false` and `collector.replicaCount=0` (the collector only when `collector.enabled` is on), which
+  stops the only two workloads that write to MongoDB. With `backend.hpa.enabled=true` the Deployment leaves its replicas
+  to the autoscaler, whose `minReplicas` floor keeps a backend pod writing, so the HPA has to be off for both upgrades.
+  Then run the move with those values still set, and upgrade once more with the usual values after the
   `<release>-mongodb-selfhosted` pod is ready.
 - **Users.** The restore skips the `admin` database, so only the root user is recreated. A MongoDB user or role you
   created yourself is gone afterwards, and has to be created again on the new server. The backend connects as root.
@@ -951,10 +953,12 @@ What to plan for around the move:
 - **arm64-only nodes.** The hardened image is amd64 only. On a cluster with no amd64 nodes the StatefulSet and the dump
   Job stay Pending, and the upgrade fails on Helm's timeout. Set `mongodb.selfHosted.hardened: false` first.
 
-If the dump is waiting when the pod starts and its volume already holds data (a second move after a rollback, or an
-interrupted restore), the bootstrap stops with "a newer Bitnami dump is waiting". Delete the StatefulSet's PVC
-(`data-<release>-mongodb-selfhosted-0`) so the dump is restored onto an empty volume, then restart the pod. A rerun of a
-timed-out upgrade is safe: the chart keeps the dump mounted until the pod has restored it.
+If the dump is waiting when the pod starts and its volume already holds data (a second move after a rollback), the
+bootstrap stops with "a newer Bitnami dump is waiting". Delete the StatefulSet's PVC
+(`data-<release>-mongodb-selfhosted-0`) so the dump is restored onto an empty volume, then restart the pod. A restore
+that is interrupted part way does not reach this stop: the marker file it left makes the next start clear the volume and
+restore again by itself. A rerun of a timed-out upgrade is safe too, since the chart keeps the dump mounted until the pod
+has restored it.
 
 Nothing prunes what the move leaves behind. The backup CronJob has no retention, so the `*.restored-<time>.gz` archive
 under `helpdesk-migration/` on the backup volume stays next to the nightly dumps until it is deleted by hand. The kept
