@@ -639,9 +639,9 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
 | `duploAgent.networkEgress.enabled` | `true` | Bound where the agent's shell commands may connect (see [Network egress allowlist](#network-egress-allowlist)). `false` renders `CCA_SANDBOX_NETWORK=0`, since the agent reads an unset variable as on. No pod-spec change and no Kubernetes floor; needs an agent image carrying `socat` and the native filesystem sandbox |
-| `duploAgent.networkEgress.allowedDomains` | `[]` | Extra hosts to allow, on top of the built-in list and the ticket's own bound hosts. A domain covers its subdomains; CIDR ranges are not supported |
+| `duploAgent.networkEgress.allowedDomains` | `[]` | Extra hosts to allow, on top of the floor and the ticket's derived hosts. A domain covers its subdomains; CIDR ranges are not supported |
 | `duploAgent.networkEgress.deniedDomains` | `[]` | Hosts to deny outright. Denials win over allows |
-| `duploAgent.networkEgress.allowDefaults` | `true` | Include the agent's built-in allowlist (cloud control planes, source forges, package indexes) |
+| `duploAgent.networkEgress.allowDefaults` | `false` | Break-glass: add the agent's popular-domain suggestions (cloud control planes, source forges, package indexes) to every ticket. Leave off and add what a deployment needs through the settings page's "Add Popular Domains" or `allowedDomains` |
 | `duploAgent.networkEgress.deriveHosts` | `true` | Also allow hosts a ticket's own configuration binds it to (cluster API endpoint, MCP server URLs, the callback host) |
 | `collector.enabled` | `false` | Enable analytics collector deployment + bootstrap ConfigMap |
 | `collector.controlPlaneUrl` | `https://controlplane.prod-apps.duplocloud.net/` | Control plane base URL used by collector |
@@ -751,9 +751,9 @@ Requirements and caveats:
   filesystem lists the agent now relies on — verified on 2.1.220, which is what the agent image
   pins.
 - **On by default.** An allowlist that is too narrow fails agent commands mid-run rather than at
-  configuration time. Widen `allowedDomains` before installing, and leave
-  `allowDefaults` on unless you have listed what `aws`/`kubectl`/`pip`/`gh` need — those break on
-  the first command otherwise.
+  configuration time. `deriveHosts` brings each scope's own control plane (cluster API endpoint,
+  MCP server URLs, the callback host); add the rest — package indexes, source forges — through the
+  settings page's "Add Popular Domains" or `allowedDomains` before installing.
 - **Hostnames only.** A URL or `host:port` is reduced to its hostname. An IP address matches
   exactly (dotted quads share suffixes by arithmetic accident, so `0.1` must not admit `10.0.0.1`),
   and a CIDR range is logged and skipped rather than honoured — the allowlist also guards

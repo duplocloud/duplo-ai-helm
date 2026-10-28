@@ -888,6 +888,8 @@ render agent-default "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true
 assert_has "egress: the allowlist is on by default" agent-default '            - name: CCA_SANDBOX_NETWORK
               value: "1"'
 assert_contains "dind: on by default, on the socket" "exec dockerd --host=unix:///var/run/dind/docker.sock" agent-default
+assert_has "egress: allowDefaults is off by default" agent-default '            - name: CCA_SANDBOX_ALLOW_DEFAULTS
+              value: "0"'
 
 render dind-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.dind.enabled=false
 assert_lacks "dind off: no socket volume or DOCKER_HOST" dind-off 'dind-socket|DOCKER_HOST'
