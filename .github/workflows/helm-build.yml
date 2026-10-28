@@ -259,7 +259,12 @@ jobs:
       - name: Helm template (langfuse enabled)
         run: |
           set -euo pipefail
+          # DUPLOAI-4525 made the self-hosted StatefulSet the default provider; pin back to the
+          # Bitnami sub-chart so the mongodb.nodeSelector isolation guard below still has a
+          # sub-chart to check (still a fully supported mongodb.enabled=true configuration).
           LF_FLAGS=(
+            --set mongodb.enabled=true
+            --set mongodb.selfHosted.enabled=false
             --set secrets.existingSecret="ci-placeholder-secret"
             --set backend.persistence.storageClass=standard
             --set config.authFrontendBaseUrl=https://helpdesk.ci.example.com
