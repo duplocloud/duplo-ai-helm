@@ -297,12 +297,29 @@ jobs:
           expect_fail 'no LANGFUSE_INIT_USER_EMAIL entry'    --set 'langfuse-stack.langfuse.additionalEnv[0].name=X' --set 'langfuse-stack.langfuse.additionalEnv[0].value=y'
           expect_fail 'clickhouse.nodeSelector'              --set clickhouse.nodeSelector=null
           expect_fail 'pinned to release'                    --set langfuse-stack.postgresql.fullnameOverride=other-langfuse-stack-postgresql
+          expect_fail 'requires the portal URL'              --set config.authFrontendBaseUrl= --set langfuseProxy.embedding.enabled=false
 
-      # The bridge page's open-redirect gate is JavaScript, so a Helm render cannot exercise it. Run the
-      # function extracted from the RENDERED ConfigMap under node's WHATWG URL parser against the vectors
-      # from PR #58 finding I2 (both rounds: the "%5C" family and the "%252e%252e" dot-segment family).
-      - name: Open-redirect vectors (bridge safeLanding, rendered)
-        run: node scripts/test-safe-landing.mjs /tmp/langfuse-render.yaml
+      # The proxy's nginx config and login flow (and its open-redirect gate) ship in the SSO proxy
+      # image; the chart supplies only the Langfuse post-login hook plus env. Assert the render keeps
+      # it that way: re-introducing a mounted default.template/bridge.html would silently shadow the
+      # image's versions again, so every image-side fix would stop taking effect.
+      - name: Langfuse proxy runs the image's own nginx config and login flow
+        run: |
+          set -euo pipefail
+          # Not `! grep -q ...`: bash's -e ignores a command negated with `!`, so such a line could
+          # never fail the step.
+          for forbidden in '^  default.template: |' '^  bridge.html: |' 'mountPath: /default.template' 'mountPath: /bridge/'; do
+            if grep -q -- "$forbidden" /tmp/langfuse-render.yaml; then
+              echo "::error::Langfuse proxy render contains '$forbidden'; the chart must not shadow the image's files" >&2; exit 1
+            fi
+          done
+          grep -q '^  post_login.py: |' /tmp/langfuse-render.yaml
+          grep -q 'mountPath: /hooks/post_login.py' /tmp/langfuse-render.yaml
+          grep -q 'mountPath: /hooks/creds.json' /tmp/langfuse-render.yaml
+          grep -A1 'name: LOGIN_REDIRECT_URL' /tmp/langfuse-render.yaml \
+            | grep -q 'value: "https://helpdesk.ci.example.com/app/external-url-auth?redirectUrl="'
+          grep -A1 'name: BACKEND_CSP' /tmp/langfuse-render.yaml | grep -v 'frame-ancestors' | grep -q "default-src 'self'"
+          grep -A1 'name: CORS_ENABLED' /tmp/langfuse-render.yaml | grep -q 'value: "false"'
 
       # Audit Logs alone -- clickhouse.enabled=true with langfuse-stack.enabled=false -- is a SHIPPED path
       # that neither render above covers: the default render has no ClickHouse and the Langfuse render has

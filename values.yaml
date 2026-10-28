@@ -504,13 +504,15 @@ langfuseProxy:
   replicaCount: 1
   image:
     repository: quay.io/duplocloud/duplo-ai-sso-proxy
-    tag: duploai-2641-42479232453c3cfa9a21742abbf0836311bba9fe
+    tag: duplo-ai-sso-helpdesk-da23058cc9fd0dfe81f338bbef7fbe7ade6bc5bb
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
     port: 80
     targetPort: 80
   portalHost: ''
+  loginRedirectUrl: ''
+  workspaceId: ''
   backendUrl: ''
   exposePublicApi: false
   sharedAccount:

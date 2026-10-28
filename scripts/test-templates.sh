@@ -821,6 +821,7 @@ helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" \
   --set langfuse-stack.enabled=true \
   --set langfuse-stack.langfuse.nextauth.url=https://langfuse.example.test \
   --set langfuseProxy.hostname=langfuse.example.test \
+  --set langfuseProxy.portalHost=https://example.test \
   --set langfuseProxy.embedding.frameAncestors=https://example.test \
   --set clickhouse.enabled=true \
   --set clickhouse.auth.password=ci-placeholder \

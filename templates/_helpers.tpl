@@ -905,6 +905,59 @@ app.kubernetes.io/component: langfuse-proxy
 {{- end }}
 
 {{/*
+Portal the Langfuse proxy validates tokens against and sends unauthenticated
+browsers to (the proxy's PORTAL_HOST, and the base of LOGIN_REDIRECT_URL).
+Required: without it the token check has no endpoint, and the login redirect
+would render as a relative /app/external-url-auth path on the Langfuse host
+itself, which the gate bounces straight back to -- a redirect loop. Trailing
+"/" trimmed so neither the redirect nor the proxy's CORS origin match gets
+doubled or mismatched slashes.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProxy.portalHost" -}}
+{{- $portal := .Values.langfuseProxy.portalHost | default .Values.config.authFrontendBaseUrl | trimSuffix "/" }}
+{{- if empty $portal }}
+{{- fail "langfuse-stack.enabled=true requires the portal URL for the Langfuse SSO proxy. Set config.authFrontendBaseUrl or langfuseProxy.portalHost." }}
+{{- end }}
+{{- $portal }}
+{{- end }}
+
+{{/*
+Origin permitted to embed Langfuse (the proxy's FRAME_ANCESTORS). Resolved here
+in Helm, not left to the image, so an empty value fails at render time instead
+of silently producing an invalid `frame-ancestors ;`. Defaults to the helpdesk
+portal, which is the only intended embedder.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProxy.frameAncestors" -}}
+{{- $origin := .Values.langfuseProxy.embedding.frameAncestors | default .Values.langfuseProxy.portalHost | default .Values.config.authFrontendBaseUrl }}
+{{- if empty $origin }}
+{{- fail "langfuseProxy.embedding.enabled=true requires an embedding origin. Set langfuseProxy.embedding.frameAncestors, or config.authFrontendBaseUrl / langfuseProxy.portalHost." }}
+{{- end }}
+{{- $origin }}
+{{- end }}
+
+{{/*
+Langfuse's own Content-Security-Policy WITHOUT its frame-ancestors directive
+(the proxy's BACKEND_CSP). When embedding is enabled the proxy hides Langfuse's
+CSP and X-Frame-Options and re-emits this policy plus `frame-ancestors
+<FRAME_ANCESTORS>`. A second, permissive CSP header alone would not work: the
+browser enforces the INTERSECTION of multiple CSP headers, so Langfuse's
+`frame-ancestors 'none'` would still win.
+
+Every other directive is Langfuse's verbatim, so embedding narrows its
+clickjacking protection to one trusted embedder without dropping its XSS
+protections.
+
+KEEP IN SYNC with the Langfuse dependency in Chart.yaml. Re-capture with
+  kubectl exec deploy/<release>-langfuse-proxy -- curl -sD - -o /dev/null http://<release>-langfuse-stack-web:3000/
+and drop `frame-ancestors` whenever it is bumped. A stale copy silently blocks
+newly-required script/connect sources, which surfaces as a subtly broken
+Langfuse UI rather than a clear error.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProxy.backendCsp" -}}
+default-src 'self' https://*.langfuse.com https://*.langfuse.dev https://*.posthog.com https://*.sentry.io; script-src 'self' 'unsafe-eval' 'unsafe-inline' https://*.langfuse.com https://*.langfuse.dev https://challenges.cloudflare.com https://*.sentry.io https://static.cloudflareinsights.com https://*.stripe.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; img-src 'self' https: blob: data: http://localhost:* https://prod-uk-services-workspac-workspacefilespublicbuck-vs4gjqpqjkh6.s3.amazonaws.com https://prod-uk-services-attachm-attachmentsbucket28b3ccf-uwfssb4vt2us.s3.eu-west-2.amazonaws.com https://i0.wp.com; font-src 'self'; frame-src 'self' https://challenges.cloudflare.com https://*.stripe.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self' https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; connect-src 'self' https://*.langfuse.com https://*.langfuse.dev https://*.ingest.us.sentry.io https://*.sentry.io https://chat.uk.plain.com https://*.amazonaws.com https://*.blob.core.windows.net https://storage.googleapis.com https://prod-uk-services-attachm-attachmentsuploadbucket2-1l2e4906o2asm.s3.eu-west-2.amazonaws.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com https://graph.microsoft.com; media-src 'self' https: http://localhost:*
+{{- end }}
+
+{{/*
 Collector selector labels
 */}}
 {{- define "duplo-ai-helpdesk.collector.selectorLabels" -}}

@@ -17,7 +17,7 @@ spec:
     metadata:
       annotations:
         {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
-        # Roll the pod when the nginx config or bridge page changes
+        # Roll the pod when the post-login hook changes
         checksum/langfuse-proxy-config: {{ include (print $.Template.BasePath "/langfuse-proxy/configmap.yaml") . | sha256sum }}
         {{- with .Values.langfuseProxy.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -45,7 +45,7 @@ spec:
             # Used both as the browser-facing login redirect target and as the
             # server-side endpoint the proxy validates tokens against.
             - name: PORTAL_HOST
-              value: {{ .Values.langfuseProxy.portalHost | default .Values.config.authFrontendBaseUrl | quote }}
+              value: {{ include "duplo-ai-helpdesk.langfuseProxy.portalHost" . | quote }}
             - name: BACKEND_URL
               value: {{ .Values.langfuseProxy.backendUrl | default (printf "http://%s-langfuse-stack-web:3000" .Release.Name) | quote }}
             - name: FLASK_APP_SECRET
@@ -53,6 +53,51 @@ spec:
                 secretKeyRef:
                   name: {{ include "duplo-ai-helpdesk.fullname" . }}-langfuse-proxy-flask-secret
                   key: flask-app-secret
+            # Unauthenticated browsers are sent to the portal's external-url-auth
+            # page, which form-POSTs the token it already holds back to the proxy
+            # (no identity-provider round-trip). The portal only does so for a
+            # return address allow-listed in its sso-proxy settings.
+            - name: LOGIN_REDIRECT_URL
+              value: {{ .Values.langfuseProxy.loginRedirectUrl | default (printf "%s/app/external-url-auth?redirectUrl=" (include "duplo-ai-helpdesk.langfuseProxy.portalHost" .)) | quote }}
+            # Langfuse is only browsed directly or framed by the portal; nothing
+            # calls it cross-origin. With CORS off the proxy sends no
+            # Access-Control-Allow-* headers, so no other origin -- the portal
+            # included -- can read authenticated Langfuse responses.
+            - name: CORS_ENABLED
+              value: "false"
+            {{- with .Values.langfuseProxy.workspaceId }}
+            # The portal then also checks this workspace's sso-proxy settings,
+            # not only the global ones.
+            - name: WORKSPACE_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.langfuseProxy.exposePublicApi }}
+            # Public ingestion API (Langfuse SDK / OTel exporter traffic from
+            # EXTERNAL integrations using a project API key pair). Off by
+            # default: nothing in this chart needs it, because duplo-agent talks
+            # to langfuse-web's ClusterIP Service directly and never touches this
+            # hostname. Turning it on makes Langfuse's whole /api/public/*
+            # surface reachable anonymously as far as the proxy is concerned --
+            # /health and /ready disclose the Langfuse version, and the
+            # key-authenticated rest includes the full read API (traces,
+            # sessions, prompts), so a leaked secret key exposes every trace
+            # from the internet. Enable only for a deliberate external need.
+            #
+            # Bypassed rather than gated because the SDK authenticates with HTTP
+            # Basic Auth and has no proxy session; Langfuse validates the key
+            # pair itself.
+            - name: AUTH_BYPASS_PATHS
+              value: "/api/public/"
+            {{- end }}
+            {{- if .Values.langfuseProxy.embedding.enabled }}
+            # Lets the helpdesk UI embed Langfuse in an iframe. Langfuse refuses
+            # framing via both X-Frame-Options and CSP frame-ancestors 'none';
+            # the proxy hides both and re-emits BACKEND_CSP plus frame-ancestors.
+            - name: FRAME_ANCESTORS
+              value: {{ include "duplo-ai-helpdesk.langfuseProxy.frameAncestors" . | quote }}
+            - name: BACKEND_CSP
+              value: {{ include "duplo-ai-helpdesk.langfuseProxy.backendCsp" . | quote }}
+            {{- end }}
             {{- with .Values.langfuseProxy.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -63,20 +108,15 @@ spec:
           resources:
             {{- toYaml .Values.langfuseProxy.resources | nindent 12 }}
           volumeMounts:
-            - name: nginx-template
-              mountPath: /default.template
-              subPath: default.template
-            - name: bridge-page
-              mountPath: /bridge/bridge.html
-              subPath: bridge.html
+            - name: post-login
+              mountPath: /hooks/post_login.py
+              subPath: post_login.py
+            # Read by the hook on the server only; never served to the browser.
             - name: proxy-creds
-              mountPath: /bridge/creds.json
+              mountPath: /hooks/creds.json
               subPath: creds.json
       volumes:
-        - name: nginx-template
-          configMap:
-            name: {{ include "duplo-ai-helpdesk.fullname" . }}-langfuse-proxy
-        - name: bridge-page
+        - name: post-login
           configMap:
             name: {{ include "duplo-ai-helpdesk.fullname" . }}-langfuse-proxy
         - name: proxy-creds
