@@ -554,7 +554,8 @@ jobs:
           ns=mongo-existing-secret
           kubectl create namespace "$ns"
           kubectl -n "$ns" create secret generic ci-placeholder-secret \
-            --from-literal=MongoDB__ConnectionString="mongodb://authuser:not-generated@$RELEASE-mongodb-selfhosted:27017/"
+            --from-literal=MongoDB__ConnectionString="mongodb://authuser:not-generated@$RELEASE-mongodb-selfhosted:27017/" \
+            --from-literal=DuploCloud__PairingAudience="duplo-helpdesk-pairing:$ns:ci-placeholder-pairing-audience-32c"
           if helm install "$RELEASE" . --namespace "$ns" -f /tmp/common.yaml --dry-run=server > /tmp/existing-secret.txt 2>&1; then
             echo "::error::the install rendered a generated root password next to secrets.existingSecret"; exit 1
           fi
