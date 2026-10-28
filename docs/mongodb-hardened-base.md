@@ -65,6 +65,9 @@ The backend's and the collector's MongoDB waits are not part of this change; the
   it): the hook always, and the restore when the upgrade runs with `--wait`. The restore runs in the bootstrap init
   container, which no probe covers, so nothing else limits it. A large database needs both measured before it ships to
   that install.
+- **Not handled by the chart:** the restore skips `admin`, so users other than root are not carried over. The backup
+  CronJob has no retention, so the `*.restored-<time>.gz` archive is never pruned. Nothing freezes writes during the
+  dump. The README's migration section says what to do about each.
 
 ## Needs outside this repo
 
