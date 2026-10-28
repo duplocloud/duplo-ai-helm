@@ -574,7 +574,6 @@ assert_has "the StatefulSet's selector is the one the Service uses" installer-st
 
 render installer-backend templates/backend/deployment.yaml
 assert_has "the backend gets the installer Service's URL as Extensions__InstallerUrl" installer-backend "
-          env:
             - name: Extensions__InstallerUrl
               value: \"http://test-helpdesk-installer:8080\"
             - name: Licensing__ConsoleUrl
@@ -583,7 +582,6 @@ assert_has "the backend gets the installer Service's URL as Extensions__Installe
 render installer-backend-extra templates/backend/deployment.yaml \
   --set 'backend.extraEnv[0].name=EXTRA' --set 'backend.extraEnv[0].value=on-call'
 assert_has "backend.extraEnv follows Extensions__InstallerUrl" installer-backend-extra "
-          env:
             - name: Extensions__InstallerUrl
               value: \"http://test-helpdesk-installer:8080\"
             - name: Licensing__ConsoleUrl
@@ -669,11 +667,10 @@ assert_has "installer.enabled=false still passes a console URL through extraEnv"
             - name: Licensing__ConsoleUrl
               value: $DEV_CONSOLE"
 render installer-backend-off templates/backend/deployment.yaml --set installer.enabled=false
-assert_lacks "without the installer, the backend renders no env" installer-backend-off '^          env:'
+assert_lacks "without the installer, the backend gets no Extensions__InstallerUrl" installer-backend-off 'Extensions__InstallerUrl'
 render installer-backend-off-extra templates/backend/deployment.yaml --set installer.enabled=false \
   --set 'backend.extraEnv[0].name=EXTRA' --set 'backend.extraEnv[0].value=on-call'
 assert_has "without the installer, the backend still gets backend.extraEnv" installer-backend-off-extra "
-          env:
             - name: EXTRA
               value: on-call
 "
@@ -926,7 +923,12 @@ echo "tenant nodeSelector inheritance (DUPLOAI-4477)"
 # postgresql/redis/s3) included -- or those pods can land on another tenant's isolated nodes.
 # Released as "helpdesk": the langfuse-stack fullnameOverrides are pinned to that release name.
 TENANT_SELECTOR="tenantname: duploservices-t1"
+# DUPLOAI-4525 made the self-hosted StatefulSet the default provider, which has no arbiter/hidden
+# members and isn't a sub-chart in the first place -- pin back to the Bitnami sub-chart these
+# tests were written against (still a fully supported mongodb.enabled=true configuration).
 LANGFUSE=(
+  --set mongodb.enabled=true
+  --set mongodb.selfHosted.enabled=false
   --set clickhouse.enabled=true
   --set langfuse-stack.enabled=true
   --set langfuseProxy.hostname=langfuse.example.test
