@@ -15,7 +15,9 @@ spec:
     metadata:
       annotations:
         {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
-        {{- with .Values.frontend.podAnnotations }}
+        # Served as /ai-suite-dist/release/release.json via the downwardAPI volume below (nginx cannot read env).
+        duplo.io/release-info: {{ dict "release_tag" (.Values.frontend.image.tag | default "" | toString) | toJson | quote }}
+        {{- with omit (.Values.frontend.podAnnotations | default dict) "duplo.io/release-info" }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
       labels:
@@ -46,21 +48,30 @@ spec:
             {{- toYaml .Values.frontend.readinessProbe | nindent 12 }}
           resources:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
-          {{- if .Values.frontend.customConfig.enabled }}
           volumeMounts:
+            - name: release-info
+              mountPath: /usr/share/nginx/html/ai-suite-dist/release
+              readOnly: true
+            {{- if .Values.frontend.customConfig.enabled }}
             # Directory mount (no subPath): kubelet sync updates branding without a restart.
             # Intentionally no checksum annotation — it would force a rollout on every edit.
             - name: custom-config
               mountPath: /usr/share/nginx/html/custom-config
               readOnly: true
-          {{- end }}
-      {{- if .Values.frontend.customConfig.enabled }}
+            {{- end }}
       volumes:
+        - name: release-info
+          downwardAPI:
+            items:
+              - path: release.json
+                fieldRef:
+                  fieldPath: metadata.annotations['duplo.io/release-info']
+        {{- if .Values.frontend.customConfig.enabled }}
         - name: custom-config
           configMap:
             name: {{ include "duplo-ai-helpdesk.frontend.customConfigMapName" . }}
-      {{- end }}
-      {{- $nodeSelector := merge .Values.frontend.nodeSelector .Values.nodeSelector }}
+        {{- end }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.frontend.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

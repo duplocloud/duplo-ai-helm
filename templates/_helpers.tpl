@@ -347,42 +347,6 @@ field instead of failing loudly.
 {{- end -}}
 
 {{/*
-Shared ClickHouse connection-string builder (ADO.NET style), parametrized by database name
-and fallback value. duplo-ai-helpdesk.clickHouseConnectionString (consumed by
-ClickHouseAuditOptions) and duplo-ai-helpdesk.langfuseClickHouseConnectionString (consumed by
-LangfuseClickHouseOptions) are thin wrappers around this — same shared instance and admin
-credentials, just pointed at different databases on it, so the two can't drift apart by
-accident. When clickhouse.enabled=true, constructs it from the sub-chart's own auth values
-and Service name (Bitnami's default HTTP port is 8123). Otherwise, falls back to the given
-`fallback` value.
-
-Expects a dict:
-  root:     the top-level template context (`.` from the caller — needed here for
-            .Values/.Release since `include` doesn't inherit the caller's dot)
-  database: ClickHouse database name to embed (e.g. "audit", "langfuse")
-  fallback: connection string to use when clickhouse.enabled=false
-
-An empty clickhouse.auth.password is deliberately rejected here (via `required`)
-rather than rendered as-is: the sub-chart auto-generates and stores its own
-random admin password when auth.password is left empty (Bitnami's
-common.secrets.passwords.manage), so a literal empty password here would embed
-a connection string that never matches the real one — and ClickHouseAuditSink
-only logs a warning on a failed connection, so that mismatch would otherwise
-fail silently instead of at `helm install` time.
-*/}}
-{{- define "duplo-ai-helpdesk.clickHouseConnectionStringFor" -}}
-{{- $root := .root }}
-{{- if $root.Values.clickhouse.enabled }}
-{{- $password := required "clickhouse.auth.password is required when clickhouse.enabled=true — the sub-chart auto-generates its own random password when this is left empty, which this connection string can't know" $root.Values.clickhouse.auth.password }}
-{{- $username := include "duplo-ai-helpdesk.clickHouseConnStringValue" $root.Values.clickhouse.auth.username }}
-{{- $escapedPassword := include "duplo-ai-helpdesk.clickHouseConnStringValue" $password }}
-{{- printf "Host=%s-clickhouse;Port=8123;Database=%s;Username=%s;Password=%s" $root.Release.Name .database $username $escapedPassword }}
-{{- else }}
-{{- .fallback }}
-{{- end }}
-{{- end }}
-
-{{/*
 Fully qualified name the ClickHouse sub-chart gives its own resources (Service,
 Secret, StatefulSet). Mirrors common.names.fullname (vendored in the sub-chart)
 exactly, by calling that same shared named template with a context shaped the
@@ -409,27 +373,6 @@ sub-chart never generates a password of its own to drift out of sync with it.
 {{- else }}
 {{- (lookup "v1" "Secret" .Release.Namespace (printf "%s-clickhouse-auth" .Release.Name)) | dig "data" "admin-password" "" | b64dec | default (randAlphaNum 32) }}
 {{- end }}
-{{- end }}
-
-{{/*
-ClickHouse connection string consumed by Duplo.Ai.Common's ClickHouseAuditOptions. See
-duplo-ai-helpdesk.clickHouseConnectionStringFor for the shared implementation — this just
-supplies the "audit" database name and Audit's own fallback value.
-*/}}
-{{- define "duplo-ai-helpdesk.clickHouseConnectionString" -}}
-{{- include "duplo-ai-helpdesk.clickHouseConnectionStringFor" (dict "root" . "database" "audit" "fallback" .Values.secrets.clickHouseConnectionString) }}
-{{- end }}
-
-{{/*
-ClickHouse connection string for the Langfuse observability dashboard's session-search
-endpoint, consumed by Duplo.Ai.Common's LangfuseClickHouseOptions — same shared instance and
-admin credentials as duplo-ai-helpdesk.clickHouseConnectionString above, just pointed at the
-"langfuse" database instead of "audit" (the same database langfuse.clickhouse.database
-already points Langfuse's own internal storage at, on this same shared instance). See
-duplo-ai-helpdesk.clickHouseConnectionStringFor for the shared implementation.
-*/}}
-{{- define "duplo-ai-helpdesk.langfuseClickHouseConnectionString" -}}
-{{- include "duplo-ai-helpdesk.clickHouseConnectionStringFor" (dict "root" . "database" "langfuse" "fallback" .Values.secrets.langfuseClickHouseConnectionString) }}
 {{- end }}
 
 {{/*
@@ -489,10 +432,11 @@ from "nobody has used it yet". Deriving both from this one value makes that drif
 than merely documented.
 
 Returns "" when langfuse-stack is disabled or the var is absent; configmap.yaml then omits the key
-rather than sending an empty one, leaving the backend's own default in force (an operator pointing
-at an external Langfuse sets Langfuse:ClickHouse:ProjectId themselves). A values file that overrides
-additionalEnv drops every LANGFUSE_INIT_* var, since Helm replaces lists wholesale — validateRequired
-already fails the render for that case via LANGFUSE_INIT_USER_EMAIL, so this does not repeat it.
+rather than sending an empty one, leaving the backend's own default in force (session search is
+disabled in that case anyway -- Langfuse__ClickHouse__Enabled is gated on langfuse-stack.enabled
+too). A values file that overrides additionalEnv drops every LANGFUSE_INIT_* var, since Helm
+replaces lists wholesale — validateRequired already fails the render for that case via
+LANGFUSE_INIT_USER_EMAIL, so this does not repeat it.
 */}}
 {{- define "duplo-ai-helpdesk.langfuseProjectId" -}}
 {{- $langfuse := index .Values "langfuse-stack" }}
@@ -554,6 +498,14 @@ manages that Secret's contents.
 Fails if nfs-server is enabled alongside an explicit storageClass (conflicting config).
 */}}
 {{- define "duplo-ai-helpdesk.validateRequired" -}}
+{{- /* secrets.langfuseClickHouseConnectionString was removed (DUPLOAI-4514): session search is
+       gated on langfuse-stack.enabled alone, so a value left set would be silently ignored. Fail
+       loudly instead. Only a non-empty value fails -- values files that carry every chart key
+       hold it as '', which is harmless. No version in the message: the chart version and
+       appVersion differ, and either would read as wrong to someone checking `helm list`. */}}
+{{- if .Values.secrets.langfuseClickHouseConnectionString }}
+{{- fail "secrets.langfuseClickHouseConnectionString has been removed. External Langfuse ClickHouse is not supported (Audit Logs' externalClickhouse.* is unaffected); Langfuse session search requires langfuse-stack.enabled=true. Remove the value (DUPLOAI-4514)." }}
+{{- end }}
 {{- /* Drain budgets must stay meaningfully positive: the deployments derive the app's
 shutdown ceiling as grace - preStop - margin(30/70), so an undersized grace period
 renders a zero or NEGATIVE budget — no drain at all, silently inverting the feature
@@ -774,56 +726,209 @@ Fail at render time instead. */}}
 {{- if ne $langfuse.clickhouse.database "langfuse" }}
 {{- fail (printf "langfuse-stack.clickhouse.database is %q but the shared instance only pre-creates \"langfuse\" (clickhouse.startdbScripts/02-create-langfuse-database.sh). Langfuse's migrations never CREATE DATABASE, so a database that is not pre-created fails with ClickHouse error 81. Either use the default name or add a matching startdbScripts entry." $langfuse.clickhouse.database) }}
 {{- end }}
-{{- /* Node-scheduling isolation check.
-       This chart pins its own pods (backend, mongodb, ...) to the tenant's
-       dedicated nodes via .Values.nodeSelector -- set by the deploying tooling
-       per-release, not by this chart's own defaults (it can't know the tenant
-       name). The bundled langfuse-stack dependency (langfuse web/worker, and
-       its own Bitnami subcharts postgresql, redis, s3) has no equivalent
-       wiring: each defaults to nodeSelector: {} and floats free on the
-       cluster scheduler.
-       On a shared multi-tenant cluster that can land them on a DIFFERENT
-       tenant's nodes -- and DuploCloud network-isolates tenants from each
-       other, so those pods then can't reach cluster DNS or their own
-       dependencies. This has broken a real deployment (CrashLoopBackOff with
-       no obvious cause). Fail loudly at render time instead.
-       Only checked when .Values.nodeSelector is itself non-empty: an empty
-       top-level nodeSelector means this release isn't tenant-pinned in the
-       first place (e.g. a single-tenant cluster), so the isolation risk
-       described above does not apply.
-       Langfuse's ClickHouse is the shared top-level instance, not a
-       langfuse-stack subchart, so it is covered by the separate check on
-       clickhouse.nodeSelector below -- which runs whenever clickhouse.enabled,
-       with or without Langfuse. */}}
-{{- if not (empty .Values.nodeSelector) }}
-{{- $missingNodeSelectors := list }}
-{{- if empty $langfuse.langfuse.nodeSelector }}
-{{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.langfuse.nodeSelector" }}
 {{- end }}
-{{- if and $langfuse.postgresql.deploy (empty $langfuse.postgresql.primary.nodeSelector) }}
-{{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.postgresql.primary.nodeSelector" }}
+{{- /* Node-scheduling isolation check, for every pod a sub-chart renders.
+       This chart pins its own pods to the tenant's dedicated nodes through
+       .Values.nodeSelector and .Values.global.nodeSelector -- set per release
+       by the deploying tooling, not by this chart's defaults (it can't know
+       the tenant name). Sub-charts cannot read the parent's top-level
+       nodeSelector, only .Values.global. On a shared multi-tenant cluster a
+       pod that misses the pin can land on a DIFFERENT tenant's nodes, and
+       DuploCloud network-isolates tenants from each other, so that pod can't
+       reach cluster DNS or its own dependencies. This has broken a real
+       deployment (CrashLoopBackOff with no obvious cause), so fail at render
+       time instead.
+       The rule: every sub-chart pod that will render must end up with every
+       key/value of the release pin (global.nodeSelector with the top-level
+       nodeSelector merged over it, i.e. what this chart's own pods get before
+       their per-component keys). The check works out the selector each pod
+       will actually get rather than looking for set keys, so one rule covers
+       every way of missing the pin:
+       - only the top-level nodeSelector is set (sub-charts can't see it);
+       - an explicit sub-chart map, including `{}`, REPLACES the inherited
+         global.nodeSelector instead of adding to it, so a map that lacks a
+         pinned key drops that key (full-dump values files carry `{}` on
+         every component);
+       - ClickHouse Keeper (off in this chart) has no global default, so it
+         must repeat the pin itself;
+       - postgresql's password-update Job has no nodeSelector setting at all.
+       Inheritance comes from tpl-string defaults that render
+       global.nodeSelector: in values.yaml for the main clickhouse and mongodb
+       pods, in the mongodb fork (15.6.26-duplocloud.1) for its arbiter,
+       hidden and backup CronJob, in the nfs-server-provisioner fork
+       (1.8.0-duplocloud.1, which also tpl-renders the value; upstream
+       does not), and in the langfuse fork
+       (1.5.38-duplocloud.3) for its bundled postgresql, valkey (redis) and
+       minio (s3), plus a coalesce fallback in langfuse web/worker. A chart
+       bump that drops one fails this check rather than silently un-pinning
+       those pods.
+       With nothing pinned (no global or top-level nodeSelector, e.g. a
+       single-tenant cluster) the check is skipped. */}}
+{{- $pin := include "duplo-ai-helpdesk.releaseNodeSelector" . | fromYaml }}
+{{- if $pin }}
+{{- $lf := index .Values "langfuse-stack" }}
+{{- $mongo := .Values.mongodb }}
+{{- $ch := .Values.clickhouse }}
+{{- $nfs := index .Values "nfs-server" }}
+{{- $pods := list }}
+{{- if $ch.enabled }}
+{{- $pods = append $pods (dict "key" "clickhouse.nodeSelector" "value" $ch.nodeSelector "scope" $ch) }}
+{{- if dig "keeper" "enabled" false $ch }}
+{{- $pods = append $pods (dict "key" "clickhouse.keeper.nodeSelector" "value" (dig "keeper" "nodeSelector" nil $ch) "scope" $ch "hint" "ClickHouse Keeper has no global.nodeSelector default (keeper is off in this chart), so set clickhouse.keeper.nodeSelector to every pinned pair") }}
 {{- end }}
-{{- if and $langfuse.redis.deploy (empty $langfuse.redis.primary.nodeSelector) }}
-{{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.redis.primary.nodeSelector" }}
 {{- end }}
-{{- if and $langfuse.s3.deploy (empty $langfuse.s3.nodeSelector) }}
-{{- $missingNodeSelectors = append $missingNodeSelectors "langfuse-stack.s3.nodeSelector" }}
+{{- if $mongo.enabled }}
+{{- $pods = append $pods (dict "key" "mongodb.nodeSelector" "value" $mongo.nodeSelector "scope" $mongo) }}
+{{- $replicaset := eq (toString $mongo.architecture) "replicaset" }}
+{{- if and $replicaset (dig "arbiter" "enabled" false $mongo) }}
+{{- $pods = append $pods (dict "key" "mongodb.arbiter.nodeSelector" "value" (dig "arbiter" "nodeSelector" nil $mongo) "scope" $mongo) }}
 {{- end }}
-{{- if $missingNodeSelectors }}
-{{- fail (printf "The following keys must be set to match the tenant-pinned .Values.nodeSelector (%v) used elsewhere in this chart, or their pods can schedule onto a different tenant's nodes and lose connectivity to their own dependencies: %s" .Values.nodeSelector (join ", " $missingNodeSelectors)) }}
+{{- if and $replicaset (dig "hidden" "enabled" false $mongo) }}
+{{- $pods = append $pods (dict "key" "mongodb.hidden.nodeSelector" "value" (dig "hidden" "nodeSelector" nil $mongo) "scope" $mongo) }}
+{{- end }}
+{{- if dig "backup" "enabled" false $mongo }}
+{{- $pods = append $pods (dict "key" "mongodb.backup.cronjob.nodeSelector" "value" (dig "backup" "cronjob" "nodeSelector" nil $mongo) "scope" $mongo) }}
+{{- end }}
+{{- end }}
+{{- if $lf.enabled }}
+{{- $lfShared := dig "langfuse" "nodeSelector" nil $lf }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.langfuse.web.pod.nodeSelector" "coalesce" (list (dig "langfuse" "web" "pod" "nodeSelector" nil $lf) $lfShared)) }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.langfuse.worker.pod.nodeSelector" "coalesce" (list (dig "langfuse" "worker" "pod" "nodeSelector" nil $lf) $lfShared)) }}
+{{- $pg := $lf.postgresql }}
+{{- if $pg.deploy }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.primary.nodeSelector" "value" (dig "primary" "nodeSelector" nil $pg) "scope" $pg) }}
+{{- if eq (toString $pg.architecture) "replication" }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.readReplicas.nodeSelector" "value" (dig "readReplicas" "nodeSelector" nil $pg) "scope" $pg) }}
+{{- end }}
+{{- if dig "backup" "enabled" false $pg }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.backup.cronjob.nodeSelector" "value" (dig "backup" "cronjob" "nodeSelector" nil $pg) "scope" $pg) }}
+{{- end }}
+{{- if dig "passwordUpdateJob" "enabled" false $pg }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.passwordUpdateJob" "unpinnable" true "hint" "this Job has no nodeSelector setting, so it cannot be pinned; disable it on a pinned release") }}
+{{- end }}
+{{- end }}
+{{- $redis := $lf.redis }}
+{{- if $redis.deploy }}
+{{- /* Mirrors valkey's primary/application.yaml: no primary workload with
+       primary.replicaCount 0 (unless it is a DaemonSet), or in replication
+       mode with sentinel (sentinel itself is rejected by the langfuse chart
+       while redis.deploy is true, so that branch is defensive). */}}
+{{- $redisReplication := eq (toString $redis.architecture) "replication" }}
+{{- $redisSentinel := dig "sentinel" "enabled" false $redis }}
+{{- $primaryKind := toString (dig "primary" "kind" "StatefulSet" $redis) }}
+{{- $primaryCount := int64 (dig "primary" "replicaCount" 1 $redis) }}
+{{- if and (or (eq $primaryKind "DaemonSet") (gt $primaryCount 0)) (or (not $redisReplication) (not $redisSentinel)) }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.redis.primary.nodeSelector" "value" (dig "primary" "nodeSelector" nil $redis) "scope" $redis) }}
+{{- end }}
+{{- if $redisReplication }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.redis.replica.nodeSelector" "value" (dig "replica" "nodeSelector" nil $redis) "scope" $redis) }}
+{{- end }}
+{{- end }}
+{{- $s3 := $lf.s3 }}
+{{- if $s3.deploy }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.s3.nodeSelector" "value" $s3.nodeSelector "scope" $s3) }}
+{{- if dig "provisioning" "enabled" false $s3 }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.s3.provisioning.nodeSelector" "value" (dig "provisioning" "nodeSelector" nil $s3) "scope" $s3) }}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- /* Same isolation check for the shared ClickHouse sub-chart. Deliberately
-       OUTSIDE the langfuse-stack.enabled block: the shared-ClickHouse pivot
-       moved Langfuse's ClickHouse out from under the check above, and Audit
-       Logs alone has the same exposure -- a tenant-pinned release whose
-       ClickHouse floats onto another tenant's network-isolated nodes is
-       unreachable from everything that depends on it, Langfuse or not. This
-       is the exact incident class the check above was written after. */}}
-{{- if and .Values.clickhouse.enabled (not (empty .Values.nodeSelector)) (empty .Values.clickhouse.nodeSelector) }}
-{{- fail (printf "clickhouse.nodeSelector must be set to match the tenant-pinned .Values.nodeSelector (%v) used elsewhere in this chart. The ClickHouse sub-chart does not inherit it, so the pod can schedule onto a different tenant's network-isolated nodes, where Audit Logs search -- and Langfuse's trace store, when enabled -- cannot reach it." .Values.nodeSelector) }}
+{{- if $nfs.enabled }}
+{{- $pods = append $pods (dict "key" "nfs-server.nodeSelector" "value" $nfs.nodeSelector "scope" $nfs) }}
 {{- end }}
+{{- $problems := list }}
+{{- range $pods }}
+{{- $effective := include "duplo-ai-helpdesk.subchartNodeSelector" (list $ .) | fromYaml }}
+{{- $missing := list }}
+{{- range $key, $value := $pin }}
+{{- if or (not (hasKey $effective $key)) (ne (toString (get $effective $key)) (toString $value)) }}
+{{- $missing = append $missing (printf "%s: %v" $key $value) }}
+{{- end }}
+{{- end }}
+{{- if $missing }}
+{{- $hint := "" }}
+{{- if .hint }}{{- $hint = printf " -- %s" .hint }}{{- end }}
+{{- $problems = append $problems (printf "%s (missing %s)%s" .key (join ", " $missing) $hint) }}
+{{- end }}
+{{- end }}
+{{- if $problems }}
+{{- fail (printf "These sub-chart pods would not get this release's node pinning, so they can schedule onto a different tenant's network-isolated nodes and lose connectivity to their own dependencies:\n  - %s\nSub-charts read only global.nodeSelector, never the top-level nodeSelector, and an explicit sub-chart nodeSelector (including {}) replaces global.nodeSelector instead of adding to it. Set global.nodeSelector to include every pair:\nglobal:\n  nodeSelector:%s\nthen remove the listed sub-chart nodeSelector keys from your values, or make each one repeat every pair. For a key meant only for this chart's own pods, use <component>.nodeSelector instead of the top-level nodeSelector." (join "\n  - " $problems) (toYaml $pin | nindent 4)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+The nodeSelector for one of this chart's own pods: global.nodeSelector, then
+the top-level nodeSelector, then the component's own nodeSelector, each
+overriding the one before. Builds a fresh map, so no value is modified in
+place, and treats a null at any level as empty. Takes (list $ <component
+nodeSelector>) and returns YAML; use it as
+  include "duplo-ai-helpdesk.nodeSelector" (list . .Values.backend.nodeSelector) | fromYaml
+*/}}
+{{- define "duplo-ai-helpdesk.nodeSelector" -}}
+{{- $root := index . 0 }}
+{{- mergeOverwrite (dict) (default (dict) $root.Values.global.nodeSelector) (default (dict) $root.Values.nodeSelector) (default (dict) (index . 1)) | toYaml }}
+{{- end }}
+
+{{/*
+The pin every pod in the release must carry: global.nodeSelector with the
+top-level nodeSelector merged over it. Takes the root context, returns YAML.
+*/}}
+{{- define "duplo-ai-helpdesk.releaseNodeSelector" -}}
+{{- mergeOverwrite (dict) (default (dict) .Values.global.nodeSelector) (default (dict) .Values.nodeSelector) | toYaml }}
+{{- end }}
+
+{{/*
+The nodeSelector a sub-chart pod will actually get, as the sub-chart itself
+resolves it. Takes (list $ <pod>), where <pod> is an entry from the isolation
+check in validateRequired:
+- "value": a Bitnami-style value. A string is tpl-rendered the way the
+  sub-chart renders it: against "scope", that sub-chart's own values, with
+  .Values.global set to the global values it receives. So both the default
+  (`toYaml .Values.global.nodeSelector`) and a string that reads the
+  sub-chart's own keys (e.g. `toYaml .Values.primary.extraNodeLabels`)
+  resolve as they will in the pod. A map is used as is, so it replaces
+  global rather than adding to it; anything else pins nothing.
+- "coalesce": langfuse web/worker's (pod, shared) values; the fork takes the
+  first non-empty of those and global.nodeSelector.
+- "unpinnable": the pod has no nodeSelector setting at all.
+Returns YAML.
+*/}}
+{{- define "duplo-ai-helpdesk.subchartNodeSelector" -}}
+{{- $root := index . 0 }}
+{{- $pod := index . 1 }}
+{{- $selector := dict }}
+{{- if $pod.unpinnable }}
+{{- else if hasKey $pod "coalesce" }}
+{{- $value := coalesce (index $pod.coalesce 0) (index $pod.coalesce 1) $root.Values.global.nodeSelector }}
+{{- if kindIs "map" $value }}{{- $selector = $value }}{{- end }}
+{{- else if kindIs "string" $pod.value }}
+{{- $scope := default (dict) $pod.scope }}
+{{- $global := mergeOverwrite (deepCopy (default (dict) $scope.global)) (default (dict) $root.Values.global) }}
+{{- $values := mergeOverwrite (deepCopy $scope) (dict "global" $global) }}
+{{- $selector = tpl $pod.value (dict "Values" $values "Release" $root.Release "Chart" $root.Chart "Capabilities" $root.Capabilities "Template" $root.Template) | fromYaml }}
+{{- else if kindIs "map" $pod.value }}
+{{- $selector = $pod.value }}
+{{- end }}
+{{- toYaml (default (dict) $selector) }}
+{{- end }}
+
+{{/*
+Returns "true" when global.nodeSelector carries every key of the top-level
+nodeSelector with the same value, i.e. sub-charts inherit the same pinning as
+this chart's own pods. Takes the root context.
+Kept as a marker as well: the ai-ops install skill detects a chart with
+global.nodeSelector support (DUPLOAI-4477) by grepping templates/ for this
+define, so do not rename or remove it.
+*/}}
+{{- define "duplo-ai-helpdesk.globalCoversNodeSelector" -}}
+{{- $global := default (dict) .Values.global.nodeSelector }}
+{{- $covered := true }}
+{{- range $key, $value := (default (dict) .Values.nodeSelector) }}
+{{- if or (not (hasKey $global $key)) (ne (toString (get $global $key)) (toString $value)) }}
+{{- $covered = false }}
+{{- end }}
+{{- end }}
+{{- if $covered }}true{{- end }}
 {{- end }}
 
 {{/*
@@ -1110,4 +1215,25 @@ lifecycle:
   preStop:
     exec:
       command: ["/bin/sh", "-c", "sleep {{ int .preStopSleepSeconds }}"]
+{{- end }}
+
+{{/*
+The operator-chosen pairing audience, or "" when the chart should generate one.
+Precedence: secrets.duploCloudPairingAudience, then an explicit collector.product.auth.audience.
+The legacy uniform audience (AiHelpDeskV2-app) and an empty value both count as UNSET: the legacy value
+can still arrive from an install's stored values or from release channel files, and must never become
+the per-deployment secret.
+*/}}
+{{- define "duplo-ai-helpdesk.pairingAudienceExplicit" -}}
+{{- $legacy := "AiHelpDeskV2-app" -}}
+{{- $fromCollector := .Values.collector.product.auth.audience | default "" | toString | trim -}}
+{{- if eq $fromCollector $legacy }}{{ $fromCollector = "" }}{{ end -}}
+{{- .Values.secrets.duploCloudPairingAudience | default $fromCollector -}}
+{{- end }}
+
+{{/*
+Authority for service-to-service token validation (JWKS at {Authority}/.well-known/jwks.json): the control plane base URL without trailing slashes.
+*/}}
+{{- define "duplo-ai-helpdesk.duploCloudAuthority" -}}
+{{- regexReplaceAll "/+$" (.Values.collector.controlPlaneUrl | default "" | toString | trim) "" -}}
 {{- end }}

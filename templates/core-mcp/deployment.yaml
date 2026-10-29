@@ -57,7 +57,7 @@ spec:
             {{- with .Values.coreMcp.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-      {{- $nodeSelector := merge .Values.coreMcp.nodeSelector .Values.nodeSelector }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.coreMcp.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
