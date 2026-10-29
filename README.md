@@ -814,6 +814,22 @@ What to plan for around the move:
   upgrading a large database, and watch the init container's restarts.
 - **arm64-only nodes.** The hardened image is amd64 only. On a cluster with no amd64 nodes the StatefulSet and the dump
   Job stay Pending, and the upgrade fails on Helm's timeout. Set `mongodb.selfHosted.hardened: false` first.
+- **ArgoCD and other client-side renders.** The move needs a cluster lookup, which a client-side render does not do, so
+  the self-hosted server starts empty next to the kept Bitnami volume. Move the data by hand instead, as the paragraph
+  on client-side renders below describes.
+- **A shell on the server.** The hardened server image is bare `mongod`, with no shell and no `mongosh`, so
+  `kubectl exec` into the MongoDB pod finds nothing to run. A runbook that needs `mongosh` or the database tools runs
+  them from the tools image (`mongodb.selfHosted.hardenedImage.toolsTag`, which carries `mongosh`, bash and the tools)
+  in a one-off pod that connects to the `<release>-mongodb-selfhosted` Service. The root credentials are in the Secret
+  of the same name. The image runs as uid 999 and needs `HOME=/tmp`, since its root filesystem is read-only:
+
+  ```shell
+  PW=$(kubectl -n <ns> get secret <release>-mongodb-selfhosted -o jsonpath='{.data.MONGO_INITDB_ROOT_PASSWORD}' | base64 -d)
+  kubectl -n <ns> run mongo-shell --rm -it --restart=Never --env=HOME=/tmp \
+    --image=quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-167d4ac8c9fb \
+    --overrides='{"spec":{"securityContext":{"runAsUser":999,"runAsGroup":999,"runAsNonRoot":true}}}' \
+    --command -- mongosh "mongodb://<rootUser>:$PW@<release>-mongodb-selfhosted:27017/?authSource=admin"
+  ```
 
 If the dump is waiting when the pod starts and its volume already holds data (a second move after a rollback), the
 bootstrap stops with "a newer Bitnami dump is waiting". Delete the StatefulSet's PVC
