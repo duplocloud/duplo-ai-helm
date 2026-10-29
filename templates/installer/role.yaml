@@ -36,6 +36,12 @@ rules:
     resources: ["configmaps"]
     resourceNames: [{{ $selection | quote }}, {{ $status | quote }}]
     verbs: ["get", "patch", "watch"]
+  {{- /* The upgrader's enrollment ConfigMap. A denied get ends only a pass that has no selection, so the image that
+         reads it ships with this grant. */}}
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["helpdesk-enrollment"]
+    verbs: ["get"]
   {{- /* A token for its own ServiceAccount proves the install's identity where the pod has no AWS identity. Where the
          upgrader's helm upgrade creates this Role, the upgrader's own Role has to cover this grant, since the API
          server refuses a Role granting more than its creator holds. */}}
