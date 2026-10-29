@@ -36,8 +36,8 @@ rules:
     resources: ["configmaps"]
     resourceNames: [{{ $selection | quote }}, {{ $status | quote }}]
     verbs: ["get", "patch", "watch"]
-  {{- /* get only. The installer reads the upgrader's enrollment ConfigMap and does not write it. A denied get ends only
-         a pass that has no selection, so the image that reads it ships with this grant. */}}
+  {{- /* The upgrader's enrollment ConfigMap. A denied get ends only a pass that has no selection, so the image that
+         reads it ships with this grant. */}}
   - apiGroups: [""]
     resources: ["configmaps"]
     resourceNames: ["helpdesk-enrollment"]
