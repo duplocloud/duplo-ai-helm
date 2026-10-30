@@ -24,7 +24,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.0.16-d9f51217
+    tag: dev-1.1.7-b540dfb3
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -122,7 +122,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: ce304a419b13514ed854b32df17410557bb78d26-linux-amd64
+    tag: 87ce7fd91bd8bc2388c9f406130b2ae6fdfe20e3-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -190,8 +190,6 @@ secrets:
   clickHouseConnectionString: ''
   langfuseClickHouseConnectionString: ''
   jwtSharedSecret: ''
-  # Pairing audience for intra-portal service communication. Generated and persisted if empty
-  # (duplo-helpdesk-pairing:<namespace>:<32 random chars>). Not applicable with secrets.existingSecret.
   duploCloudPairingAudience: ''
   encryptionMasterKey: ''
   googleClientId: ''
@@ -215,9 +213,6 @@ secrets:
   agentApiAuthToken: ''
   agentApiAuthTokenPrevious: ''
 analytics:
-  # Columns of the audit-api-usage stream the backend never serves, whatever the manifest asks for.
-  # Rendered as Analytics__Streams__audit-api-usage__DeniedColumns__<n> (backend key
-  # Analytics:Streams:audit-api-usage:DeniedColumns). Helm replaces lists wholesale: an override is the full list.
   deniedColumns:
   - Payload
   - AdditionalHeaders
@@ -647,7 +642,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-ce74af6
+    tag: dev-0.1.2-882328b
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 1800
@@ -886,7 +881,7 @@ helpdeskMcp:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: dev-0.1.0-4a30c41
+    tag: dev-0.1.0-2ab9b63
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -994,9 +989,6 @@ collector:
     instance: ''
     auth:
       mode: duplo_jwt
-      # Leave empty: the pairing audience is generated into the Secret (key DuploCloud__PairingAudience) and
-      # delivered to the collector as HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE. The legacy AiHelpDeskV2-app counts as unset.
-      # An explicit non-legacy value is used as the pairing audience (both sides read it from the Secret).
       audience: ''
     features:
     - reporting
