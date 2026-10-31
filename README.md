@@ -576,8 +576,8 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodb.selfHosted.image.toolsTag` | `""` | Tools image for the bootstrap and a `mongodbBackup.image: null` backup; empty means the server image, which carries `mongosh` and the database tools |
 | `mongodb.selfHosted.image.digest` / `toolsDigest` | `""` | Optional digest pins; when set they replace the tags |
 | `mongodb.selfHosted.hardenedImage.repository` | `quay.io/duplocloud/dhi-mongodb` | Mirror of the Docker Hardened Images MongoDB tags, kept apart from the upstream and Bitnami mirrors so the source of a tag is clear from its name |
-| `mongodb.selfHosted.hardenedImage.tag` | `8.0-debian13-0c95df579537` | Hardened MongoDB 8.0 server image (bare `mongod`: no shell, no `mongosh`). The mirror's own tag for the pinned build, which never moves |
-| `mongodb.selfHosted.hardenedImage.toolsTag` | `8.0-debian13-compat-167d4ac8c9fb` | Its compat flavor (`mongosh`, database tools, bash), by the same kind of tag |
+| `mongodb.selfHosted.hardenedImage.tag` | `8.0-debian13-3a691cc255b5` | Hardened MongoDB 8.0 server image (bare `mongod`: no shell, no `mongosh`). The mirror's own tag for the pinned build, which never moves |
+| `mongodb.selfHosted.hardenedImage.toolsTag` | `8.0-debian13-compat-30a3580702a7` | Its compat flavor (`mongosh`, database tools, bash), by the same kind of tag |
 | `mongodb.selfHosted.hardenedImage.digest` / `toolsDigest` | the 8.0.34 builds | Digest pins for the two images. A digest replaces its tag when both are set |
 | `mongodb.selfHosted.extraArgs` | `[]` | Extra `mongod` arguments |
 | `clickhouse.enabled` | `false` | Deploy the shared ClickHouse instance. **Required** (along with `clickhouse.auth.password`) when Audit Logs is used, and always when `langfuse-stack.enabled=true` — Langfuse stores its traces in this same instance rather than bundling its own (enforced at render time) |

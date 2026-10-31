@@ -221,7 +221,7 @@ jobs:
             --set mongodb.auth.rootPassword=ci-placeholder-password \
             --show-only templates/mongodb/statefulset.yaml \
             > /tmp/selfhosted-mongodb-hardened.yaml
-          for s in 'image: "quay.io/duplocloud/dhi-mongodb@sha256:0c95df57953768769685395fd0caacdf222ac8840587e2a4a13f46cc27946b2c"' 'image: "quay.io/duplocloud/dhi-mongodb@sha256:167d4ac8c9fb81671f8d209fab66af103fbf94302ca7106f373fab0482a14e19"' 'key: kubernetes.io/arch' '- amd64' 'name: bootstrap' 'tcpSocket:'; do
+          for s in 'image: "quay.io/duplocloud/dhi-mongodb@sha256:3a691cc255b5ce8c4feef950d544b50369b4f553a6fbf0e8e1caec1c241b14ba"' 'image: "quay.io/duplocloud/dhi-mongodb@sha256:30a3580702a7ddeea375a72298bd993e520979de2290f3067a056f4f6279290f"' 'key: kubernetes.io/arch' '- amd64' 'name: bootstrap' 'tcpSocket:'; do
             grep -q -- "$s" /tmp/selfhosted-mongodb-hardened.yaml || { echo "::error::hardened self-hosted mongodb render lacks: $s"; exit 1; }
           done
 

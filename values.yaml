@@ -252,10 +252,10 @@ mongodb:
       # The mirror tags each build <tag>-<first 12 hex of its digest>, and those tags never move, so a pinned build
       # stays in Quay after the floating tag moves on. The digest decides what is pulled; the tag names the same build,
       # and the scheduled scan reads it.
-      tag: 8.0-debian13-0c95df579537
-      toolsTag: 8.0-debian13-compat-167d4ac8c9fb
-      digest: sha256:0c95df57953768769685395fd0caacdf222ac8840587e2a4a13f46cc27946b2c
-      toolsDigest: sha256:167d4ac8c9fb81671f8d209fab66af103fbf94302ca7106f373fab0482a14e19
+      tag: 8.0-debian13-3a691cc255b5
+      toolsTag: 8.0-debian13-compat-30a3580702a7
+      digest: sha256:3a691cc255b5ce8c4feef950d544b50369b4f553a6fbf0e8e1caec1c241b14ba
+      toolsDigest: sha256:30a3580702a7ddeea375a72298bd993e520979de2290f3067a056f4f6279290f
     extraArgs: []
     resources:
       requests:
