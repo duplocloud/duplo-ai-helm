@@ -45,7 +45,7 @@ spec:
         runAsGroup: 999
         seccompProfile:
           type: RuntimeDefault
-      {{- $nodeSelector := merge (deepCopy .Values.mongodbBackup.nodeSelector) .Values.nodeSelector }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.mongodbBackup.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
