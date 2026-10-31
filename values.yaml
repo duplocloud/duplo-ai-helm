@@ -30,7 +30,7 @@ backend:
     enabled: true
     image:
       repository: mongo
-      tag: 8.3.4
+      tag: 8.3.13
       pullPolicy: IfNotPresent
     maxAttempts: 30
     retryDelaySeconds: 10
@@ -745,7 +745,7 @@ duploAgent:
     enabled: true
     image:
       repository: docker
-      tag: 27-dind
+      tag: 29.9.2-dind
       pullPolicy: IfNotPresent
     resources:
       requests:

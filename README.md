@@ -693,7 +693,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Tenant ID (customer's Entra tenant) |
 | `duploAgent.dind.enabled` | `true` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run`. Works with `duploAgent.networkEgress.enabled=true`, but the allowlist does not bound docker (see [Network egress allowlist](#network-egress-allowlist)) |
-| `duploAgent.dind.image.tag` | `27-dind` | DinD daemon image tag |
+| `duploAgent.dind.image.tag` | `29.9.2-dind` | DinD daemon image tag |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
 | `duploAgent.networkEgress.enabled` | `true` | Bound where the agent's shell commands may connect (see [Network egress allowlist](#network-egress-allowlist)). `false` renders `CCA_SANDBOX_NETWORK=0`, since the agent reads an unset variable as on. No pod-spec change and no Kubernetes floor; needs an agent image carrying `socat` and the native filesystem sandbox |
