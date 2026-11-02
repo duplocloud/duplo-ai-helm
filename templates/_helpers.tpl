@@ -326,11 +326,13 @@ The configured Bedrock subscription image when it is an official AWS CLI image, 
 Amazon Linux. The job's script runs on the Debian 13 busybox copied in from busyboxImage, which cannot load its libc
 there ("GLIBC_2.38 not found"), so the hook fails and takes the install or upgrade with it (DUPLOAI-4786). Charts
 before 0.2.25 defaulted to amazon/aws-cli:latest, and a release whose stored values carry every old default still
-pins it, so the chart treats such an image as unset rather than failing on it.
+pins it, so the chart treats such an image as unset rather than failing on it. The official image is amazon/aws-cli
+on Docker Hub and aws-cli/aws-cli on ECR Public; the match ignores the registry and case, so mirrors are caught too.
 */}}
 {{- define "duplo-ai-helpdesk.bedrockSubscription.ignoredImage" -}}
 {{- $image := .Values.bedrockSubscription.image -}}
-{{- if has (toString $image.repository) (list "amazon/aws-cli" "docker.io/amazon/aws-cli" "public.ecr.aws/aws-cli/aws-cli") -}}
+{{- $repo := lower (toString $image.repository) -}}
+{{- if or (eq $repo "amazon/aws-cli") (hasSuffix "/amazon/aws-cli" $repo) (hasSuffix "/aws-cli/aws-cli" $repo) -}}
 {{- include "duplo-ai-helpdesk.imageRef" $image -}}
 {{- end -}}
 {{- end }}
