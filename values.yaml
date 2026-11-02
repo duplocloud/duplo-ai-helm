@@ -968,6 +968,19 @@ collector:
     resources: {}
   replicaCount: 1
   controlPlaneUrl: https://controlplane.prod-apps.duplocloud.net/
+  # Credentials the collector presents to the control plane token exchange (bootstrap `collector.auth`).
+  # Off by default: no block is rendered, and the collector sends one cloud credential, as before.
+  auth:
+    enabled: false
+    # The environment's license, read from the release Secret key Licensing__Token (the helpdesk backend's license).
+    license:
+      enabled: true
+      # env:  injected as COLLECTOR_LICENSE_TOKEN and read once at startup, so rotating it needs a restart.
+      # file: mounted from the same Secret key and read again on every exchange, so rotating it needs no restart.
+      source: env
+    # The collector's own cloud identity (IRSA), sent beside the license as optional context.
+    cloud:
+      enabled: true
   product:
     name: AiHelpdeskV2
     instance: ''

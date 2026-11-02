@@ -19,6 +19,9 @@
 {{- /* lookup returns an empty map under helm template and when the Secret does not exist yet: skip then. */}}
 {{- if .Values.secrets.existingSecret }}
   {{- $existing := lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret }}
+  {{- if and $existing .Values.collector.enabled .Values.collector.auth.enabled .Values.collector.auth.license.enabled (not (hasKey ($existing.data | default dict) "Licensing__Token")) }}
+    {{- fail (printf "secrets.existingSecret %q has no Licensing__Token key, which collector.auth.license reads the license from." .Values.secrets.existingSecret) }}
+  {{- end }}
   {{- if and $existing (not (hasKey ($existing.data | default dict) "DuploCloud__PairingAudience")) }}
     {{- fail (printf "secrets.existingSecret %q has no DuploCloud__PairingAudience key. Add it (format duplo-helpdesk-pairing:<namespace>:<32 random characters>); the backend and the collector both read it from this Secret." .Values.secrets.existingSecret) }}
   {{- end }}

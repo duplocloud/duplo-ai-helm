@@ -11,6 +11,22 @@ data:
   bootstrap.yaml: |
     collector:
       controlPlaneUrl: {{ .Values.collector.controlPlaneUrl | quote }}
+      {{- if .Values.collector.auth.enabled }}
+      auth:
+        credentials:
+          {{- if .Values.collector.auth.license.enabled }}
+          - type: license
+            {{- if eq .Values.collector.auth.license.source "file" }}
+            tokenFile: {{ include "duplo-ai-helpdesk.collector.licenseTokenFile" . | quote }}
+            {{- else }}
+            token: {{ "{{env.COLLECTOR_LICENSE_TOKEN}}" | quote }}
+            {{- end }}
+          {{- end }}
+          {{- if .Values.collector.auth.cloud.enabled }}
+          - type: cloud
+            mode: auto
+          {{- end }}
+      {{- end }}
     products:
       - product: {{ .Values.collector.product.name | quote }}
         instance: {{ .Values.collector.product.instance | quote }}
