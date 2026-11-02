@@ -392,7 +392,7 @@ Fail at render time instead. */}}
 {{- if kindIs "map" $credential }}
 {{- $token := get $credential "token" }}
 {{- if and $token (not (contains "{{env." (toString $token))) }}
-{{- fail (printf "collector.auth.credentials[%d].token is a literal value and would be rendered in plaintext into the collector ConfigMap. Use an environment placeholder such as \"{{env.COLLECTOR_LICENSE_TOKEN}}\" (supplied through collector.extraEnv) or use tokenFile with a mounted Secret." $index) }}
+{{- fail (printf "collector.auth.credentials[%d].token is a literal value and would be rendered in plaintext into the collector ConfigMap. Use tokenFile pointing at a file in a mounted Secret (collector.extraVolumes and collector.extraVolumeMounts). If you must use an environment placeholder such as \"{{env.COLLECTOR_LICENSE_TOKEN}}\", set that variable with valueFrom.secretKeyRef, never a plain value." $index) }}
 {{- end }}
 {{- end }}
 {{- end }}
