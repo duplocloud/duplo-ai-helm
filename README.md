@@ -125,6 +125,22 @@ the Sessions page return 500. After upgrading:
   own `secrets.existingSecret` is still passed to the backend but no longer turns search on. Nothing
   at render time can warn about that case, so check your Secret if you relied on it.
 
+**An Amazon Linux AWS CLI image for the Bedrock job is ignored (DUPLOAI-4786).** Since 0.2.25 the
+Bedrock subscription hook runs on the shell-less hardened AWS CLI, with a Debian 13 busybox copied in
+to run its script. That busybox cannot start in the official AWS CLI images, which are Amazon Linux,
+so an upgrade whose values still set `bedrockSubscription.image` to the old default `amazon/aws-cli:latest`
+failed with `job ...-bedrock-subscription failed: BackoffLimitExceeded`. Values carry that pin when, for
+example, they were copied from a full `values.yaml` or from `helm get values --all`. The chart now runs the job on its own
+default whenever `bedrockSubscription.image.repository` is `amazon/aws-cli`, `docker.io/amazon/aws-cli` or
+`public.ecr.aws/aws-cli/aws-cli`, and prints a warning after the upgrade. To clear the warning:
+
+- Values file: delete the `bedrockSubscription.image` block.
+- Values Helm has stored (upgrades with `--reset-then-reuse-values`, Helm 3.14 or later): upgrade once
+  with `--set bedrockSubscription.image=null`, which removes the stored key.
+
+Any other image you set there must be able to run that Debian 13 busybox, for example a mirror of
+`quay.io/duplocloud/dhi-awscli`.
+
 ---
 
 ## Cloud-Specific Configuration
@@ -689,7 +705,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `collector.serviceAccount.create` | `true` | Create dedicated ServiceAccount for collector |
 | `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
 | `bedrockSubscription.enabled` | `true` | Pre/post install and upgrade hook Job that accepts the Bedrock model agreements |
-| `bedrockSubscription.image.repository` | `quay.io/duplocloud/dhi-awscli` | Hardened AWS CLI v2 (Docker Hardened Images `awscli:2-debian13`, multi-arch, mirrored to Quay under a `dhi-` name, so the source of a tag is clear from its name). The image has no shell; the job's script runs on busybox copied in from `busyboxImage` |
+| `bedrockSubscription.image.repository` | `quay.io/duplocloud/dhi-awscli` | Hardened AWS CLI v2 (Docker Hardened Images `awscli:2-debian13`, multi-arch, mirrored to Quay under a `dhi-` name, so the source of a tag is clear from its name). The image has no shell; the job's script runs on busybox copied in from `busyboxImage`. An Amazon Linux AWS CLI image, such as the pre-0.2.25 default `amazon/aws-cli`, is ignored; see [Upgrade notes](#upgrade-notes) |
 | `bedrockSubscription.image.tag` / `digest` | `2-debian13` / `""` | AWS CLI image tag, or a digest pin that replaces it |
 | `frontend.customConfig.enabled` | `false` | Serve custom UI branding config at `/custom-config/config.json` |
 | `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |

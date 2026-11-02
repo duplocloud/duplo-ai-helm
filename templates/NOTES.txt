@@ -61,6 +61,16 @@
    sub-chart(s) above, or their pods will stay Pending on tainted nodes. The chart defaults keep these in sync via a YAML anchor
    (`&hdTolerations`); this warning means an override has diverged from the global list.
 {{- end }}
+{{- if .Values.bedrockSubscription.enabled }}
+{{- with include "duplo-ai-helpdesk.bedrockSubscription.ignoredImage" . }}
+
+WARNING: bedrockSubscription.image is set to {{ . }}, an Amazon Linux AWS CLI image
+(amazon/aws-cli:latest was the default before chart 0.2.25). The Bedrock subscription job's script
+runs on a Debian 13 busybox shell that cannot start in that image, so the chart runs the job on
+{{ include "duplo-ai-helpdesk.bedrockSubscription.image" $ }} instead. Remove bedrockSubscription.image from
+your values to clear this warning; the README's upgrade notes show how for values Helm has stored.
+{{- end }}
+{{- end }}
 {{- $egressOn := .Values.duploAgent.networkEgress.enabled }}
 {{- range .Values.duploAgent.extraEnv }}
 {{- if eq (toString .name) "CCA_SANDBOX_NETWORK" }}
