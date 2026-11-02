@@ -384,18 +384,8 @@ Fail at render time instead. */}}
 {{- end }}
 {{- end }}
 {{- if .Values.collector.enabled }}
-{{- if .Values.collector.auth.enabled }}
-{{- if not (or .Values.collector.auth.license.enabled .Values.collector.auth.cloud.enabled) }}
-{{- fail "collector.auth.enabled=true needs at least one credential. Enable collector.auth.license.enabled or collector.auth.cloud.enabled, or set collector.auth.enabled=false." }}
-{{- end }}
-{{- if .Values.collector.auth.license.enabled }}
-{{- if not (has .Values.collector.auth.license.source (list "env" "file")) }}
-{{- fail (printf "collector.auth.license.source must be \"env\" or \"file\", got %q." (toString .Values.collector.auth.license.source)) }}
-{{- end }}
-{{- if and (empty .Values.secrets.existingSecret) (empty .Values.secrets.licensingToken) }}
-{{- fail "collector.auth.license.enabled=true reads the license from secrets.licensingToken, which is empty. Set it, or use secrets.existingSecret with a Licensing__Token key." }}
-{{- end }}
-{{- end }}
+{{- if and .Values.collector.auth.enabled (empty .Values.collector.auth.credentials) }}
+{{- fail "collector.auth.enabled=true needs collector.auth.credentials, at least one entry (type license or cloud). Add one, or set collector.auth.enabled=false." }}
 {{- end }}
 {{- if empty .Values.collector.product.instance }}
 {{- fail "collector.product.instance is required when collector.enabled=true. Set a unique operator-provided value per cloud environment and cloud identity." }}
@@ -849,11 +839,6 @@ ServiceAccount name for the Bedrock subscription Job
 {{/*
 ServiceAccount name for the collector
 */}}
-{{/* Where the license Secret key is mounted when collector.auth.license.source is "file". */}}
-{{- define "duplo-ai-helpdesk.collector.licenseTokenFile" -}}
-/var/run/secrets/duplo/license/token
-{{- end }}
-
 {{- define "duplo-ai-helpdesk.collector.serviceAccountName" -}}
 {{- if .Values.collector.serviceAccount.create }}
 {{- default (printf "%s-collector" (include "duplo-ai-helpdesk.fullname" .)) .Values.collector.serviceAccount.name }}

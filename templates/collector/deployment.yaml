@@ -40,13 +40,8 @@ spec:
             items:
               - key: bootstrap.yaml
                 path: bootstrap.yaml
-        {{- if and .Values.collector.auth.enabled .Values.collector.auth.license.enabled (eq .Values.collector.auth.license.source "file") }}
-        - name: license-token
-          secret:
-            secretName: {{ include "duplo-ai-helpdesk.secretName" . }}
-            items:
-              - key: Licensing__Token
-                path: token
+        {{- with .Values.collector.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       initContainers:
         {{- if .Values.collector.initContainer.enabled }}
@@ -109,13 +104,6 @@ spec:
                 secretKeyRef:
                   name: {{ include "duplo-ai-helpdesk.secretName" . }}
                   key: DuploCloud__PairingAudience
-            {{- if and .Values.collector.auth.enabled .Values.collector.auth.license.enabled (eq .Values.collector.auth.license.source "env") }}
-            - name: COLLECTOR_LICENSE_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "duplo-ai-helpdesk.secretName" . }}
-                  key: Licensing__Token
-            {{- end }}
             - name: COLLECTOR_BOOTSTRAP_CONFIG_PATH
               value: /mnt/bootstrap-config/bootstrap.yaml
             - name: DOCKER_IMAGE
@@ -129,10 +117,8 @@ spec:
             - name: bootstrap-config
               readOnly: true
               mountPath: /mnt/bootstrap-config/
-            {{- if and .Values.collector.auth.enabled .Values.collector.auth.license.enabled (eq .Values.collector.auth.license.source "file") }}
-            - name: license-token
-              readOnly: true
-              mountPath: /var/run/secrets/duplo/license
+            {{- with .Values.collector.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
             {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.collector.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}

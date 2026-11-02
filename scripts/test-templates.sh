@@ -479,20 +479,13 @@ fi
 
 echo "collector credentials"
 
-# cred_cm <name> [extra --set args...] — the collector bootstrap ConfigMap with collector.auth settings
-cred_cm() {
-  local name="$1"; shift
-  render "$name" templates/collector/configmap.yaml "${COLLECTOR_ARGS[@]}" "$@"
-}
-# cred_dep <name> [extra --set args...] — the collector Deployment with collector.auth settings
-cred_dep() {
-  local name="$1"; shift
-  render "$name" templates/collector/deployment.yaml "${COLLECTOR_ARGS[@]}" "$@"
-}
+# cred_cm / cred_dep <name> [extra helm args...] — the collector bootstrap ConfigMap / Deployment
+cred_cm() { local name="$1"; shift; render "$name" templates/collector/configmap.yaml "${COLLECTOR_ARGS[@]}" "$@"; }
+cred_dep() { local name="$1"; shift; render "$name" templates/collector/deployment.yaml "${COLLECTOR_ARGS[@]}" "$@"; }
 # assert_has / assert_lacks <label> <name> <fixed string> — the rendered file does / does not contain it
 assert_has() { if grep -Fq -- "$3" "$RENDER_DIR/$2.yaml"; then pass "$1"; else fail "$1" "missing: $3"; fi; }
 assert_lacks() { if grep -Fq -- "$3" "$RENDER_DIR/$2.yaml"; then fail "$1" "unexpected: $3"; else pass "$1"; fi; }
-# assert_render_fails <label> <expected message fragment> [extra --set args...]
+# assert_render_fails <label> <expected message fragment> [extra helm args...]
 assert_render_fails() {
   local label="$1" fragment="$2" output
   shift 2
@@ -505,47 +498,62 @@ assert_render_fails() {
   fi
 }
 
+# Credentials are declared the way the bootstrap config does, so they go in through a values file.
+CRED_VALUES="$RENDER_DIR/credentials-values.yaml"
+cat > "$CRED_VALUES" <<'YAML'
+collector:
+  auth:
+    enabled: true
+    credentials:
+      - type: license
+        token: "{{env.COLLECTOR_LICENSE_TOKEN}}"
+      - type: cloud
+        mode: auto
+YAML
+FILE_VALUES="$RENDER_DIR/credentials-file-values.yaml"
+cat > "$FILE_VALUES" <<'YAML'
+collector:
+  auth:
+    enabled: true
+    credentials:
+      - type: license
+        tokenFile: /var/run/secrets/duplo/license/token
+  extraVolumes:
+    - name: license-token
+      secret:
+        secretName: my-license
+  extraVolumeMounts:
+    - name: license-token
+      mountPath: /var/run/secrets/duplo/license
+      readOnly: true
+YAML
+
 cred_cm cred-default
 assert_lacks "collector.auth is off by default: the bootstrap has no credentials block" cred-default 'credentials:'
 cred_dep cred-default-dep
-assert_lacks "by default the collector gets no license env var" cred-default-dep 'COLLECTOR_LICENSE_TOKEN'
-assert_lacks "by default the collector mounts no license file" cred-default-dep 'license-token'
+assert_lacks "by default the collector deployment mounts no extra volume" cred-default-dep 'license-token'
 
-cred_cm cred-env --set collector.auth.enabled=true
-assert_has "env source renders a license credential from the env template" cred-env 'token: "{{env.COLLECTOR_LICENSE_TOKEN}}"'
-assert_has "the license credential is followed by a cloud credential in auto mode" cred-env 'mode: auto'
-assert_lacks "env source renders no tokenFile" cred-env 'tokenFile'
-cred_dep cred-env-dep --set collector.auth.enabled=true
-if tr -d ' \n' < "$RENDER_DIR/cred-env-dep.yaml" | grep -Fq 'name:COLLECTOR_LICENSE_TOKENvalueFrom:secretKeyRef:name:ci-placeholder-secretkey:Licensing__Token'; then
-  pass "env source reads COLLECTOR_LICENSE_TOKEN from the Secret's Licensing__Token key"
-else
-  fail "env source reads COLLECTOR_LICENSE_TOKEN from the Secret's Licensing__Token key"
-fi
-assert_lacks "env source mounts no license file" cred-env-dep 'license-token'
+cred_cm cred-off -f "$CRED_VALUES" --set collector.auth.enabled=false
+assert_lacks "credentials listed but enabled=false renders no block" cred-off 'credentials:'
 
-cred_cm cred-file --set collector.auth.enabled=true --set collector.auth.license.source=file
-assert_has "file source renders a tokenFile at the mount path" cred-file 'tokenFile: "/var/run/secrets/duplo/license/token"'
-assert_lacks "file source renders no inline token" cred-file 'COLLECTOR_LICENSE_TOKEN'
-cred_dep cred-file-dep --set collector.auth.enabled=true --set collector.auth.license.source=file
-assert_has "file source mounts the license Secret key as a read-only volume" cred-file-dep 'mountPath: /var/run/secrets/duplo/license'
-assert_has "file source projects Licensing__Token to the file named token" cred-file-dep 'path: token'
-assert_lacks "file source sets no license env var" cred-file-dep 'COLLECTOR_LICENSE_TOKEN'
+cred_cm cred-env -f "$CRED_VALUES"
+# toYaml single-quotes the value and sorts keys; both are plain YAML the collector reads the same way.
+assert_has "credentials render as declared: the license entry" cred-env "token: '{{env.COLLECTOR_LICENSE_TOKEN}}'"
 
-cred_cm cred-cloud-only --set collector.auth.enabled=true --set collector.auth.license.enabled=false
-assert_has "license can be left out: the block holds only the cloud credential" cred-cloud-only 'type: cloud'
-assert_lacks "license left out renders no license credential" cred-cloud-only 'type: license'
-cred_dep cred-cloud-only-dep --set collector.auth.enabled=true --set collector.auth.license.enabled=false
-assert_lacks "license left out wires no license env var" cred-cloud-only-dep 'COLLECTOR_LICENSE_TOKEN'
+assert_has "credentials render as declared: the cloud entry" cred-env 'mode: auto'
+cred_dep cred-env-dep -f "$CRED_VALUES" --set 'collector.extraEnv[0].name=COLLECTOR_LICENSE_TOKEN' --set 'collector.extraEnv[0].value=x'
+assert_has "the token env var is supplied through extraEnv" cred-env-dep 'name: COLLECTOR_LICENSE_TOKEN'
 
-assert_render_fails "auth enabled with no credential enabled is refused" \
-  'needs at least one credential' \
-  --set collector.auth.enabled=true --set collector.auth.license.enabled=false --set collector.auth.cloud.enabled=false
-assert_render_fails "an unknown license source is refused" \
-  'must be "env" or "file"' \
-  --set collector.auth.enabled=true --set collector.auth.license.source=vault
-assert_render_fails "license credential with no license configured is refused" \
-  'secrets.licensingToken, which is empty' \
-  --set collector.auth.enabled=true --set secrets.existingSecret= --set secrets.licensingToken= --set mongodb.auth.rootPassword=ci
+cred_cm cred-file -f "$FILE_VALUES"
+assert_has "a tokenFile credential renders as declared" cred-file 'tokenFile: /var/run/secrets/duplo/license/token'
+assert_lacks "a file-only list renders no cloud entry" cred-file 'type: cloud'
+cred_dep cred-file-dep -f "$FILE_VALUES"
+assert_has "extraVolumes reaches the collector pod" cred-file-dep 'secretName: my-license'
+assert_has "extraVolumeMounts reaches the collector container" cred-file-dep 'mountPath: /var/run/secrets/duplo/license'
+
+assert_render_fails "auth enabled with no credentials is refused" \
+  'needs collector.auth.credentials' \
+  --set collector.auth.enabled=true
 
 echo "deny list and authority"
 
