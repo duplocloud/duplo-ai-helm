@@ -817,6 +817,11 @@ What to plan for around the move:
 - **ArgoCD and other client-side renders.** The move needs a cluster lookup, which a client-side render does not do, so
   the self-hosted server starts empty next to the kept Bitnami volume. Move the data by hand instead, as the paragraph
   on client-side renders below describes.
+- **The backup volume.** The dump Job mounts the backup PVC, which is ReadWriteOnce by default
+  (`mongodbBackup.storage.accessModes`). A backup pod or any other pod still holding it on another node leaves the Job
+  Pending, and the upgrade fails on Helm's timeout. Nothing is applied by then, so a rerun once the volume is free is
+  clean. Keep the move clear of `mongodbBackup.schedule`, and check that `kubectl describe pvc` lists no pod under
+  `Used By` before starting.
 - **A shell on the server.** The hardened server image is bare `mongod`, with no shell and no `mongosh`, so
   `kubectl exec` into the MongoDB pod finds nothing to run. A runbook that needs `mongosh` or the database tools runs
   them from the tools image (`mongodb.selfHosted.hardenedImage.toolsTag`, which carries `mongosh`, bash and the tools)

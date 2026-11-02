@@ -456,6 +456,18 @@ jobs:
             | tee /tmp/fcv-bitnami.txt
           echo "- $(cat /tmp/fcv-bitnami.txt)" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: The move is refused while its dump volume does not exist
+        run: |
+          set -euo pipefail
+          # The hook Job mounts the dump PVC before the upgrade creates anything, so a claim that is not there yet would
+          # leave the Job Pending until Helm's timeout. The guard has to name it at render time instead.
+          if helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml --dry-run=server \
+              --set mongodbBackup.storage.existingClaim=not-created-yet > /tmp/missing-claim.txt 2>&1; then
+            echo "::error::the move rendered against a dump volume that does not exist"; exit 1
+          fi
+          grep -q 'backup volume not-created-yet' /tmp/missing-claim.txt || { cat /tmp/missing-claim.txt; exit 1; }
+          echo "- the move is refused at render time while its dump volume does not exist" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upgrade to the chart defaults, which move the data to the hardened self-hosted StatefulSet
         run: |
           set -euo pipefail

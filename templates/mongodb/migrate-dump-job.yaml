@@ -1,7 +1,8 @@
 {{- include "duplo-ai-helpdesk.mongodb.validate" . }}
 {{- if include "duplo-ai-helpdesk.mongodb.migrateFromBitnami" . }}
-{{- if not .Values.mongodbBackup.enabled }}
-{{- fail "This upgrade moves the Bitnami MongoDB to the self-hosted provider, and the move dumps through the backup volume, which mongodbBackup.enabled=false leaves out. The volume is created with the release's other objects, after this upgrade's pre-upgrade hook, so first run an upgrade that stays on Bitnami (mongodb.enabled=true, mongodb.selfHosted.enabled=false) with mongodbBackup.enabled=true, then this one. Or set mongodb.selfHosted.migrateFromBitnami=false and move the data by hand (docs/mongodb-hardened-base.md)." }}
+{{- $dumpClaim := include "duplo-ai-helpdesk.mongodb.dumpClaim" . }}
+{{- if not (and .Values.mongodbBackup.enabled (lookup "v1" "PersistentVolumeClaim" .Release.Namespace $dumpClaim)) }}
+{{- fail (printf "This upgrade moves the Bitnami MongoDB to the self-hosted provider, and the move dumps through the backup volume %s, which has to exist with mongodbBackup.enabled=true before this upgrade starts. The chart creates it with the release's other objects, after this upgrade's pre-upgrade hook, so first run an upgrade that stays on Bitnami (mongodb.enabled=true, mongodb.selfHosted.enabled=false) with mongodbBackup.enabled=true, then this one. Create a claim named in mongodbBackup.storage.existingClaim yourself. Or set mongodb.selfHosted.migrateFromBitnami=false and move the data by hand (docs/mongodb-hardened-base.md)." $dumpClaim) }}
 {{- end }}
 {{- if .Values.mongodb.persistence.existingClaim }}
 {{- fail "This upgrade moves the Bitnami MongoDB to the self-hosted provider, and mongodb.persistence.existingClaim is set, so the self-hosted server would start on the Bitnami volume. Point existingClaim at a new, empty volume (or unset it), or set mongodb.selfHosted.migrateFromBitnami=false and move the data by hand (docs/mongodb-hardened-base.md)." }}
