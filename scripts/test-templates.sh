@@ -555,6 +555,24 @@ assert_render_fails "auth enabled with no credentials is refused" \
   'needs collector.auth.credentials' \
   --set collector.auth.enabled=true
 
+assert_render_fails "a literal collector token is refused" \
+  'collector.auth.credentials[0].token is a literal value' \
+  --set collector.auth.enabled=true \
+  --set 'collector.auth.credentials[0].type=license' \
+  --set 'collector.auth.credentials[0].token=abc123'
+assert_render_fails "the literal token check names the offending entry index" \
+  'collector.auth.credentials[1].token' \
+  --set collector.auth.enabled=true \
+  --set 'collector.auth.credentials[0].type=cloud' \
+  --set 'collector.auth.credentials[1].type=license' \
+  --set 'collector.auth.credentials[1].token=abc123'
+# An env placeholder, a tokenFile and a cloud entry already render in the cases above; this
+# pins the guard itself against refusing them.
+cred_cm cred-env-guard -f "$CRED_VALUES"
+assert_has "the literal token check lets an env placeholder and a cloud entry through" cred-env-guard 'type: cloud'
+cred_cm cred-file-guard -f "$FILE_VALUES"
+assert_has "the literal token check lets a tokenFile through" cred-file-guard 'tokenFile:'
+
 echo "deny list and authority"
 
 render cfg-default templates/configmap.yaml

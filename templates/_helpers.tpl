@@ -387,6 +387,16 @@ Fail at render time instead. */}}
 {{- if and .Values.collector.auth.enabled (empty .Values.collector.auth.credentials) }}
 {{- fail "collector.auth.enabled=true needs collector.auth.credentials, at least one entry (type license or cloud). Add one, or set collector.auth.enabled=false." }}
 {{- end }}
+{{- if .Values.collector.auth.enabled }}
+{{- range $index, $credential := .Values.collector.auth.credentials }}
+{{- if kindIs "map" $credential }}
+{{- $token := get $credential "token" }}
+{{- if and $token (not (contains "{{env." (toString $token))) }}
+{{- fail (printf "collector.auth.credentials[%d].token is a literal value and would be rendered in plaintext into the collector ConfigMap. Use an environment placeholder such as \"{{env.COLLECTOR_LICENSE_TOKEN}}\" (supplied through collector.extraEnv) or use tokenFile with a mounted Secret." $index) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if empty .Values.collector.product.instance }}
 {{- fail "collector.product.instance is required when collector.enabled=true. Set a unique operator-provided value per cloud environment and cloud identity." }}
 {{- end }}

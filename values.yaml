@@ -898,8 +898,6 @@ helpdeskMcp:
     initialDelaySeconds: 30
     periodSeconds: 10
   extraEnv: []
-  extraVolumes: []
-  extraVolumeMounts: []
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
@@ -1004,6 +1002,8 @@ collector:
       cpu: 500m
       memory: 512Mi
   extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
