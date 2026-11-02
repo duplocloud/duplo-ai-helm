@@ -759,6 +759,79 @@ assert_contains "Bedrock script runs on the copied busybox shell" "- /shell/busy
 assert_count "Bedrock containers are nonroot with nothing to escalate" "allowPrivilegeEscalation: false" 2 bedrock-default
 assert_contains "Bedrock job keeps the completion message" 'echo "Bedrock subscription setup complete."' bedrock-default
 
+# Charts before 0.2.25 defaulted bedrockSubscription.image to amazon/aws-cli:latest, and a release whose stored values
+# carry every old default still pins it. That image is Amazon Linux, where the copied Debian 13 busybox cannot load its
+# libc, so the hook failed every upgrade (DUPLOAI-4786). The chart now ignores an Amazon Linux AWS CLI image.
+render bedrock-legacy "$BEDROCK_JOB" \
+  --set bedrockSubscription.image.repository=amazon/aws-cli --set bedrockSubscription.image.tag=latest
+assert_images "a leftover amazon/aws-cli:latest runs on the hardened AWS CLI instead" \
+  "$AWSCLI_IMAGE_DEFAULT,$BUSYBOX_IMAGE_DEFAULT" bedrock-legacy
+
+render bedrock-legacy-ecr "$BEDROCK_JOB" \
+  --set bedrockSubscription.image.repository=public.ecr.aws/aws-cli/aws-cli --set bedrockSubscription.image.tag=2.15.0 \
+  --set bedrockSubscription.image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
+assert_images "the ECR Public AWS CLI, even digest-pinned, runs on the hardened AWS CLI instead" \
+  "$AWSCLI_IMAGE_DEFAULT,$BUSYBOX_IMAGE_DEFAULT" bedrock-legacy-ecr
+
+# The match is on the image name, not the registry, so a mirror of the official image is caught too.
+render bedrock-legacy-mirror "$BEDROCK_JOB" --set bedrockSubscription.image.repository=registry.example.test/Amazon/aws-cli
+assert_images "a mirrored amazon/aws-cli, whatever its registry or case, runs on the hardened AWS CLI instead" \
+  "$AWSCLI_IMAGE_DEFAULT,$BUSYBOX_IMAGE_DEFAULT" bedrock-legacy-mirror
+
+render bedrock-mirror "$BEDROCK_JOB" --set bedrockSubscription.image.repository=registry.example.test/mirror/dhi-awscli
+assert_images "a mirrored hardened AWS CLI is still honoured" \
+  "$BUSYBOX_IMAGE_DEFAULT,registry.example.test/mirror/dhi-awscli:2-debian13" bedrock-mirror
+
+render bedrock-custom "$BEDROCK_JOB" --set bedrockSubscription.image.repository=example.test/tools/aws-cli --set bedrockSubscription.image.tag=1.0
+assert_images "an AWS CLI image under another name is still honoured" \
+  "example.test/tools/aws-cli:1.0,$BUSYBOX_IMAGE_DEFAULT" bedrock-custom
+
+# The helper repeats the chart default because a template cannot read the chart's own values.yaml; this is the check
+# that keeps the two the same.
+if [ "$(unique_images bedrock-default)" = "$(unique_images bedrock-legacy)" ]; then
+  pass "the image substituted for amazon/aws-cli is the chart default"
+else
+  fail "the image substituted for amazon/aws-cli is the chart default" \
+    "default render: $(unique_images bedrock-default)" "legacy render:  $(unique_images bedrock-legacy)"
+fi
+
+# render_notes <name> [extra helm --set args...] writes templates/NOTES.txt, rendered with those values, to
+# $RENDER_DIR/<name>.yaml. helm template never prints NOTES and `helm install --dry-run` needs a cluster, so this renders
+# it through tpl in a throwaway copy of the chart.
+render_notes() {
+  local name="$1" chart="$RENDER_DIR/notes-chart"
+  shift
+  if [ ! -d "$chart" ]; then
+    mkdir "$chart"
+    cp -R "$CHART_DIR/Chart.yaml" "$CHART_DIR/values.yaml" "$CHART_DIR/templates" "$CHART_DIR/charts" "$chart/"
+    cp "$CHART_DIR/templates/NOTES.txt" "$chart/notes.txt"
+    cat > "$chart/templates/zz-notes.yaml" <<'EOF'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notes
+data:
+  notes: |
+    {{- tpl (.Files.Get "notes.txt") . | nindent 4 }}
+EOF
+  fi
+  helm template test "$chart" "${BASE_ARGS[@]}" --show-only templates/zz-notes.yaml "$@" > "$RENDER_DIR/$name.yaml"
+}
+
+render_notes notes-default
+assert_contains "NOTES render through the test copy" "1. Get the application status:" notes-default
+assert_count "NOTES carry no AWS CLI image warning by default" "bedrockSubscription.image is set to" 0 notes-default
+
+render_notes notes-legacy \
+  --set bedrockSubscription.image.repository=amazon/aws-cli --set bedrockSubscription.image.tag=latest
+assert_contains "NOTES warn that a leftover amazon/aws-cli:latest is ignored" \
+  "WARNING: bedrockSubscription.image is set to amazon/aws-cli:latest" notes-legacy
+assert_contains "NOTES name the image the job runs on instead" "$AWSCLI_IMAGE_DEFAULT" notes-legacy
+
+render_notes notes-legacy-disabled --set bedrockSubscription.enabled=false \
+  --set bedrockSubscription.image.repository=amazon/aws-cli --set bedrockSubscription.image.tag=latest
+assert_count "NOTES stay quiet when the Bedrock job is off" "bedrockSubscription.image is set to" 0 notes-legacy-disabled
+
 echo
 echo "imagePullSecrets"
 

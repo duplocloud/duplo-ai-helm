@@ -322,6 +322,36 @@ seccompProfile:
 {{- end }}
 
 {{/*
+The configured Bedrock subscription image when it is an official AWS CLI image, otherwise empty. Those images are
+Amazon Linux. The job's script runs on the Debian 13 busybox copied in from busyboxImage, which cannot load its libc
+there ("GLIBC_2.38 not found"), so the hook fails and takes the install or upgrade with it (DUPLOAI-4786). Charts
+before 0.2.25 defaulted to amazon/aws-cli:latest, and a release whose stored values carry every old default still
+pins it, so the chart treats such an image as unset rather than failing on it. The official image is amazon/aws-cli
+on Docker Hub and aws-cli/aws-cli on ECR Public; the match ignores the registry and case, so mirrors are caught too.
+*/}}
+{{- define "duplo-ai-helpdesk.bedrockSubscription.ignoredImage" -}}
+{{- $image := .Values.bedrockSubscription.image -}}
+{{- $repo := lower (toString $image.repository) -}}
+{{- if or (eq $repo "amazon/aws-cli") (hasSuffix "/amazon/aws-cli" $repo) (hasSuffix "/aws-cli/aws-cli" $repo) -}}
+{{- include "duplo-ai-helpdesk.imageRef" $image -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The image the Bedrock subscription job runs on: bedrockSubscription.image, or the chart default in place of an
+ignored AWS CLI image (see above). A template cannot read the chart's own values.yaml separately from the user's
+values, so the default is repeated here. Keep it in step with values.yaml; scripts/test-templates.sh fails if the two
+differ.
+*/}}
+{{- define "duplo-ai-helpdesk.bedrockSubscription.image" -}}
+{{- if include "duplo-ai-helpdesk.bedrockSubscription.ignoredImage" . -}}
+{{- include "duplo-ai-helpdesk.imageRef" (dict "repository" "quay.io/duplocloud/dhi-awscli" "tag" "2-debian13") -}}
+{{- else -}}
+{{- include "duplo-ai-helpdesk.imageRef" .Values.bedrockSubscription.image -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Whether any in-cluster MongoDB provider is enabled. Use this to gate wait-for-mongo
 init containers, backup jobs, and any other template that only makes sense when
 we're running mongod inside the cluster (as opposed to pointing at external Atlas).

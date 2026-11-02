@@ -125,6 +125,32 @@ the Sessions page return 500. After upgrading:
   own `secrets.existingSecret` is still passed to the backend but no longer turns search on. Nothing
   at render time can warn about that case, so check your Secret if you relied on it.
 
+**The official AWS CLI image for the Bedrock job is ignored (DUPLOAI-4786).** Since 0.2.25 the
+Bedrock subscription hook runs on the shell-less hardened AWS CLI, with a Debian 13 busybox copied in
+to run its script. That busybox cannot start in the official AWS CLI images, which are Amazon Linux,
+so an upgrade whose values still set `bedrockSubscription.image` to the old default `amazon/aws-cli:latest`
+failed with `job ...-bedrock-subscription failed: BackoffLimitExceeded`. Values carry that pin when, for
+example, they were copied from a full `values.yaml` or from `helm get values --all`.
+
+The chart now runs the job on its own default whenever `bedrockSubscription.image.repository` ends in
+`amazon/aws-cli` (Docker Hub) or `aws-cli/aws-cli` (ECR Public), on any registry and in any case, so
+mirrors of the official image are caught too. Any other image you set there must be able to run that
+Debian 13 busybox, for example a mirror of `quay.io/duplocloud/dhi-awscli`.
+
+`helm upgrade` prints a warning naming the ignored image. Flux does not show that output, so on a
+Flux-managed install check the values ConfigMap yourself. To remove the stale value:
+
+- Values file: delete the `bedrockSubscription.image` block.
+- Flux-managed install: delete the `bedrockSubscription.image` block from the HelmRelease's values
+  ConfigMap. The helpdesk upgrader keeps that block on every run.
+- Values Helm has stored: upgrade once with `--reset-then-reuse-values --set bedrockSubscription.image=null`
+  (Helm 3.14 or later), which removes the stored key. Do not pass that `--set` without a reuse flag: it
+  also removes the chart default, and the render fails on `bedrockSubscription.image.pullPolicy`.
+
+`--reuse-values` cannot upgrade a 0.2.24 release to 0.2.25 at all. It renders the new chart with the old
+chart's defaults, so every setting added in 0.2.25 is missing and the render fails before any hook runs.
+Use `--reset-then-reuse-values` or pass your values with `-f`.
+
 ---
 
 ## Cloud-Specific Configuration
@@ -689,7 +715,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `collector.serviceAccount.create` | `true` | Create dedicated ServiceAccount for collector |
 | `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
 | `bedrockSubscription.enabled` | `true` | Pre/post install and upgrade hook Job that accepts the Bedrock model agreements |
-| `bedrockSubscription.image.repository` | `quay.io/duplocloud/dhi-awscli` | Hardened AWS CLI v2 (Docker Hardened Images `awscli:2-debian13`, multi-arch, mirrored to Quay under a `dhi-` name, so the source of a tag is clear from its name). The image has no shell; the job's script runs on busybox copied in from `busyboxImage` |
+| `bedrockSubscription.image.repository` | `quay.io/duplocloud/dhi-awscli` | Hardened AWS CLI v2 (Docker Hardened Images `awscli:2-debian13`, multi-arch, mirrored to Quay under a `dhi-` name, so the source of a tag is clear from its name). The image has no shell; the job's script runs on busybox copied in from `busyboxImage`. The official AWS CLI image is ignored: `amazon/aws-cli`, the default before 0.2.25, or ECR Public's `aws-cli/aws-cli`, on any registry; see [Upgrade notes](#upgrade-notes) |
 | `bedrockSubscription.image.tag` / `digest` | `2-debian13` / `""` | AWS CLI image tag, or a digest pin that replaces it |
 | `frontend.customConfig.enabled` | `false` | Serve custom UI branding config at `/custom-config/config.json` |
 | `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |
