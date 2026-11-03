@@ -1,11 +1,13 @@
 # Builds the MongoDB 7.0.14 images the chart pins with libbrotli1 patched, from the Dockerfiles in
 # .github/mongodb-images. Each architecture builds on its own runner (mongod on arm64 needs ARMv8.2-A, which emulation
 # does not promise), then the image is scanned and run through smoke.sh from a registry on the runner, by digest.
-# A dispatch from main with publish set pushes those same OCI layouts to Quay, so the tested digests are published.
+# A dispatch from main with publish set, or adding the publish-images label to a PR, pushes those same OCI layouts to
+# Quay, so the tested digests are published.
 name: Patched MongoDB images
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - '.github/mongodb-images/**'
       - '.github/workflows/mongodb-images.yml'
@@ -29,6 +31,7 @@ env:
 jobs:
   build:
     name: Build and test (${{ matrix.arch }})
+    if: github.event.action != 'labeled' || github.event.label.name == 'publish-images'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -46,7 +49,8 @@ jobs:
     steps:
       - if: inputs.publish && github.ref != 'refs/heads/main'
         run: |
-          echo "::error::publish runs only from main, and this run is on $GITHUB_REF. Nothing was pushed."
+          echo "::error::A publish dispatch runs only from main, and this run is on $GITHUB_REF. Nothing was pushed." \
+            "To publish from a PR branch, add the publish-images label to the PR."
           exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,7 +101,7 @@ jobs:
       - name: Backup round trip
         run: .github/mongodb-images/smoke.sh "$OFFICIAL_REF" "${BITNAMI_REF:-}"
 
-      - if: inputs.publish && github.ref == 'refs/heads/main'
+      - if: (inputs.publish && github.ref == 'refs/heads/main') || github.event.label.name == 'publish-images'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: layouts-${{ matrix.arch }}
@@ -107,7 +111,7 @@ jobs:
 
   publish:
     needs: build
-    if: inputs.publish && github.ref == 'refs/heads/main'
+    if: (inputs.publish && github.ref == 'refs/heads/main') || github.event.label.name == 'publish-images'
     runs-on: ubuntu-24.04
     concurrency: mongodb-images-publish
     steps:
