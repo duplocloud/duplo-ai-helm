@@ -964,7 +964,7 @@ What to plan for around the move:
   ```shell
   PW=$(kubectl -n <ns> get secret <release>-mongodb-selfhosted -o jsonpath='{.data.MONGO_INITDB_ROOT_PASSWORD}' | base64 -d)
   kubectl -n <ns> run mongo-shell --rm -it --restart=Never --env=HOME=/tmp \
-    --image=quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-167d4ac8c9fb \
+    --image=quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-8b19fefa7e92 \
     --overrides='{"spec":{"securityContext":{"runAsUser":999,"runAsGroup":999,"runAsNonRoot":true}}}' \
     --command -- mongosh "mongodb://<rootUser>:$PW@<release>-mongodb-selfhosted:27017/?authSource=admin"
   ```
