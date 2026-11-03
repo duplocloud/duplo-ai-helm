@@ -24,7 +24,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: rc-0.2.25-b540dfb
+    tag: rc-0.2.25-018f1e2
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -369,56 +369,27 @@ xterm:
     port: 80
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: rc-0.2.25-2638536
+    tag: rc-0.2.25-feb7527
     pullPolicy: IfNotPresent
   resources: {}
   nodeSelector: {}
   tolerations: []
   affinity: {}
-  # -- SSO proxy in front of the xterm process: an nginx container that owns the pod's ingress (auth_request against
-  # the auth app, then proxy to backendUrl), the auth app beside it on the pod's loopback, and an init container that
-  # renders nginx's server block from portalHost and backendUrl. Both images come from the ai-sso-proxy repo and move
-  # together; 1.0.0 is the first version built this way, and it does not work as the single container 0.x was.
   proxy:
     image:
-      # -- SSO proxy application image (the auth app under gunicorn; the same image renders nginx's config as the init container)
       repository: quay.io/duplocloud/duplo-ai-sso-proxy
-      # -- SSO proxy application image tag, 1.0.0 or later
       tag: v1.0.0
-      # -- Image pull policy
       pullPolicy: IfNotPresent
-
     nginxImage:
-      # -- SSO proxy nginx image
       repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
-      # -- SSO proxy nginx image tag, the same version as image.tag
       tag: v1.0.0
-      # -- Image pull policy
       pullPolicy: IfNotPresent
-
-    # -- Port nginx listens on inside the pod (a nonroot nginx cannot bind 80); the xterm Service targets it
     port: 8080
-
-    # -- URL the proxy forwards authenticated requests to (xterm listens on this inside the pod). Must be a plain
-    # http(s) URL; the chart refuses anything else.
-    backendUrl: "http://localhost:6060"
-
-    # -- Portal URL: the origin nginx allows for CORS and the API the auth app validates tokens against. Defaults to
-    # config.authFrontendBaseUrl if empty; must be set (here or there) when HelpDesk is deployed in integrated mode, to
-    # the Core Platform Portal URL. Must be a plain http(s) URL; the chart refuses anything else, and the pod does not
-    # start while it is empty.
-    portalHost: ""
-
-    # -- CPU/memory resource requests and limits for the nginx container
+    backendUrl: http://localhost:6060
+    portalHost: ''
     resources: {}
-    # -- CPU/memory resource requests and limits for the auth app container
     appResources: {}
-    # -- CPU/memory resource requests and limits for the config-rendering init container
     initResources: {}
-
-    # -- Security context for the three proxy containers. Both images run as their own nonroot user (65532) and write
-    # only to the emptyDirs the pod mounts for them (nginx: cache, run and temp; app: /tmp for sessions), so the root
-    # filesystem is read-only.
     securityContext:
       runAsNonRoot: true
       runAsUser: 65532
@@ -427,7 +398,7 @@ xterm:
       readOnlyRootFilesystem: true
       capabilities:
         drop:
-          - ALL
+        - ALL
       seccompProfile:
         type: RuntimeDefault
 langfuse-stack:
@@ -689,7 +660,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: rc-0.2.25-882328b
+    tag: rc-0.2.25-d3dd401
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 1800
@@ -815,7 +786,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: rc-0.2.25-f72b080
+    tag: rc-0.2.25-aac21fe
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -866,7 +837,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: rc-0.2.25-f72b080
+    tag: rc-0.2.25-aac21fe
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -928,7 +899,7 @@ helpdeskMcp:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: rc-0.2.25-2ab9b63
+    tag: rc-0.2.25-9e0cf19
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1022,7 +993,7 @@ collector:
   enabled: false
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: rc-0.2.25-d495402
+    tag: rc-0.2.25-3bba798
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
