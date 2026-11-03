@@ -30,7 +30,7 @@ backend:
     enabled: true
     image:
       repository: mongo
-      tag: 8.3.4
+      tag: 8.3.13
       pullPolicy: IfNotPresent
     maxAttempts: 30
     retryDelaySeconds: 10
@@ -252,10 +252,10 @@ mongodb:
       pullPolicy: IfNotPresent
     hardenedImage:
       repository: quay.io/duplocloud/dhi-mongodb
-      tag: 8.0-debian13-0c95df579537
-      toolsTag: 8.0-debian13-compat-167d4ac8c9fb
-      digest: sha256:0c95df57953768769685395fd0caacdf222ac8840587e2a4a13f46cc27946b2c
-      toolsDigest: sha256:167d4ac8c9fb81671f8d209fab66af103fbf94302ca7106f373fab0482a14e19
+      tag: 8.0-debian13-e75a052ad017
+      toolsTag: 8.0-debian13-compat-8b19fefa7e92
+      digest: sha256:e75a052ad0179726ff0e7cb340edc4cb1929006075a18cb740f020813af7fa78
+      toolsDigest: sha256:8b19fefa7e92fd1540a777bcb765b0da67eae80800e7405a4a8c03ebfb9816cc
     extraArgs: []
     resources:
       requests:
@@ -375,14 +375,61 @@ xterm:
   nodeSelector: {}
   tolerations: []
   affinity: {}
+  # -- SSO proxy in front of the xterm process: an nginx container that owns the pod's ingress (auth_request against
+  # the auth app, then proxy to backendUrl), the auth app beside it on the pod's loopback, and an init container that
+  # renders nginx's server block from portalHost and backendUrl. Both images come from the ai-sso-proxy repo and move
+  # together; 1.0.0 is the first version built this way, and it does not work as the single container 0.x was.
   proxy:
     image:
+      # -- SSO proxy application image (the auth app under gunicorn; the same image renders nginx's config as the init container)
       repository: quay.io/duplocloud/duplo-ai-sso-proxy
-      tag: v0.0.17
+      # -- SSO proxy application image tag, 1.0.0 or later
+      tag: v1.0.0
+      # -- Image pull policy
       pullPolicy: IfNotPresent
-    backendUrl: http://localhost:6060
-    portalHost: ''
+
+    nginxImage:
+      # -- SSO proxy nginx image
+      repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
+      # -- SSO proxy nginx image tag, the same version as image.tag
+      tag: v1.0.0
+      # -- Image pull policy
+      pullPolicy: IfNotPresent
+
+    # -- Port nginx listens on inside the pod (a nonroot nginx cannot bind 80); the xterm Service targets it
+    port: 8080
+
+    # -- URL the proxy forwards authenticated requests to (xterm listens on this inside the pod). Must be a plain
+    # http(s) URL; the chart refuses anything else.
+    backendUrl: "http://localhost:6060"
+
+    # -- Portal URL: the origin nginx allows for CORS and the API the auth app validates tokens against. Defaults to
+    # config.authFrontendBaseUrl if empty; must be set (here or there) when HelpDesk is deployed in integrated mode, to
+    # the Core Platform Portal URL. Must be a plain http(s) URL; the chart refuses anything else, and the pod does not
+    # start while it is empty.
+    portalHost: ""
+
+    # -- CPU/memory resource requests and limits for the nginx container
     resources: {}
+    # -- CPU/memory resource requests and limits for the auth app container
+    appResources: {}
+    # -- CPU/memory resource requests and limits for the config-rendering init container
+    initResources: {}
+
+    # -- Security context for the three proxy containers. Both images run as their own nonroot user (65532) and write
+    # only to the emptyDirs the pod mounts for them (nginx: cache, run and temp; app: /tmp for sessions), so the root
+    # filesystem is read-only.
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65532
+      runAsGroup: 65532
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop:
+          - ALL
+      seccompProfile:
+        type: RuntimeDefault
 langfuse-stack:
   enabled: false
   langfuse:
@@ -510,7 +557,7 @@ langfuseProxy:
   replicaCount: 1
   image:
     repository: quay.io/duplocloud/duplo-ai-sso-proxy
-    tag: duplo-ai-sso-helpdesk-da23058cc9fd0dfe81f338bbef7fbe7ade6bc5bb
+    tag: duplo-ai-sso-helpdesk-bd129c34d932302d39f12745b02fe99f4cb94c41
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -745,7 +792,7 @@ duploAgent:
     enabled: true
     image:
       repository: docker
-      tag: 27-dind
+      tag: 29.9.2-dind
       pullPolicy: IfNotPresent
     resources:
       requests:

@@ -69,7 +69,7 @@ The backend's and the collector's MongoDB waits are not part of this change; the
 ## Needs outside this repo
 
 - `quay.io/duplocloud/dhi-mongodb` carries the mirrors of `dhi.io/mongodb:8.0-debian13` and `:8.0-debian13-compat` that
-  the default pins by digest (8.0.34, built 2026-10-24). The mirror workflow (`.github`, `mirror-dhi-images.yml`) also
+  the default pins by digest (8.0.34, built 2026-10-28). The mirror workflow (`.github`, `mirror-dhi-images.yml`) also
   tags every build `<tag>-<first 12 hex of its digest>`, before a refresh moves the floating tag, so a refresh no longer
   deletes a pinned build. `values.yaml` names that tag beside each digest. The kind proof pulls `dhi.io` directly with a
   pull secret.
