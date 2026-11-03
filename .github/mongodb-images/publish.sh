@@ -24,7 +24,8 @@ check() { # tag, digest...
   exists "$t" || return 0
   have=$(crane manifest "$REPO:$t" | jq -r '.manifests[]?.digest' | sort)
   [ "$have" = "$(printf '%s\n' "$@" | sort)" ] && return
-  echo "::error::$REPO:$t already exists with other manifests. Rollback is the previous tag, so nothing was pushed."
+  echo "::error::$REPO:$t already exists with other manifests. Rollback is the previous tag, so nothing was pushed." \
+    "To finish a partial publish, re-run the failed publish job of the run that tagged $t. A fresh dispatch rebuilds with new digests."
   exit 1
 }
 check "$BITNAMI_TAG" "$bitnami"
