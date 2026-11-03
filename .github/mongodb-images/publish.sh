@@ -13,8 +13,14 @@ bitnami=$(digest bitnami-amd64)
 official_amd64=$(digest official-amd64)
 official_arm64=$(digest official-arm64)
 
-tags=$(crane ls "$REPO")
-exists() { grep -qxF "$1" <<<"$tags"; }
+# Asks for the tag itself, since the tag list lags a push by up to a minute. Only MANIFEST_UNKNOWN means absent.
+exists() { # tag
+  local out
+  out=$(crane digest "$REPO:$1" 2>&1) && return
+  grep -q MANIFEST_UNKNOWN <<<"$out" && return 1
+  echo "::error::Could not read $REPO:$1, so nothing was pushed. $out" >&2
+  exit 1
+}
 
 # An existing tag passes only when its index lists exactly these manifests, so a rerun of the job finishes a partial
 # publish. Anything else is refused before the first push, since rollback is the previous tag.
