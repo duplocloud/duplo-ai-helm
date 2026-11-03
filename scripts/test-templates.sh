@@ -16,9 +16,9 @@ BASE_ARGS=(
 
 # The image the mongodump CronJob must default to. Multi-arch (linux/amd64 + linux/arm64),
 # unlike the Bitnami sub-chart image, which is amd64-only and cannot be pulled on Graviton nodes.
-BACKUP_IMAGE_DEFAULT="quay.io/duplocloud/mongodb:7.0.14"
+BACKUP_IMAGE_DEFAULT="quay.io/duplocloud/mongodb:7.0.14-p1"
 # The image the mongodb sub-chart itself is pinned to. The backup fix must not move this.
-MONGODB_IMAGE_PINNED="quay.io/duplocloud/mongodb:7.0.14-debian-12-r3"
+MONGODB_IMAGE_PINNED="quay.io/duplocloud/mongodb:7.0.14-debian-12-r3-p1"
 
 BACKUP_CRONJOB=templates/mongodb-backup/cronjob.yaml
 MONGODB_WORKLOAD=charts/mongodb/templates/standalone/dep-sts.yaml
@@ -112,6 +112,12 @@ render mongodb-default "$MONGODB_WORKLOAD" "${BITNAMI[@]}"
 assert_uses "leaves the mongodb sub-chart image alone" "$MONGODB_IMAGE_PINNED" mongodb-default
 assert_not_uses "does not leak the backup image into mongod" \
   "$BACKUP_IMAGE_DEFAULT" mongodb-default
+
+render backup-null "$BACKUP_CRONJOB" "${BITNAMI[@]}" --set mongodbBackup.image=null
+assert_images "image=null falls back to the pinned sub-chart image" "$MONGODB_IMAGE_PINNED" backup-null
+
+render subchart-backup charts/mongodb/templates/backup/cronjob.yaml "${BITNAMI[@]}" --set mongodb.backup.enabled=true
+assert_images "the sub-chart's own mongodump CronJob runs the pinned image" "$MONGODB_IMAGE_PINNED" subchart-backup
 
 # mongodb.selfHosted (added later, PR #28) gives the backup container its own provider
 # default. mongodbBackup.image must still win there, and `image: null` must fall back to

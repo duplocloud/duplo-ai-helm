@@ -44,21 +44,21 @@ jobs:
             clearDigests: 'true'
             toolsImage: dhi.io/mongodb:8.0-debian13-compat
             backupImage: 'null'
-          # What a default install actually gets: the hardened 8.0 server dumped by the chart-default 7.0.14
+          # What a default install actually gets: the hardened 8.0 server dumped by the chart-default 7.0.14-p1
           # mongodump, rather than the tools image the row above selects.
           - name: hardened-default-backup
             repositoryKey: mongodb.selfHosted.hardenedImage.repository
             repository: dhi.io/mongodb
             hardened: 'true'
             clearDigests: 'true'
-            toolsImage: quay.io/duplocloud/mongodb:7.0.14
+            toolsImage: quay.io/duplocloud/mongodb:7.0.14-p1
             backupImage: ''
           - name: upstream
             repositoryKey: mongodb.selfHosted.image.repository
             repository: quay.io/duplocloud/mongodb
             hardened: 'false'
             clearDigests: 'false'
-            toolsImage: quay.io/duplocloud/mongodb:7.0.14
+            toolsImage: quay.io/duplocloud/mongodb:7.0.14-p1
             backupImage: ''
     env:
       NS: mongo-test
@@ -317,7 +317,7 @@ jobs:
     env:
       NS: mongo-migrate
       RELEASE: hd
-      UPSTREAM_TOOLS: quay.io/duplocloud/mongodb:7.0.14
+      UPSTREAM_TOOLS: quay.io/duplocloud/mongodb:7.0.14-p1
       HARDENED_TOOLS: dhi.io/mongodb:8.0-debian13-compat
     steps:
       - uses: actions/checkout@v4
@@ -457,6 +457,18 @@ jobs:
             --eval 'const r = db.adminCommand({buildInfo: 1}).version; const f = db.adminCommand({getParameter: 1, featureCompatibilityVersion: 1}).featureCompatibilityVersion.version; print("bitnami server " + r + ", featureCompatibilityVersion " + f)' \
             | tee /tmp/fcv-bitnami.txt
           echo "- $(cat /tmp/fcv-bitnami.txt)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The move is refused while its dump volume does not exist
+        run: |
+          set -euo pipefail
+          # The hook Job mounts the dump PVC before the upgrade creates anything, so a claim that is not there yet would
+          # leave the Job Pending until Helm's timeout. The guard has to name it at render time instead.
+          if helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml --dry-run=server \
+              --set mongodbBackup.storage.existingClaim=not-created-yet > /tmp/missing-claim.txt 2>&1; then
+            echo "::error::the move rendered against a dump volume that does not exist"; exit 1
+          fi
+          grep -q 'backup volume not-created-yet' /tmp/missing-claim.txt || { cat /tmp/missing-claim.txt; exit 1; }
+          echo "- the move is refused at render time while its dump volume does not exist" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upgrade to the chart defaults, which move the data to the hardened self-hosted StatefulSet
         run: |
