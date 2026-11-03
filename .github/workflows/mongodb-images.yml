@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Push the tested images to quay.io/duplocloud/mongodb. Refuses a tag that already exists.'
+        description: 'Push the tested images to quay.io/duplocloud/mongodb. Never moves a tag that already exists.'
         type: boolean
         default: false
 

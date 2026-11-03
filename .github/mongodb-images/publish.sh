@@ -1,32 +1,41 @@
 #!/usr/bin/env bash
-# Pushes the OCI layouts in LAYOUT_DIR to $REPO and tags each image's index, refusing a tag that already exists.
+# Pushes the OCI layouts in LAYOUT_DIR to $REPO and tags each image's index, never moving a tag that already exists.
 # Usage: publish.sh LAYOUT_DIR, with REPO, BITNAMI_TAG and OFFICIAL_TAG set and crane logged in to the registry.
 set -euo pipefail
 shopt -s inherit_errexit
 cd "$1"
 
-tags=$(crane ls "$REPO")
-for t in "$BITNAMI_TAG" "$OFFICIAL_TAG"; do
-  if grep -qxF "$t" <<<"$tags"; then
-    echo "::error::$REPO:$t already exists. Rollback is the previous tag, so nothing was pushed."
-    exit 1
-  fi
-done
-
-push() { # layout
-  local digest
+digest() { # layout
   [ "$(jq '.manifests | length' "$1/index.json")" = 1 ] || { echo "::error::$1 holds more than one manifest" >&2; exit 1; }
-  digest=$(jq -r '.manifests[0].digest' "$1/index.json")
-  crane push "$1" "$REPO@$digest" >/dev/null
-  echo "$REPO@$digest"
+  jq -r '.manifests[0].digest' "$1/index.json"
 }
+bitnami=$(digest bitnami-amd64)
+official_amd64=$(digest official-amd64)
+official_arm64=$(digest official-arm64)
+
+tags=$(crane ls "$REPO")
+exists() { grep -qxF "$1" <<<"$tags"; }
+
+# An existing tag passes only when its index lists exactly these manifests, so a rerun of the job finishes a partial
+# publish. Anything else is refused before the first push, since rollback is the previous tag.
+check() { # tag, digest...
+  local t=$1 have
+  shift
+  exists "$t" || return 0
+  have=$(crane manifest "$REPO:$t" | jq -r '.manifests[]?.digest' | sort)
+  [ "$have" = "$(printf '%s\n' "$@" | sort)" ] && return
+  echo "::error::$REPO:$t already exists with other manifests. Rollback is the previous tag, so nothing was pushed."
+  exit 1
+}
+check "$BITNAMI_TAG" "$bitnami"
+check "$OFFICIAL_TAG" "$official_amd64" "$official_arm64"
 
 # Per-arch manifests go up by digest, untagged, and the tagged index is what keeps them in the registry.
-bitnami=$(push bitnami-amd64)
-official_amd64=$(push official-amd64)
-official_arm64=$(push official-arm64)
-crane index append -m "$bitnami" -t "$REPO:$BITNAMI_TAG"
-crane index append -m "$official_amd64" -m "$official_arm64" -t "$REPO:$OFFICIAL_TAG"
+crane push bitnami-amd64 "$REPO@$bitnami" >/dev/null
+crane push official-amd64 "$REPO@$official_amd64" >/dev/null
+crane push official-arm64 "$REPO@$official_arm64" >/dev/null
+exists "$BITNAMI_TAG" || crane index append -m "$REPO@$bitnami" -t "$REPO:$BITNAMI_TAG"
+exists "$OFFICIAL_TAG" || crane index append -m "$REPO@$official_amd64" -m "$REPO@$official_arm64" -t "$REPO:$OFFICIAL_TAG"
 
 {
   echo "| Tag | Index digest | Platform | Manifest digest |"
