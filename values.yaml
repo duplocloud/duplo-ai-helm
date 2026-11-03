@@ -557,7 +557,7 @@ langfuseProxy:
   replicaCount: 1
   image:
     repository: quay.io/duplocloud/duplo-ai-sso-proxy
-    tag: duplo-ai-sso-helpdesk-da23058cc9fd0dfe81f338bbef7fbe7ade6bc5bb
+    tag: duplo-ai-sso-helpdesk-bd129c34d932302d39f12745b02fe99f4cb94c41
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
