@@ -18,7 +18,7 @@ exists() { # tag
   local out
   out=$(crane digest "$REPO:$1" 2>&1) && return
   grep -q MANIFEST_UNKNOWN <<<"$out" && return 1
-  echo "::error::Could not read $REPO:$1, so nothing was pushed. $out" >&2
+  echo "::error::Could not read $REPO:$1. $out" >&2
   exit 1
 }
 
