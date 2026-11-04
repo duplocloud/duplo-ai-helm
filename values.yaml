@@ -19,7 +19,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: rc-0.2.24-e7ad3be
+    tag: rc-0.2.24-258e53a
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
