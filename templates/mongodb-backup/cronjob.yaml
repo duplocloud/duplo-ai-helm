@@ -2,13 +2,12 @@
 {{- /*
 Backup CronJob supports both providers:
   - Bitnami   (mongodb.enabled=true):            uses the Bitnami image + secret key "mongodb-root-password"
-  - self-hosted (mongodb.selfHosted.enabled=true): uses the provider's tools image (mongodump, bash; the hardened
-    server image has neither; amd64 affinity when mongodb.selfHosted.hardened) + secret key "MONGO_INITDB_ROOT_PASSWORD"
+  - self-hosted (mongodb.selfHosted.enabled=true): uses the multi-arch upstream image + secret key "MONGO_INITDB_ROOT_PASSWORD"
 Both dump against the corresponding <release>-mongodb[-selfhosted] Service.
 */}}
 {{- $selfHosted := .Values.mongodb.selfHosted.enabled -}}
 {{- $backup := ternary
-      (dict "image"     (include "duplo-ai-helpdesk.mongodb.selfHostedToolsImage" .)
+      (dict "image"     (printf "%s:%s" .Values.mongodb.selfHosted.image.repository .Values.mongodb.selfHosted.image.tag)
             "host"      (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .)
             "secret"    (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .)
             "secretKey" "MONGO_INITDB_ROOT_PASSWORD"
@@ -64,21 +63,7 @@ spec:
           nodeSelector:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- $hardenedTools := and $selfHosted .Values.mongodb.selfHosted.hardened (not .Values.mongodbBackup.image) }}
-          {{- $affinity := deepCopy (default (dict) .Values.mongodbBackup.affinity) }}
-          {{- if $hardenedTools }}
-          {{- $affinity = include "duplo-ai-helpdesk.mongodb.amd64Affinity" .Values.mongodbBackup.affinity | fromYaml }}
-          {{- end }}
-          {{- /*
-          While a Bitnami release moves over, the mongod pod mounts the dump volume until an upgrade after the restore. On a
-          ReadWriteOnce volume a backup pod on another node would wait on the attach forever, so it joins the mongod pod.
-          */}}
-          {{- if include "duplo-ai-helpdesk.mongodb.restorePending" . }}
-          {{- $_ := set $affinity "podAffinity" (dict "requiredDuringSchedulingIgnoredDuringExecution" (list (dict
-                "labelSelector" (dict "matchLabels" (dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "mongodb-selfhosted"))
-                "topologyKey" "kubernetes.io/hostname"))) }}
-          {{- end }}
-          {{- with $affinity }}
+          {{- with .Values.mongodbBackup.affinity }}
           affinity:
             {{- toYaml . | nindent 12 }}
           {{- end }}
@@ -99,7 +84,6 @@ spec:
               default ($backup.image) entirely.
               */}}
               {{- $backupImage := .Values.mongodbBackup.image | default dict }}
-              {{- $toolsImage := and $selfHosted (not $backupImage) }}
               {{- if $backupImage }}
               {{- $registry := $backupImage.registry | default .Values.mongodb.image.registry }}
               {{- $repository := $backupImage.repository | default .Values.mongodb.image.repository }}
@@ -123,12 +107,8 @@ spec:
                   value: "27017"
                 - name: MONGODUMP_DIR
                   value: {{ .Values.mongodbBackup.storage.mountPath | quote }}
-                {{- if $toolsImage }}
-                - name: HOME
-                  value: /tmp
-                {{- end }}
               command:
-                - {{ ternary "/bin/bash" "/bin/sh" $toolsImage }}
+                - /bin/sh
                 - -c
                 - >-
                   mongodump --username=${MONGODB_ROOT_USER} --password=${MONGODB_ROOT_PASSWORD}
@@ -157,7 +137,7 @@ spec:
           volumes:
             - name: datadir
               persistentVolumeClaim:
-                claimName: {{ include "duplo-ai-helpdesk.mongodb.dumpClaim" . }}
+                claimName: {{ .Values.mongodbBackup.storage.existingClaim | default (printf "%s-mongodump" (include "duplo-ai-helpdesk.mongodb.fullname" .)) }}
             - name: tmp
               emptyDir: {}
 {{- end }}

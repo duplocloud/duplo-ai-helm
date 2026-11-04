@@ -44,18 +44,14 @@ spec:
       {{- if include "duplo-ai-helpdesk.mongoInCluster" . }}
       initContainers:
         - name: wait-for-mongo
-          image: {{ include "duplo-ai-helpdesk.imageRef" .Values.busyboxImage | quote }}
-          imagePullPolicy: {{ .Values.busyboxImage.pullPolicy }}
+          image: busybox:1.36
           securityContext:
-            {{- include "duplo-ai-helpdesk.helperSecurityContext" . | nindent 12 }}
-          resources:
-            {{- toYaml .Values.backend.waitForMongo.resources | nindent 12 }}
-          # busybox's nc has no -z; -e runs `true` once connected, so the exit code is the connect result.
+            {{- toYaml .Values.backend.securityContext | nindent 12 }}
           command:
             - sh
             - -c
             - |
-              until nc -w 5 {{ include "duplo-ai-helpdesk.mongoServiceHost" . }} 27017 -e true; do
+              until nc -z {{ include "duplo-ai-helpdesk.mongoServiceHost" . }} 27017; do
                 echo "Waiting for MongoDB..."; sleep 2;
               done
               echo "MongoDB is available."
