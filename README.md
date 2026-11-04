@@ -569,8 +569,8 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
 | `mongodb.persistence.resourcePolicy` | `"keep"` | PVC retention — `"keep"` preserves the volume on uninstall or provider switch; `""` deletes with the release |
 | `mongodb.selfHosted.enabled` | `false` | Opt-in self-hosted mongod StatefulSet for Graviton/arm64 (multi-arch upstream image). Mutually exclusive with `mongodb.enabled=true` |
-| `mongodb.selfHosted.image.repository` | `quay.io/duplocloud/mongodb` | Self-hosted image (multi-arch mirror of `docker.io/library/mongo`) |
-| `mongodb.selfHosted.image.tag` | `"7.0.14"` | Self-hosted image tag |
+| `mongodb.selfHosted.image.repository` | `quay.io/duplocloud/mongodb` | Self-hosted image (multi-arch, built from `docker.io/library/mongo`) |
+| `mongodb.selfHosted.image.tag` | `"7.0.14-p1"` | Self-hosted image tag |
 | `clickhouse.enabled` | `false` | Deploy the shared ClickHouse instance. **Required** (along with `clickhouse.auth.password`) when Audit Logs is used, and always when `langfuse-stack.enabled=true` — Langfuse stores its traces in this same instance rather than bundling its own (enforced at render time) |
 | `clickhouse.auth.password` | `""` | ClickHouse admin password. Auto-generated and persisted across upgrades if left empty |
 | `clickhouse.image.repository` | `duplocloud/langfuse-clickhouse` | Mirrored to `quay.io/duplocloud/` (`clickhouse.image.registry`), same pattern as MongoDB — the sub-chart's own default `bitnami/clickhouse` repository on Docker Hub is empty (Bitnami moved free-tier images to the archived, no-longer-updated `bitnamilegacy/` in 2025) |
@@ -586,7 +586,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodbBackup.enabled` | `true` | Chart-managed nightly `mongodump` CronJob |
 | `mongodbBackup.image.registry` | `quay.io` | Registry for the mongodump image. Falls back to `mongodb.image.registry` when unset |
 | `mongodbBackup.image.repository` | `duplocloud/mongodb` | Repository for the mongodump image. Falls back to `mongodb.image.repository` |
-| `mongodbBackup.image.tag` | `7.0.14` | Tag for the mongodump image — multi-arch, see [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes). Falls back to `mongodb.image.tag` |
+| `mongodbBackup.image.tag` | `7.0.14-p1` | Tag for the mongodump image (multi-arch), see [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes). Falls back to `mongodb.image.tag` |
 | `mongodbBackup.image.pullPolicy` | `IfNotPresent` | Pull policy for the mongodump container |
 | `mongodbBackup.nodeSelector` | `{}` | nodeSelector for the backup pod (merged with the global `nodeSelector`; this wins) |
 | `ingress.enabled` | `false` | Enable ingress |
@@ -713,8 +713,8 @@ Requirements and caveats:
 
 The Bitnami MongoDB sub-chart image is amd64-only. On Graviton/arm64 clusters,
 opt out of Bitnami and enable the chart-managed self-hosted StatefulSet, which
-uses the upstream MongoDB Inc image (multi-arch, mirrored to
-`quay.io/duplocloud/mongodb:7.0.14`):
+runs `quay.io/duplocloud/mongodb:7.0.14-p1`, a multi-arch image built from the
+upstream MongoDB Inc image:
 
 ```yaml
 mongodb:
@@ -844,14 +844,14 @@ nfs-server:
 
 ## MongoDB backup on arm64 / Graviton nodes
 
-The Bitnami image the mongodb sub-chart runs (`mongodb.image`, `7.0.14-debian-12-r3`) is
+The Bitnami image the mongodb sub-chart runs (`mongodb.image`, `7.0.14-debian-12-r3-p1`) is
 published for **linux/amd64 only**. mongod itself rarely notices — its PVC keeps it on one
 node — but the `mongodump` pod is recreated from scratch on every schedule and has no such
 anchor. On a mixed or Graviton cluster it eventually lands on an arm64 node and the pull
 fails:
 
 ```
-Failed to pull image "quay.io/duplocloud/mongodb:7.0.14-debian-12-r3":
+Failed to pull image "quay.io/duplocloud/mongodb:7.0.14-debian-12-r3-p1":
   no match for platform in manifest: not found
 ```
 
@@ -860,7 +860,7 @@ tag — the tag is fine, the architecture isn't. The Job stays `Active` and retr
 backups silently stop.
 
 The backup CronJob therefore has its **own** image, `mongodbBackup.image`, defaulting to the
-multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:7.0.14`, linux/amd64 +
+multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:7.0.14-p1`, linux/amd64 +
 linux/arm64). It ships the same `mongodump` binary and takes the same flags, and the
 CronJob overrides the image entrypoint, so nothing else about the job changes.
 
