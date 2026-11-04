@@ -20,28 +20,3 @@ spec:
     app.kubernetes.io/instance: {{ .Release.Name }}
     app.kubernetes.io/component: mongodb-selfhosted
 {{- end }}
-{{- if .Values.mongodb.selfHosted.enabled }}
----
-# The Bitnami sub-chart's Service name, pointing at the self-hosted pod. A connection string kept in
-# secrets.existingSecret names <release>-mongodb, and a Bitnami release that moves here would otherwise lose it; Helm
-# updates the sub-chart's Service in place rather than deleting it.
-apiVersion: v1
-kind: Service
-metadata:
-  name: {{ include "duplo-ai-helpdesk.mongodb.fullname" . }}
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
-    app.kubernetes.io/component: mongodb-selfhosted
-spec:
-  type: ClusterIP
-  ports:
-    - name: mongodb
-      port: 27017
-      targetPort: 27017
-      protocol: TCP
-  selector:
-    app.kubernetes.io/name: {{ include "duplo-ai-helpdesk.name" . }}
-    app.kubernetes.io/instance: {{ .Release.Name }}
-    app.kubernetes.io/component: mongodb-selfhosted
-{{- end }}

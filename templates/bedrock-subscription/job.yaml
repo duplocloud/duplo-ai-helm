@@ -36,54 +36,17 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.imagePullSecrets }}
-      imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      volumes:
-        - name: shell
-          emptyDir: {}
-        - name: tmp
-          emptyDir: {}
-      # The hardened AWS CLI image has no shell, so the script runs on busybox copied in from the busybox image. Both
-      # images are Debian 13, so the binary finds the libc it was linked against.
-      initContainers:
-        - name: shell
-          image: {{ include "duplo-ai-helpdesk.imageRef" .Values.busyboxImage | quote }}
-          imagePullPolicy: {{ .Values.busyboxImage.pullPolicy }}
-          securityContext:
-            {{- include "duplo-ai-helpdesk.helperSecurityContext" . | nindent 12 }}
-          resources:
-            {{- toYaml .Values.bedrockSubscription.resources | nindent 12 }}
-          command:
-            - sh
-            - -c
-            - cp "$(command -v busybox)" /shell/busybox
-          volumeMounts:
-            - name: shell
-              mountPath: /shell
       containers:
         - name: bedrock-subscription
-          image: {{ include "duplo-ai-helpdesk.imageRef" .Values.bedrockSubscription.image | quote }}
+          image: "{{ .Values.bedrockSubscription.image.repository }}:{{ .Values.bedrockSubscription.image.tag }}"
           imagePullPolicy: {{ .Values.bedrockSubscription.image.pullPolicy }}
-          securityContext:
-            {{- include "duplo-ai-helpdesk.helperSecurityContext" . | nindent 12 }}
           env:
             - name: AWS_DEFAULT_REGION
               value: {{ .Values.config.infraRegion | quote }}
-            - name: HOME
-              value: /tmp
           resources:
             {{- toYaml .Values.bedrockSubscription.resources | nindent 12 }}
-          volumeMounts:
-            - name: shell
-              mountPath: /shell
-              readOnly: true
-            - name: tmp
-              mountPath: /tmp
           command:
-            - /shell/busybox
-            - sh
+            - /bin/sh
             - -c
             - |
               # Every AWS call is bounded. This Job is a pre/post-install/upgrade hook, so an
