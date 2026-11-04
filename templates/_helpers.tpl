@@ -1262,6 +1262,56 @@ the per-deployment secret.
 {{- end }}
 
 {{/*
+Name of the chart-managed shared Secret: the home for every value the chart GENERATES (or derives) and that a
+workload must still receive when secrets.existingSecret is set. The chart does not render its own Secret in that
+case and never writes into the operator's, so a generated value kept there would have to be added by hand on
+upgrade (DUPLOAI-4760). This Secret always renders and carries helm.sh/resource-policy: keep.
+
+To add a value: (1) add a key to templates/chart-managed-shared-secrets.yaml using the managedSecretValue helper,
+(2) point the consumer's secretKeyRef at managedSecretName. Nothing else; do not use envFrom for it.
+Operator-supplied values still belong in secrets.existingSecret, not here.
+*/}}
+{{- define "duplo-ai-helpdesk.managedSecretName" -}}
+{{- printf "%s-chart-managed-shared-secrets" (include "duplo-ai-helpdesk.fullname" .) }}
+{{- end }}
+
+{{/*
+Value for one key of the chart-managed shared Secret. Arguments (dict): root (the chart context), key, explicit
+(operator-chosen value or ""), fresh (what to generate when nothing exists yet) and legacy (optional list of other
+Secret names that may already hold the key from an earlier release).
+Precedence: explicit, then the value already stored in the managed Secret, then any legacy Secret, then fresh. An
+upgrade therefore never rotates a value that is in use. lookup returns nothing under helm template, so there the
+fresh value is always used.
+*/}}
+{{- define "duplo-ai-helpdesk.managedSecretValue" -}}
+{{- if .explicit -}}
+{{- .explicit -}}
+{{- else -}}
+{{- $found := "" -}}
+{{- $key := .key -}}
+{{- $root := .root -}}
+{{- range (prepend (.legacy | default (list)) (include "duplo-ai-helpdesk.managedSecretName" .root)) -}}
+{{- if not $found -}}
+{{- $found = (lookup "v1" "Secret" $root.Release.Namespace .) | dig "data" $key "" | b64dec -}}
+{{- end -}}
+{{- end -}}
+{{- $found | default .fresh -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The pairing audience: an explicit value, else one a previous release stored (secrets.existingSecret first, where an
+operator applied the manual workaround and which the workloads were reading, then <fullname>-secrets where dev
+releases put it), else a fresh
+duplo-helpdesk-pairing:<namespace>:<32 chars>.
+*/}}
+{{- define "duplo-ai-helpdesk.pairingAudience" -}}
+{{- $legacy := list (printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .)) -}}
+{{- if .Values.secrets.existingSecret }}{{ $legacy = prepend $legacy .Values.secrets.existingSecret }}{{ end -}}
+{{- include "duplo-ai-helpdesk.managedSecretValue" (dict "root" . "key" "DuploCloud__PairingAudience" "explicit" (include "duplo-ai-helpdesk.pairingAudienceExplicit" .) "fresh" (printf "duplo-helpdesk-pairing:%s:%s" .Release.Namespace (randAlphaNum 32)) "legacy" $legacy) -}}
+{{- end }}
+
+{{/*
 Authority for service-to-service token validation (JWKS at {Authority}/.well-known/jwks.json): the control plane base URL without trailing slashes.
 */}}
 {{- define "duplo-ai-helpdesk.duploCloudAuthority" -}}

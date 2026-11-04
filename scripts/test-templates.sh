@@ -1320,12 +1320,12 @@ assert_match() {
   if printf '%s' "$3" | grep -Eq "$2"; then pass "$1"; else fail "$1" "expected to match: $2" "actual: $3"; fi
 }
 
-# Secret rendering needs no existingSecret, so build args without BASE_ARGS' placeholder.
+# Renders the chart-managed shared Secret, without BASE_ARGS' existingSecret placeholder.
 render_secret() {
   local name="$1"
   shift
   helm template test "$CHART_DIR" --namespace default --set backend.persistence.storageClass=standard \
-    --set secrets.licensingToken=ci --show-only templates/secret.yaml "$@" > "$RENDER_DIR/$name.yaml"
+    --set secrets.licensingToken=ci --show-only templates/chart-managed-shared-secrets.yaml "$@" > "$RENDER_DIR/$name.yaml"
 }
 
 render_secret aud-default
@@ -1355,20 +1355,42 @@ render_secret aud-explicit-secret --set secrets.duploCloudPairingAudience=explic
 assert_eq "secrets.duploCloudPairingAudience overrides everything" \
   "explicit:value" "$(secret_audience aud-explicit-secret)"
 
-helm template test "$CHART_DIR" "${BASE_ARGS[@]}" --show-only templates/secret.yaml \
+# secrets.existingSecret must NOT stop the audience being generated: it lives in the chart-managed shared Secret.
+helm template test "$CHART_DIR" "${BASE_ARGS[@]}" --show-only templates/chart-managed-shared-secrets.yaml \
   > "$RENDER_DIR/aud-existing.yaml" 2>&1 || true
-if grep -q 'DuploCloud__PairingAudience' "$RENDER_DIR/aud-existing.yaml"; then
-  fail "secrets.existingSecret renders no Secret and generates nothing"
+assert_match "secrets.existingSecret still generates the audience in the chart-managed shared Secret" \
+  '^duplo-helpdesk-pairing:[a-z0-9-]+:[A-Za-z0-9]{32}$' "$(secret_audience aud-existing)"
+
+# The key must not be required in (or rendered into) the operator's own Secret any more (DUPLOAI-4760).
+if helm template test "$CHART_DIR" "${BASE_ARGS[@]}" >/dev/null 2>&1; then
+  pass "existingSecret without a DuploCloud__PairingAudience key renders"
 else
-  pass "secrets.existingSecret renders no Secret and generates nothing"
+  fail "existingSecret without a DuploCloud__PairingAudience key renders"
+fi
+helm template test "$CHART_DIR" --namespace default --set backend.persistence.storageClass=standard \
+  --set secrets.licensingToken=ci --show-only templates/secret.yaml > "$RENDER_DIR/secret-main.yaml"
+if grep -q 'DuploCloud__PairingAudience' "$RENDER_DIR/secret-main.yaml"; then
+  fail "the main chart Secret no longer carries the pairing audience"
+else
+  pass "the main chart Secret no longer carries the pairing audience"
 fi
 
-# existing-secret validation uses lookup, which is empty under helm template: it must not fail the render.
-if helm template test "$CHART_DIR" "${BASE_ARGS[@]}" >/dev/null 2>&1; then
-  pass "existingSecret validation is skipped under helm template (no lookup data)"
+render backend-dep templates/backend/deployment.yaml "${BASE_ARGS[@]}"
+if tr -d ' \n' < "$RENDER_DIR/backend-dep.yaml" | grep -Fq 'name:DuploCloud__PairingAudiencevalueFrom:secretKeyRef:name:test-helpdesk-chart-managed-shared-secretskey:DuploCloud__PairingAudience'; then
+  pass "backend reads the audience from the chart-managed shared Secret"
 else
-  fail "existingSecret validation is skipped under helm template (no lookup data)"
+  fail "backend reads the audience from the chart-managed shared Secret"
 fi
+
+# A changed audience must roll both workloads: env from a secretKeyRef is only read at pod start.
+for pair in backend:templates/backend/deployment.yaml collector:templates/collector/deployment.yaml; do
+  w="${pair%%:*}"; f="${pair#*:}"
+  render "roll-a-$w" "$f" "${COLLECTOR_ARGS[@]}" --set secrets.duploCloudPairingAudience=aud:one
+  render "roll-b-$w" "$f" "${COLLECTOR_ARGS[@]}" --set secrets.duploCloudPairingAudience=aud:two
+  ca=$(grep 'checksum/chart-managed-shared-secrets' "$RENDER_DIR/roll-a-$w.yaml" | head -1)
+  cb=$(grep 'checksum/chart-managed-shared-secrets' "$RENDER_DIR/roll-b-$w.yaml" | head -1)
+  if [ -n "$ca" ] && [ "$ca" != "$cb" ]; then pass "$w rolls when the pairing audience changes"; else fail "$w rolls when the pairing audience changes"; fi
+done
 
 render collector-cm templates/collector/configmap.yaml "${COLLECTOR_ARGS[@]}"
 if grep -Fq 'audience: "{{env.HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE}}"' "$RENDER_DIR/collector-cm.yaml"; then
@@ -1386,10 +1408,10 @@ else
 fi
 
 render collector-dep templates/collector/deployment.yaml "${COLLECTOR_ARGS[@]}"
-if tr -d ' \n' < "$RENDER_DIR/collector-dep.yaml" | grep -Fq 'name:HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCEvalueFrom:secretKeyRef:name:ci-placeholder-secretkey:DuploCloud__PairingAudience'; then
-  pass "collector deployment reads HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE from the Secret key"
+if tr -d ' \n' < "$RENDER_DIR/collector-dep.yaml" | grep -Fq 'name:HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCEvalueFrom:secretKeyRef:name:test-helpdesk-chart-managed-shared-secretskey:DuploCloud__PairingAudience'; then
+  pass "collector deployment reads HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE from the chart-managed shared Secret"
 else
-  fail "collector deployment reads HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE from the Secret key"
+  fail "collector deployment reads HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE from the chart-managed shared Secret"
 fi
 
 echo "deny list and authority"
