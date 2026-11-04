@@ -3,6 +3,11 @@ fullnameOverride: ''
 imagePullSecrets: []
 global:
   nodeSelector: {}
+busyboxImage:
+  repository: quay.io/duplocloud/dhi-busybox
+  tag: 1-debian13
+  digest: ''
+  pullPolicy: IfNotPresent
 nodeSelector: {}
 tolerations: &id001
 - key: dedicated
@@ -91,6 +96,14 @@ backend:
   tolerations: []
   affinity: {}
   extraEnv: []
+  waitForMongo:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        cpu: 100m
+        memory: 32Mi
   persistence:
     enabled: true
     existingClaim: ''
@@ -207,7 +220,7 @@ nfs-server:
     name: nfs
   tolerations: *id001
 mongodb:
-  enabled: true
+  enabled: false
   tolerations: *id001
   nodeSelector: '{{- toYaml .Values.global.nodeSelector }}'
   image:
@@ -224,11 +237,26 @@ mongodb:
     existingClaim: ''
     resourcePolicy: keep
   selfHosted:
-    enabled: false
+    enabled: true
+    hardened: true
+    migrateFromBitnami: true
     image:
       repository: quay.io/duplocloud/mongodb
       tag: 7.0.14
+      toolsTag: ''
+      digest: ''
+      toolsDigest: ''
       pullPolicy: IfNotPresent
+    hardenedImage:
+      repository: quay.io/duplocloud/dhi-mongodb
+      # The mirror tags each build <tag>-<first 12 hex of its digest>, and those tags never move, so a pinned build
+      # stays in Quay after the floating tag moves on. The digest decides what is pulled; the tag names the same build,
+      # and the scheduled scan reads it.
+      tag: 8.0-debian13-3a691cc255b5
+      toolsTag: 8.0-debian13-compat-30a3580702a7
+      digest: sha256:3a691cc255b5ce8c4feef950d544b50369b4f553a6fbf0e8e1caec1c241b14ba
+      toolsDigest: sha256:30a3580702a7ddeea375a72298bd993e520979de2290f3067a056f4f6279290f
+    extraArgs: []
     resources:
       requests:
         cpu: 500m
@@ -959,10 +987,6 @@ collector:
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
-    image:
-      repository: mongo
-      tag: 8.3.13
-      pullPolicy: IfNotPresent
     maxAttempts: 30
     retryDelaySeconds: 10
     resources: {}
@@ -1011,8 +1035,9 @@ bedrockSubscription:
   - anthropic.claude-sonnet-4-20250514-v1:0
   - anthropic.claude-3-5-sonnet-20240620-v1:0
   image:
-    repository: amazon/aws-cli
-    tag: latest
+    repository: quay.io/duplocloud/dhi-awscli
+    tag: 2-debian13
+    digest: ''
     pullPolicy: IfNotPresent
   serviceAccount:
     create: true

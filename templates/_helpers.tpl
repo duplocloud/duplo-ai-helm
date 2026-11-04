@@ -104,7 +104,7 @@ templates/mongodb/*.yaml is emitted before templates/validate.yaml — a raw
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.validate" -}}
 {{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled -}}
-{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the multi-arch StatefulSet (Graviton/arm64)." -}}
+{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. The self-hosted StatefulSet is the default (mongodb.selfHosted.enabled=true); to stay on the Bitnami sub-chart, set mongodb.enabled=true and mongodb.selfHosted.enabled=false." -}}
 {{- end -}}
 {{- end }}
 
@@ -121,10 +121,147 @@ both the MongoDB Service and the root-password Secret it creates.
 Fully-qualified name of the self-hosted MongoDB StatefulSet, Service, and Secret.
 Deliberately distinct from the Bitnami sub-chart's name so the two providers can
 co-exist side by side during a mongodump/mongorestore migration and never collide
-on PVC, Service, StatefulSet, or Deployment names.
+on PVC, Service, StatefulSet, or Deployment names. At most 52 characters, as installer.name is: the StatefulSet
+controller labels each pod with the name plus an 11-character revision hash, and a label value stops at 63.
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.selfHostedFullname" -}}
-{{- printf "%s-mongodb-selfhosted" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- printf "%s-mongodb-selfhosted" (.Release.Name | trunc 33 | trimSuffix "-") }}
+{{- end }}
+
+{{/*
+The self-hosted root password. mongodb.auth.rootPassword when set; otherwise the password the release already uses,
+read from the Bitnami Secret (mongodb.auth.existingSecret, else <release>-mongodb, key mongodb-root-password) or from
+the self-hosted Secret; otherwise a new random one. The result is written back to mongodb.auth.rootPassword, so the
+Secrets and the backend's connection string read the same value in one render. A Bitnami release that moves to the
+self-hosted provider keeps its password, so the restored data, the root user and the backend all agree.
+With secrets.existingSecret the backend's connection string comes from that Secret instead, so a generated password
+would never match it: when the render can see that Secret and finds no password, it fails. helm template and lint
+see no cluster, so they still render a generated one.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.rootPassword" -}}
+{{- $auth := .Values.mongodb.auth -}}
+{{- if not $auth.rootPassword -}}
+{{- $bitnami := $auth.existingSecret | default (include "duplo-ai-helpdesk.mongodb.fullname" .) -}}
+{{- $pw := (lookup "v1" "Secret" .Release.Namespace $bitnami) | dig "data" "mongodb-root-password" "" | b64dec -}}
+{{- if not $pw -}}
+{{- $pw = (lookup "v1" "Secret" .Release.Namespace (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .)) | dig "data" "MONGO_INITDB_ROOT_PASSWORD" "" | b64dec -}}
+{{- end -}}
+{{- if and (not $pw) .Values.secrets.existingSecret (lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret) -}}
+{{- fail (printf "secrets.existingSecret (%s) holds the backend's MongoDB__ConnectionString, and no MongoDB root password was found for the self-hosted server to match it. If that connection string names an external MongoDB, set mongodb.selfHosted.enabled=false. If it names the in-cluster server, set mongodb.auth.rootPassword to the password in it." .Values.secrets.existingSecret) -}}
+{{- end -}}
+{{- $_ := set $auth "rootPassword" ($pw | default (randAlphaNum 32)) -}}
+{{- end -}}
+{{- $auth.rootPassword -}}
+{{- end }}
+
+{{/*
+"true" when this upgrade dumps a running Bitnami MongoDB for the move to the self-hosted provider: self-hosted is on,
+mongodb.selfHosted.migrateFromBitnami is on, and the release namespace still holds the Bitnami workload
+(<release>-mongodb: a Deployment in standalone mode, a StatefulSet as a replica set). The lookup is empty under
+`helm template` and a client-side dry run, so those render no migration. Helm deletes that workload in the same
+upgrade, so this is true for one upgrade only. What depends on the restore uses restorePending below.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.migrateFromBitnami" -}}
+{{- if and .Values.mongodb.selfHosted.enabled .Values.mongodb.selfHosted.migrateFromBitnami -}}
+{{- $name := include "duplo-ai-helpdesk.mongodb.fullname" . -}}
+{{- if or (lookup "apps/v1" "Deployment" .Release.Namespace $name) (lookup "apps/v1" "StatefulSet" .Release.Namespace $name) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The annotation the self-hosted StatefulSet carries while the dump waits to be restored.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.restorePendingAnnotation" -}}
+duplocloud.net/mongodb-restore-pending
+{{- end }}
+
+{{/*
+"true" from the upgrade that dumps the Bitnami MongoDB until the self-hosted pod has restored the dump. The bootstrap
+restores it before mongod serves, so a ready pod means the restore is done. Until then the StatefulSet carries the
+restorePendingAnnotation, so an upgrade run during the restore, after Helm has deleted the Bitnami workload, keeps the
+dump mounted instead of starting the server on an empty database.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.restorePending" -}}
+{{- if include "duplo-ai-helpdesk.mongodb.migrateFromBitnami" . -}}
+true
+{{- else if and .Values.mongodb.selfHosted.enabled .Values.mongodb.selfHosted.migrateFromBitnami -}}
+{{- $sts := lookup "apps/v1" "StatefulSet" .Release.Namespace (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
+{{- if and $sts (eq (dig "metadata" "annotations" (include "duplo-ai-helpdesk.mongodb.restorePendingAnnotation" .) "" $sts) "true") (not (dig "status" "readyReplicas" 0 $sts)) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The PersistentVolumeClaim the mongodump CronJob writes to. The migration dump goes there too.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.dumpClaim" -}}
+{{- .Values.mongodbBackup.storage.existingClaim | default (printf "%s-mongodump" (include "duplo-ai-helpdesk.mongodb.fullname" .)) -}}
+{{- end }}
+
+{{/*
+The migration dump's path inside the dump volume (below mongodbBackup.storage.subPath when that is set).
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.migrationArchive" -}}
+helpdesk-migration/bitnami.archive.gz
+{{- end }}
+
+{{/*
+Self-hosted MongoDB images. By default (mongodb.selfHosted.hardened) the Docker Hardened
+Images tags (linux/amd64 only): a bare mongod server and its compat flavor (mongosh, database
+tools, bash) as the tools image for the bootstrap and backups. hardened=false selects the
+multi-arch upstream mirror, where one image is both server and tools. Each set names its own
+repository, falling back to mongodb.selfHosted.image.repository. The pull policy comes from
+mongodb.selfHosted.image in both modes, and a digest replaces its tag.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedImageSet" -}}
+{{- $sh := .Values.mongodb.selfHosted -}}
+{{- toYaml (ternary $sh.hardenedImage $sh.image (eq (toString $sh.hardened) "true")) -}}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedImage" -}}
+{{- $i := include "duplo-ai-helpdesk.mongodb.selfHostedImageSet" . | fromYaml -}}
+{{- $repo := $i.repository | default .Values.mongodb.selfHosted.image.repository -}}
+{{- if $i.digest -}}
+{{ printf "%s@%s" $repo $i.digest }}
+{{- else -}}
+{{ printf "%s:%s" $repo (toString $i.tag) }}
+{{- end -}}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedToolsImage" -}}
+{{- $i := include "duplo-ai-helpdesk.mongodb.selfHostedImageSet" . | fromYaml -}}
+{{- $repo := $i.repository | default .Values.mongodb.selfHosted.image.repository -}}
+{{- if $i.toolsDigest -}}
+{{ printf "%s@%s" $repo $i.toolsDigest }}
+{{- else if $i.toolsTag -}}
+{{ printf "%s:%s" $repo (toString $i.toolsTag) }}
+{{- else -}}
+{{ include "duplo-ai-helpdesk.mongodb.selfHostedImage" . }}
+{{- end -}}
+{{- end }}
+
+{{/*
+An affinity with kubernetes.io/arch In [amd64] added to every required node selector term
+(or as the only term), for pods on the hardened MongoDB images. Takes the user's affinity.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.amd64Affinity" -}}
+{{- $aff := deepCopy (default (dict) .) -}}
+{{- $na := deepCopy (default (dict) (get $aff "nodeAffinity")) -}}
+{{- $req := deepCopy (default (dict) (get $na "requiredDuringSchedulingIgnoredDuringExecution")) -}}
+{{- $arch := dict "key" "kubernetes.io/arch" "operator" "In" "values" (list "amd64") -}}
+{{- $terms := list -}}
+{{- range (default (list (dict)) (get $req "nodeSelectorTerms")) -}}
+{{- $t := deepCopy . -}}
+{{- $_ := set $t "matchExpressions" (append (default (list) (get $t "matchExpressions")) $arch) -}}
+{{- $terms = append $terms $t -}}
+{{- end -}}
+{{- $_ := set $req "nodeSelectorTerms" $terms -}}
+{{- $_ := set $na "requiredDuringSchedulingIgnoredDuringExecution" $req -}}
+{{- $_ := set $aff "nodeAffinity" $na -}}
+{{- toYaml $aff -}}
 {{- end }}
 
 {{/*
@@ -138,7 +275,7 @@ Falls back to secrets.mongoDbConnectionString when neither is on (external Mongo
 {{- if .Values.mongodb.enabled -}}
 {{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.fullname" .) -}}
 {{- else if .Values.mongodb.selfHosted.enabled -}}
-{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
+{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser (include "duplo-ai-helpdesk.mongodb.rootPassword" .) (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
 {{- else -}}
 {{- .Values.secrets.mongoDbConnectionString -}}
 {{- end -}}
@@ -154,6 +291,34 @@ whichever provider is enabled; empty when running against external MongoDB.
 {{- else if .Values.mongodb.selfHosted.enabled -}}
 {{- include "duplo-ai-helpdesk.mongodb.selfHostedFullname" . -}}
 {{- end -}}
+{{- end }}
+
+{{/*
+Image reference from a values map with repository, tag and an optional digest; the digest wins when set.
+*/}}
+{{- define "duplo-ai-helpdesk.imageRef" -}}
+{{- if .digest -}}
+{{- printf "%s@%s" .repository .digest -}}
+{{- else -}}
+{{- printf "%s:%s" .repository (toString .tag) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Container securityContext for the busybox helper containers (the mongo waits, the Bedrock job's shell copy) and the
+Bedrock job itself: nonroot, read-only root, nothing to escalate to.
+*/}}
+{{- define "duplo-ai-helpdesk.helperSecurityContext" -}}
+runAsNonRoot: true
+runAsUser: 65532
+runAsGroup: 65532
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop:
+    - ALL
+seccompProfile:
+  type: RuntimeDefault
 {{- end }}
 
 {{/*

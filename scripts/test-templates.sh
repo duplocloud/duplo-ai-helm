@@ -94,7 +94,13 @@ render backup-override "$BACKUP_CRONJOB" --set mongodbBackup.image.tag=7.0.20
 assert_images "honours a mongodbBackup.image override" \
   "quay.io/duplocloud/mongodb:7.0.20" backup-override
 
-render backup-inherit "$BACKUP_CRONJOB" \
+# The Bitnami sub-chart is no longer the default provider; these cases select it explicitly.
+BITNAMI=(
+  --set mongodb.enabled=true
+  --set mongodb.selfHosted.enabled=false
+)
+
+render backup-inherit "$BACKUP_CRONJOB" "${BITNAMI[@]}" \
   --set mongodbBackup.image=null \
   --set mongodb.image.registry=example.test \
   --set mongodb.image.repository=custom/mongodb \
@@ -102,7 +108,7 @@ render backup-inherit "$BACKUP_CRONJOB" \
 assert_images "falls back to mongodb.image when mongodbBackup.image is unset" \
   "example.test/custom/mongodb:1.2.3" backup-inherit
 
-render mongodb-default "$MONGODB_WORKLOAD"
+render mongodb-default "$MONGODB_WORKLOAD" "${BITNAMI[@]}"
 assert_uses "leaves the mongodb sub-chart image alone" "$MONGODB_IMAGE_PINNED" mongodb-default
 assert_not_uses "does not leak the backup image into mongod" \
   "$BACKUP_IMAGE_DEFAULT" mongodb-default
@@ -127,7 +133,9 @@ render selfhosted-override "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" --set mongodbBa
 assert_images "selfHosted: honours a mongodbBackup.image override" \
   "quay.io/duplocloud/mongodb:7.0.20" selfhosted-override
 
+# hardened=false: image.* is the fallback provider image, so an inherited backup follows it there.
 render selfhosted-inherit "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" \
+  --set mongodb.selfHosted.hardened=false \
   --set mongodbBackup.image=null \
   --set mongodb.selfHosted.image.repository=example.test/selfhosted-mongo \
   --set mongodb.selfHosted.image.tag=9.9.9
@@ -143,6 +151,8 @@ echo "tenant nodeSelector inheritance (DUPLOAI-4477)"
 # Released as "helpdesk": the langfuse-stack fullnameOverrides are pinned to that release name.
 TENANT_SELECTOR="tenantname: duploservices-t1"
 LANGFUSE=(
+  --set mongodb.enabled=true
+  --set mongodb.selfHosted.enabled=false
   --set clickhouse.enabled=true
   --set langfuse-stack.enabled=true
   --set langfuseProxy.hostname=langfuse.example.test
@@ -523,6 +533,154 @@ if grep -Fq '__DeniedColumns__1: ""' "$RENDER_DIR/cfg-blank-denied.yaml" \
 else
   fail "a blank analytics.deniedColumns entry renders an empty string, not a null"
 fi
+
+# mongodb.selfHosted.hardened is on by default and swaps in the Docker Hardened Images tags, which
+# exist for linux/amd64 only. A backup on their tools image must carry the amd64 node requirement;
+# the default backup image is multi-arch and must not. Both cases set the flag explicitly so they
+# still say what they test if the default moves again.
+render selfhosted-hardened-inherit "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" \
+  --set mongodb.selfHosted.hardened=true \
+  --set mongodbBackup.image=null
+assert_images "selfHosted hardened: image=null runs on the hardened tools image" \
+  "quay.io/duplocloud/dhi-mongodb@sha256:30a3580702a7ddeea375a72298bd993e520979de2290f3067a056f4f6279290f" selfhosted-hardened-inherit
+if grep -q 'key: kubernetes.io/arch' "$RENDER_DIR/selfhosted-hardened-inherit.yaml"; then
+  pass "selfHosted hardened: the tools-image backup requires amd64 nodes"
+else
+  fail "selfHosted hardened: the tools-image backup requires amd64 nodes" "no kubernetes.io/arch requirement in the render"
+fi
+
+render selfhosted-hardened-default "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" --set mongodb.selfHosted.hardened=true
+assert_images "selfHosted hardened: the backup still defaults to the multi-arch image" \
+  "$BACKUP_IMAGE_DEFAULT" selfhosted-hardened-default
+if grep -q 'key: kubernetes.io/arch' "$RENDER_DIR/selfhosted-hardened-default.yaml"; then
+  fail "selfHosted hardened: the multi-arch backup is not pinned to amd64" "found a kubernetes.io/arch requirement"
+else
+  pass "selfHosted hardened: the multi-arch backup is not pinned to amd64"
+fi
+
+# render_fails <label> <message> <template> [extra helm --set args...] passes when the render exits non-zero and its
+# error carries <message>.
+render_fails() {
+  local label="$1" message="$2" template="$3" out
+  shift 3
+  if out="$(helm template test "$CHART_DIR" "${BASE_ARGS[@]}" --show-only "$template" "$@" 2>&1)"; then
+    fail "$label" "the render succeeded"
+  else
+    case "$out" in
+      *"$message"*) pass "$label" ;;
+      *) fail "$label" "expected: $message" "actual:   $out" ;;
+    esac
+  fi
+}
+
+echo
+echo "hardened helper images"
+
+BUSYBOX_IMAGE_DEFAULT="quay.io/duplocloud/dhi-busybox:1-debian13"
+AWSCLI_IMAGE_DEFAULT="quay.io/duplocloud/dhi-awscli:2-debian13"
+BACKEND_DEPLOYMENT=templates/backend/deployment.yaml
+COLLECTOR_DEPLOYMENT=templates/collector/deployment.yaml
+BEDROCK_JOB=templates/bedrock-subscription/job.yaml
+COLLECTOR=(
+  --set collector.enabled=true
+  --set collector.product.instance=test
+  --set collector.serviceAccount.irsaRoleArn=arn:aws:iam::123456789012:role/test
+)
+
+# assert_contains <label> <needle> <name> — a literal line fragment appears in the render
+assert_contains() {
+  if grep -qF -- "$2" "$RENDER_DIR/$3.yaml"; then pass "$1"; else fail "$1" "missing: $2"; fi
+}
+# assert_count <label> <needle> <expected> <name> — how many render lines contain the fragment
+assert_count() {
+  local n; n=$(grep -cF -- "$2" "$RENDER_DIR/$4.yaml" || true)
+  if [ "$n" = "$3" ]; then pass "$1"; else fail "$1" "expected $3 lines with: $2" "found:    $n"; fi
+}
+
+render backend-default "$BACKEND_DEPLOYMENT"
+assert_uses "backend wait runs on the hardened busybox" "$BUSYBOX_IMAGE_DEFAULT" backend-default
+assert_not_uses "backend wait no longer pulls busybox:1.36" "busybox:1.36" backend-default
+assert_contains "backend wait connects with nc -e (busybox nc has no -z)" "until nc -w 5 test-mongodb-selfhosted 27017 -e true; do" backend-default
+assert_contains "backend wait runs as the hardened image's nonroot uid" "runAsUser: 65532" backend-default
+
+render backend-digest "$BACKEND_DEPLOYMENT" --set busyboxImage.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
+assert_uses "busyboxImage.digest replaces the tag" \
+  "quay.io/duplocloud/dhi-busybox@sha256:0000000000000000000000000000000000000000000000000000000000000000" backend-digest
+
+render collector-incluster "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" "${BITNAMI[@]}"
+assert_uses "collector wait runs on the hardened busybox" "$BUSYBOX_IMAGE_DEFAULT" collector-incluster
+assert_not_uses "collector wait no longer pulls mongo:8.3.13" "mongo:8.3.13" collector-incluster
+assert_contains "collector wait targets the Bitnami Service" "if nc -w 5 test-mongodb 27017 -e true; then" collector-incluster
+
+render collector-selfhosted "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" "${SELF_HOSTED[@]}"
+assert_contains "collector wait follows the self-hosted Service" "if nc -w 5 test-mongodb-selfhosted 27017 -e true; then" collector-selfhosted
+
+render collector-external "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" --set mongodb.enabled=false --set mongodb.selfHosted.enabled=false
+assert_not_uses "no collector wait for an external MongoDB" "$BUSYBOX_IMAGE_DEFAULT" collector-external
+assert_count "no empty initContainers key for an external MongoDB" "initContainers:" 0 collector-external
+
+render collector-nowait "$COLLECTOR_DEPLOYMENT" "${COLLECTOR[@]}" --set collector.initContainer.enabled=false
+assert_count "no empty initContainers key with collector.initContainer.enabled=false" "initContainers:" 0 collector-nowait
+
+render bedrock-default "$BEDROCK_JOB"
+assert_images "Bedrock job runs on the hardened AWS CLI and busybox" \
+  "$AWSCLI_IMAGE_DEFAULT,$BUSYBOX_IMAGE_DEFAULT" bedrock-default
+assert_contains "Bedrock script runs on the copied busybox shell" "- /shell/busybox" bedrock-default
+assert_count "Bedrock containers are nonroot with nothing to escalate" "allowPrivilegeEscalation: false" 2 bedrock-default
+assert_contains "Bedrock job keeps the completion message" 'echo "Bedrock subscription setup complete."' bedrock-default
+
+echo
+echo "mongodb provider default (DUPLOAI-4525)"
+
+MONGODB_SECRET=templates/mongodb/secret.yaml
+MONGODB_STATEFULSET=templates/mongodb/statefulset.yaml
+
+render mongo-provider-default "$MONGODB_STATEFULSET"
+assert_uses "the self-hosted StatefulSet is the default, on the hardened image" \
+  "quay.io/duplocloud/dhi-mongodb@sha256:3a691cc255b5ce8c4feef950d544b50369b4f553a6fbf0e8e1caec1c241b14ba" mongo-provider-default
+assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
+  "refusing to initialise it" mongo-provider-default
+assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-provider-default
+
+# No rootPassword is set: the render generates one, and both Secrets carry the same value.
+render mongo-secret-default "$MONGODB_SECRET"
+self_pw=$(sed -n 's/^  MONGO_INITDB_ROOT_PASSWORD: "\(.*\)"$/\1/p' "$RENDER_DIR/mongo-secret-default.yaml")
+compat_pw=$(sed -n 's/^  mongodb-root-password: "\(.*\)"$/\1/p' "$RENDER_DIR/mongo-secret-default.yaml")
+if [ -n "$self_pw" ] && [ "$self_pw" = "$compat_pw" ]; then
+  pass "a generated root password lands in both the self-hosted Secret and the <release>-mongodb Secret"
+else
+  fail "a generated root password lands in both the self-hosted Secret and the <release>-mongodb Secret" \
+    "self-hosted: ${self_pw:-<empty>}" "compat:      ${compat_pw:-<empty>}"
+fi
+
+render mongo-secret-existing "$MONGODB_SECRET" --set mongodb.auth.existingSecret=helpdesk-mongodb
+assert_count "mongodb.auth.existingSecret: no <release>-mongodb Secret is rendered over it" "mongodb-root-password:" 0 mongo-secret-existing
+
+render_all mongo-no-migration
+assert_count "helm template renders no migration hook (the Bitnami lookup is empty)" "mongodb-migrate-dump" 0 mongo-no-migration
+
+assert_contains "the bootstrap stops on a second move instead of serving the earlier copy" \
+  "a newer Bitnami dump is waiting" mongo-provider-default
+
+render mongo-services "templates/mongodb/service.yaml"
+assert_count "the self-hosted pod answers under its own name and the Bitnami one" "app.kubernetes.io/component: mongodb-selfhosted" 4 mongo-services
+assert_count "a <release>-mongodb Service keeps an existingSecret connection string working (test-mongodb and test-mongodb-selfhosted)" "  name: test-mongodb" 2 mongo-services
+
+render_fails "both providers on is still refused" "mutually exclusive" "$MONGODB_STATEFULSET" \
+  --set mongodb.enabled=true
+render_fails "an external MongoDB connection string with the self-hosted default is refused" \
+  "set mongodb.selfHosted.enabled=false" "$MONGODB_STATEFULSET" \
+  --set secrets.existingSecret= --set secrets.mongoDbConnectionString=mongodb://external:27017/
+render secrets-external-mongo templates/secret.yaml --set secrets.existingSecret= \
+  --set secrets.mongoDbConnectionString=mongodb://external:27017/ --set mongodb.selfHosted.enabled=false
+assert_contains "with mongodb.selfHosted.enabled=false the external connection string is used" \
+  "MongoDB__ConnectionString: \"$(printf %s mongodb://external:27017/ | base64 | tr -d '\n')\"" secrets-external-mongo
+
+# A long release name keeps the self-hosted names within the 52 characters a StatefulSet can have.
+long_release=a-release-name-of-thirty-three-ch-plus-more
+helm template "$long_release" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only "$MONGODB_STATEFULSET" > "$RENDER_DIR/mongo-long-release.yaml"
+assert_contains "a 43-character release name keeps the self-hosted StatefulSet name to 52 characters" \
+  "  name: a-release-name-of-thirty-three-ch-mongodb-selfhosted" mongo-long-release
 
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
