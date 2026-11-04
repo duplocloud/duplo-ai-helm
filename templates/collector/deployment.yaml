@@ -17,6 +17,7 @@ spec:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        checksum/chart-managed-shared-secrets: {{ include (print $.Template.BasePath "/chart-managed-shared-secrets.yaml") . | sha256sum }}
         checksum/collector-bootstrap: {{ include (print $.Template.BasePath "/collector/configmap.yaml") . | sha256sum }}
         {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
         {{- with .Values.collector.podAnnotations }}
@@ -96,7 +97,7 @@ spec:
             - name: HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "duplo-ai-helpdesk.secretName" . }}
+                  name: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
                   key: DuploCloud__PairingAudience
             - name: COLLECTOR_BOOTSTRAP_CONFIG_PATH
               value: /mnt/bootstrap-config/bootstrap.yaml
