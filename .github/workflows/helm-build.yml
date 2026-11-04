@@ -202,7 +202,7 @@ jobs:
             --set mongodb.auth.rootPassword=ci-placeholder-password \
             --show-only templates/mongodb/statefulset.yaml \
             > /tmp/selfhosted-mongodb.yaml
-          for s in 'name: bootstrap' 'tcpSocket:' 'readOnlyRootFilesystem: true' 'image: "quay.io/duplocloud/mongodb:7.0.14"'; do
+          for s in 'name: bootstrap' 'tcpSocket:' 'readOnlyRootFilesystem: true' 'image: "quay.io/duplocloud/mongodb:7.0.14-p1"'; do
             grep -q -- "$s" /tmp/selfhosted-mongodb.yaml || { echo "::error::self-hosted mongodb render lacks: $s"; exit 1; }
           done
           ! grep -q 'kubernetes.io/arch' /tmp/selfhosted-mongodb.yaml || { echo "::error::self-hosted mongodb render pins an architecture by default"; exit 1; }

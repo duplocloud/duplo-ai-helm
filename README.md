@@ -611,8 +611,8 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodb.selfHosted.enabled` | `true` | Self-hosted mongod StatefulSet, the default provider, on the amd64-only hardened images by default (`mongodb.selfHosted.hardened: false` for the multi-arch image). Mutually exclusive with `mongodb.enabled=true`: to stay on Bitnami, set `mongodb.enabled=true` and this to `false`. A release on an external MongoDB (`secrets.mongoDbConnectionString`) sets this to `false`, and the render fails otherwise |
 | `mongodb.selfHosted.migrateFromBitnami` | `true` | When the release still runs the Bitnami workload, the upgrade dumps it in a pre-upgrade hook and the bootstrap restores the dump before mongod serves. Needs `mongodbBackup` on (the dump goes on its volume) and `mongodb.persistence.existingClaim` unset. `false` leaves the move to you |
 | `mongodb.selfHosted.hardened` | `true` | Run the self-hosted StatefulSet on the hardened MongoDB 8.0 images (`hardenedImage.*`) instead of `image.*`. Those images are linux/amd64 only, so the StatefulSet (and a backup on the tools image) requires amd64 nodes. Set to `false` for the upstream multi-arch image on a cluster with no amd64 capacity. **Upgrade note — new in this release:** an install already on the self-hosted path moves to the 8.0 image on its existing volume at the next `helm upgrade`, with no value change, and its pod then needs an amd64 node. That in-place switch is unrehearsed, so take a `mongodump` first, or set `hardened: false` to stay on the current image |
-| `mongodb.selfHosted.image.repository` | `quay.io/duplocloud/mongodb` | Self-hosted image repository (multi-arch mirror of `docker.io/library/mongo`) |
-| `mongodb.selfHosted.image.tag` | `"7.0.14"` | Self-hosted image tag |
+| `mongodb.selfHosted.image.repository` | `quay.io/duplocloud/mongodb` | Self-hosted image repository (multi-arch, built from `docker.io/library/mongo`) |
+| `mongodb.selfHosted.image.tag` | `"7.0.14-p1"` | Self-hosted image tag |
 | `mongodb.selfHosted.image.toolsTag` | `""` | Tools image for the bootstrap and a `mongodbBackup.image: null` backup; empty means the server image, which carries `mongosh` and the database tools |
 | `mongodb.selfHosted.image.digest` / `toolsDigest` | `""` | Optional digest pins; when set they replace the tags |
 | `mongodb.selfHosted.hardenedImage.repository` | `quay.io/duplocloud/dhi-mongodb` | Mirror of the Docker Hardened Images MongoDB tags, kept apart from the upstream and Bitnami mirrors so the source of a tag is clear from its name |
@@ -639,7 +639,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodbBackup.enabled` | `true` | Chart-managed nightly `mongodump` CronJob |
 | `mongodbBackup.image.registry` | `quay.io` | Registry for the mongodump image. Falls back to `mongodb.image.registry` when unset |
 | `mongodbBackup.image.repository` | `duplocloud/mongodb` | Repository for the mongodump image. Falls back to `mongodb.image.repository` |
-| `mongodbBackup.image.tag` | `7.0.14` | Tag for the mongodump image — multi-arch, see [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes). Falls back to `mongodb.image.tag` |
+| `mongodbBackup.image.tag` | `7.0.14-p1` | Tag for the mongodump image (multi-arch), see [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes). Falls back to `mongodb.image.tag` |
 | `mongodbBackup.image.pullPolicy` | `IfNotPresent` | Pull policy for the mongodump container |
 | `mongodbBackup.nodeSelector` | `{}` | nodeSelector for the backup pod (merged with the global `nodeSelector`; this wins) |
 | `ingress.enabled` | `false` | Enable ingress |
@@ -875,8 +875,8 @@ decisions in `docs/mongodb-hardened-base.md`).
 
 Those images are published for linux/amd64 only, so the chart adds a
 `kubernetes.io/arch: amd64` node requirement to the StatefulSet. A cluster with no
-amd64 capacity can fall back to the upstream MongoDB Inc image (multi-arch,
-mirrored to `quay.io/duplocloud/mongodb:7.0.14`), which carries no architecture
+amd64 capacity can fall back to `quay.io/duplocloud/mongodb:7.0.14-p1`, a multi-arch
+image built from the upstream MongoDB Inc image, which carries no architecture
 requirement and is not a hardened base:
 
 ```yaml
@@ -955,6 +955,11 @@ What to plan for around the move:
 - **ArgoCD and other client-side renders.** The move needs a cluster lookup, which a client-side render does not do, so
   the self-hosted server starts empty next to the kept Bitnami volume. Move the data by hand instead, as the paragraph
   on client-side renders below describes.
+- **The backup volume.** The dump Job mounts the backup PVC, which is ReadWriteOnce by default
+  (`mongodbBackup.storage.accessModes`). A backup pod or any other pod still holding it on another node leaves the Job
+  Pending, and the upgrade fails on Helm's timeout. Nothing is applied by then, so a rerun once the volume is free is
+  clean. Keep the move clear of `mongodbBackup.schedule`, and check that `kubectl describe pvc` lists no pod under
+  `Used By` before starting.
 - **A shell on the server.** The hardened server image is bare `mongod`, with no shell and no `mongosh`, so
   `kubectl exec` into the MongoDB pod finds nothing to run. A runbook that needs `mongosh` or the database tools runs
   them from the tools image (`mongodb.selfHosted.hardenedImage.toolsTag`, which carries `mongosh`, bash and the tools)
@@ -1200,14 +1205,14 @@ nfs-server:
 
 ## MongoDB backup on arm64 / Graviton nodes
 
-The Bitnami image the mongodb sub-chart runs (`mongodb.image`, `7.0.14-debian-12-r3`) is
+The Bitnami image the mongodb sub-chart runs (`mongodb.image`, `7.0.14-debian-12-r3-p1`) is
 published for **linux/amd64 only**. mongod itself rarely notices — its PVC keeps it on one
 node — but the `mongodump` pod is recreated from scratch on every schedule and has no such
 anchor. On a mixed or Graviton cluster it eventually lands on an arm64 node and the pull
 fails:
 
 ```
-Failed to pull image "quay.io/duplocloud/mongodb:7.0.14-debian-12-r3":
+Failed to pull image "quay.io/duplocloud/mongodb:7.0.14-debian-12-r3-p1":
   no match for platform in manifest: not found
 ```
 
@@ -1216,7 +1221,7 @@ tag — the tag is fine, the architecture isn't. The Job stays `Active` and retr
 backups silently stop.
 
 The backup CronJob therefore has its **own** image, `mongodbBackup.image`, defaulting to the
-multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:7.0.14`, linux/amd64 +
+multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:7.0.14-p1`, linux/amd64 +
 linux/arm64). It ships the same `mongodump` binary and takes the same flags, and the
 CronJob overrides the image entrypoint, so nothing else about the job changes.
 

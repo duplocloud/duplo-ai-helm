@@ -113,8 +113,9 @@ spec:
                   fi
                 done
                 # Anything else on the volume is not ours to build over (a Bitnami volume keeps its database under
-                # data/db, for one), so the pod stops here instead.
-                other=$(find "$DBPATH" -mindepth 1 -maxdepth 1 ! -name lost+found | head -5)
+                # data/db, for one), so the pod stops here instead. || true: head closing the pipe gives find a SIGPIPE,
+                # which pipefail turns into a silent exit 141.
+                other=$(find "$DBPATH" -mindepth 1 -maxdepth 1 ! -name lost+found | head -5 || true)
                 if [ -n "$other" ]; then
                   echo "bootstrap: $DBPATH holds files that are not a MongoDB data directory, refusing to initialise it:" >&2
                   echo "$other" >&2
@@ -137,7 +138,9 @@ spec:
               rm -f "$marker"
               echo "bootstrap: root user created"
               if [ -n "$restored" ]; then
-                mv "$MIGRATION_ARCHIVE" "${MIGRATION_ARCHIVE%.gz}.restored-$(date -u +%Y%m%dT%H%M%SZ).gz"
+                mv "$MIGRATION_ARCHIVE" "${MIGRATION_ARCHIVE%.gz}.restored-$(date -u +%Y%m%dT%H%M%SZ).gz" || {
+                  echo "bootstrap: restored the dump but could not rename $MIGRATION_ARCHIVE. Rename or remove it before restarting." >&2
+                  exit 1; }
                 echo "bootstrap: Bitnami data restored"
               fi
           env:
