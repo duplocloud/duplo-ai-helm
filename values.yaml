@@ -1072,7 +1072,7 @@ installer:
   enabled: true
   image:
     repository: quay.io/duplocloud/helpdesk-installer
-    tag: main-fba363b7
+    tag: main-af01f400
     pullPolicy: IfNotPresent
   port: 8080
   licenseServerUrl: https://console.duplocloud.com
