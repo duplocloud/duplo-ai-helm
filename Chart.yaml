@@ -2,8 +2,8 @@ apiVersion: v2
 name: helpdesk
 description: AI Helpdesk application (backend + frontend + MongoDB + ClickHouse)
 type: application
-version: 0.2.24
-appVersion: "0.2.24.2"
+version: 0.2.24-hotfix.3
+appVersion: "0.2.24.3"
 
 dependencies:
   # Our quay.io fork of Bitnami mongodb 15.6.26, not the Bitnami repo. Two
