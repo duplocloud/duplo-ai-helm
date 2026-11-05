@@ -1,0 +1,167 @@
+{{- if .Values.xterm.enabled }}
+{{- $proxy := .Values.xterm.proxy }}
+{{- $portal := $proxy.portalHost | default .Values.config.authFrontendBaseUrl }}
+{{- /* The proxy image's renderer accepts URL characters only, so a value that would carry nginx directives is refused
+       here first. The portal value is compared against an Origin header, which is scheme, host and port, so a path or
+       a trailing slash would render a rule nothing matches and drop the portal's CORS header with nothing logged; the
+       backend value is a proxy_pass target and may carry a path. An empty portal URL passes the template (CI renders
+       the defaults) and stops the pod at the init container with the value named. */}}
+{{- $urlRe := "^https?://[A-Za-z0-9._~:/?@%+=&,-]+$" }}
+{{- $originRe := "^https?://[^/?#]+$" }}
+{{- if and $portal (not (regexMatch $originRe $portal)) }}
+{{- fail (printf "xterm.proxy.portalHost (or config.authFrontendBaseUrl) must be a plain http(s) origin with no path or trailing slash, got %q" $portal) }}
+{{- end }}
+{{- if not (regexMatch $urlRe $proxy.backendUrl) }}
+{{- fail (printf "xterm.proxy.backendUrl must be a plain http(s) URL, got %q" $proxy.backendUrl) }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-xterm
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: xterm
+spec:
+  replicas: {{ .Values.xterm.replicaCount }}
+  selector:
+    matchLabels:
+      app: xterm
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  revisionHistoryLimit: 10
+  progressDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: xterm
+        {{- include "duplo-ai-helpdesk.labels" . | nindent 8 }}
+        app.kubernetes.io/component: xterm
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 30
+      dnsPolicy: ClusterFirst
+      initContainers:
+        # Renders nginx's server block from the two URLs into the emptyDir the proxy container includes. Runs once;
+        # a value the renderer refuses stops the pod here with the value named.
+        - name: proxy-render
+          image: "{{ $proxy.image.repository }}:{{ $proxy.image.tag }}"
+          imagePullPolicy: {{ $proxy.image.pullPolicy }}
+          command: ["/opt/venv/bin/python", "/app/render_nginx.py"]
+          env:
+            - name: PORTAL_HOST
+              value: {{ $portal | quote }}
+            - name: BACKEND_URL
+              value: {{ $proxy.backendUrl | quote }}
+          securityContext:
+            {{- toYaml $proxy.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: proxy-rendered
+              mountPath: /etc/nginx/rendered
+          resources:
+            {{- toYaml $proxy.initResources | nindent 12 }}
+      containers:
+        - name: xterm
+          image: "{{ .Values.xterm.image.repository }}:{{ .Values.xterm.image.tag }}"
+          imagePullPolicy: {{ .Values.xterm.image.pullPolicy }}
+          securityContext:
+            privileged: true
+          resources:
+            {{- toYaml .Values.xterm.resources | nindent 12 }}
+        # The pod's ingress: auth_request against the app on loopback, then proxy_pass to backendUrl.
+        - name: proxy
+          image: "{{ $proxy.nginxImage.repository }}:{{ $proxy.nginxImage.tag }}"
+          imagePullPolicy: {{ $proxy.nginxImage.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ $proxy.port }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          securityContext:
+            {{- toYaml $proxy.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: proxy-rendered
+              mountPath: /etc/nginx/rendered
+              readOnly: true
+            - name: proxy-nginx-cache
+              mountPath: /var/cache/nginx
+            - name: proxy-nginx-run
+              mountPath: /run/nginx
+            - name: proxy-nginx-tmp
+              mountPath: /tmp
+          resources:
+            {{- toYaml $proxy.resources | nindent 12 }}
+        # The auth app, on the pod's loopback only (127.0.0.1:5000), so the probes are exec with the image's python.
+        - name: proxy-app
+          image: "{{ $proxy.image.repository }}:{{ $proxy.image.tag }}"
+          imagePullPolicy: {{ $proxy.image.pullPolicy }}
+          env:
+            - name: PORTAL_HOST
+              value: {{ $portal | quote }}
+            - name: FLASK_APP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.fullname" . }}-xterm-flask-secret
+                  key: flask-app-secret
+          livenessProbe:
+            exec:
+              command: ["/opt/venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/duplo_auth', timeout=3)"]
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            exec:
+              command: ["/opt/venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/duplo_auth', timeout=3)"]
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          securityContext:
+            {{- toYaml $proxy.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: proxy-app-tmp
+              mountPath: /tmp
+          resources:
+            {{- toYaml $proxy.appResources | nindent 12 }}
+      volumes:
+        - name: proxy-rendered
+          emptyDir: {}
+        - name: proxy-nginx-cache
+          emptyDir: {}
+        - name: proxy-nginx-run
+          emptyDir: {}
+        - name: proxy-nginx-tmp
+          emptyDir: {}
+        - name: proxy-app-tmp
+          emptyDir: {}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.xterm.nodeSelector) | fromYaml }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $tolerations := concat (default (list) .Values.xterm.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.xterm.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

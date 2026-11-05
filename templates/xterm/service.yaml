@@ -1,0 +1,21 @@
+{{- if .Values.xterm.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-xterm
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+  annotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+spec:
+  type: ClusterIP
+  ports:
+    - port: 80
+      targetPort: http   # the proxy container's port (xterm.proxy.port)
+      protocol: TCP
+      name: http
+  selector:
+    app: xterm
+    app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}

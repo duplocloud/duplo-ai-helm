@@ -1,0 +1,24 @@
+{{- if .Values.duploAgent.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-duplo-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: duplo-agent
+  annotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+spec:
+  type: {{ .Values.duploAgent.service.type }}
+  ports:
+    - port: {{ .Values.duploAgent.service.port }}
+      targetPort: {{ .Values.duploAgent.service.targetPort }}
+      protocol: TCP
+      name: http
+      {{- if and (eq .Values.duploAgent.service.type "NodePort") .Values.duploAgent.service.nodePort }}
+      nodePort: {{ .Values.duploAgent.service.nodePort }}
+      {{- end }}
+  selector:
+    {{- include "duplo-ai-helpdesk.duploAgent.selectorLabels" . | nindent 4 }}
+{{- end }}

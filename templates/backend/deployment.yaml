@@ -1,0 +1,214 @@
+{{- include "duplo-ai-helpdesk.validateRequired" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-backend
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+spec:
+  {{- if not .Values.backend.hpa.enabled }}
+  replicas: {{ .Values.backend.replicaCount }}
+  {{- end }}
+  # Never drop below the running replica count during a rolling update: surge a new pod,
+  # wait for it to become Ready, then terminate an old one (which drains its in-flight
+  # turns on SIGTERM). Matches slack-backend/teams-backend/xterm. Capacity/PVC caveats
+  # on the shared helper.
+  {{- include "duplo-ai-helpdesk.rolloutStrategy" (dict "root" $ "component" .Values.backend) | nindent 2 }}
+  selector:
+    matchLabels:
+      {{- include "duplo-ai-helpdesk.backend.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
+        {{- with .Values.backend.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "duplo-ai-helpdesk.backend.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- if .Values.gracefulDrain.enabled }}
+      terminationGracePeriodSeconds: {{ .Values.backend.terminationGracePeriodSeconds }}
+      {{- end }}{{/* flag off: omitted entirely — the k8s default 30s, exactly the pre-feature render */}}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "duplo-ai-helpdesk.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.backend.podSecurityContext | nindent 8 }}
+      {{- if include "duplo-ai-helpdesk.mongoInCluster" . }}
+      initContainers:
+        - name: wait-for-mongo
+          image: busybox:1.36
+          securityContext:
+            {{- toYaml .Values.backend.securityContext | nindent 12 }}
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z {{ include "duplo-ai-helpdesk.mongoServiceHost" . }} 27017; do
+                echo "Waiting for MongoDB..."; sleep 2;
+              done
+              echo "MongoDB is available."
+      {{- else if .Values.backend.initContainer.enabled }}
+      initContainers:
+        - name: wait-for-external-db
+          image: "{{ .Values.backend.initContainer.image.repository }}:{{ .Values.backend.initContainer.image.tag }}"
+          imagePullPolicy: {{ .Values.backend.initContainer.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.backend.securityContext | nindent 12 }}
+          env:
+            # mongosh keeps its history and config under $HOME, and the image's /data/db belongs to uid 999, so
+            # the pod's uid cannot write there and every attempt logs an EACCES warning over the real error.
+            - name: HOME
+              value: /tmp
+            - name: HELPDESK_MONGO_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.secretName" . }}
+                  key: MongoDB__ConnectionString
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              attempt=1
+              max_attempts={{ .Values.backend.initContainer.maxAttempts }}
+              while [ $attempt -le $max_attempts ]; do
+                echo "Checking external database readiness (attempt $attempt/$max_attempts)..."
+                if mongosh "$HELPDESK_MONGO_CONNECTION_STRING" --eval "db.adminCommand('ping')" --quiet 2>/dev/null; then
+                  echo "External database is ready!"
+                  exit 0
+                fi
+                if [ $attempt -lt $max_attempts ]; then
+                  sleep {{ .Values.backend.initContainer.retryDelaySeconds }}
+                fi
+                attempt=$((attempt + 1))
+              done
+              echo "External database failed to become ready after $max_attempts attempts"
+              exit 1
+          resources:
+            {{- toYaml .Values.backend.initContainer.resources | nindent 12 }}
+      {{- end }}
+      containers:
+        - name: backend
+          securityContext:
+            {{- toYaml .Values.backend.securityContext | nindent 12 }}
+          image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
+          imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 60021
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "duplo-ai-helpdesk.configMapName" . }}
+            - secretRef:
+                name: {{ include "duplo-ai-helpdesk.secretName" . }}
+          {{- $chSecretName := include "duplo-ai-helpdesk.clickHouseEnvSecretName" . }}
+          {{- range .Values.backend.extraEnv }}
+          {{- if eq (toString .name) "RELEASE_TAG" }}
+          {{- fail "backend.extraEnv cannot set RELEASE_TAG; the chart sets it from backend.image.tag" }}
+          {{- end }}
+          {{- end }}
+          env:
+            # This pod's own image tag; reported on /v1/aistudio/version (images are retagged, not rebuilt).
+            - name: RELEASE_TAG
+              value: {{ .Values.backend.image.tag | default "" | toString | quote }}
+            {{- if $chSecretName }}
+            # Read explicitly rather than through envFrom's Secret: when clickhouse.enabled, this
+            # key only ever lands in the dedicated clickhouse-secret.yaml, not in secrets.existingSecret
+            # or this chart's own Secret, and an externalClickhouse.existingSecret install is never
+            # the same Secret as envFrom's either. An explicit env entry takes precedence over the
+            # same key in envFrom regardless.
+            - name: Audit__ClickHouse__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chSecretName }}
+                  key: {{ include "duplo-ai-helpdesk.clickHouseEnvSecretKey" . }}
+            {{- if (index .Values "langfuse-stack").enabled }}
+            # Same dedicated Secret, same generated password — so it also works with secrets.existingSecret.
+            # Gated like the key itself in clickhouse-secret.yaml: only when Langfuse is deployed (DUPLOAI-4514).
+            # langfuse-stack.enabled already requires clickhouse.enabled, so $chSecretName is that Secret.
+            - name: Langfuse__ClickHouse__ConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $chSecretName }}
+                  key: Langfuse__ClickHouse__ConnectionString
+            {{- end }}
+            {{- end }}
+            {{- if .Values.gracefulDrain.enabled }}
+            # Drain-budget arithmetic (DUPLOAI-225): the app's shutdown ceiling derives from
+            # the SAME values that set the pod's grace period, so raising preStopSleepSeconds
+            # or lowering the grace period shrinks the app's drain wait automatically instead
+            # of silently violating budget = terminationGracePeriodSeconds - preStopSleep.
+            # ShutdownTimeout = budget - 30s (margin for the rest of host shutdown);
+            # MaxWait = budget - 70s (stays under ShutdownTimeout; matches app defaults at
+            # the chart's default values: 1740 / 1700).
+            - name: GracefulDrain__ShutdownTimeoutSeconds
+              value: {{ include "duplo-ai-helpdesk.drainBudget" (dict "component" .Values.backend "kind" "shutdown") | quote }}
+            - name: GracefulDrain__MaxWaitSeconds
+              value: {{ include "duplo-ai-helpdesk.drainBudget" (dict "component" .Values.backend "kind" "maxwait") | quote }}
+            {{- end }}
+            {{- with .Values.backend.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            {{- toYaml .Values.backend.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.backend.readinessProbe | nindent 12 }}
+          resources:
+            {{- toYaml .Values.backend.resources | nindent 12 }}
+          {{- if .Values.gracefulDrain.enabled }}
+          {{- include "duplo-ai-helpdesk.drainPreStop" .Values.backend | nindent 10 }}
+          {{- end }}
+          {{- if .Values.backend.persistence.enabled }}
+          volumeMounts:
+            {{- if .Values.backend.persistence.volumeMounts }}
+            {{- range .Values.backend.persistence.volumeMounts }}
+            - name: backend-storage
+              mountPath: {{ .mountPath }}
+              {{- if .subPath }}
+              subPath: {{ .subPath }}
+              {{- end }}
+              {{- if .readOnly }}
+              readOnly: {{ .readOnly }}
+              {{- end }}
+            {{- end }}
+            {{- else }}
+            - name: backend-storage
+              mountPath: {{ .Values.backend.persistence.mountPath }}
+              {{- if .Values.backend.persistence.subPath }}
+              subPath: {{ .Values.backend.persistence.subPath }}
+              {{- end }}
+            {{- end }}
+          {{- end }}
+      {{- if .Values.backend.persistence.enabled }}
+      volumes:
+        - name: backend-storage
+          persistentVolumeClaim:
+            claimName: {{ .Values.backend.persistence.existingClaim | default (printf "%s-backend" (include "duplo-ai-helpdesk.fullname" .)) }}
+      {{- end }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.backend.nodeSelector) | fromYaml }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.backend.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.backend.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $tolerations := concat (default (list) .Values.backend.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

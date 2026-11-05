@@ -1,0 +1,87 @@
+{{- if .Values.bedrockSubscription.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-bedrock-subscription
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: bedrock-subscription
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade,post-install,post-upgrade
+    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: {{ .Values.bedrockSubscription.backoffLimit }}
+  {{- if .Values.bedrockSubscription.activeDeadlineSeconds }}
+  activeDeadlineSeconds: {{ .Values.bedrockSubscription.activeDeadlineSeconds }}
+  {{- end }}
+  {{- if .Values.bedrockSubscription.ttlSecondsAfterFinished }}
+  ttlSecondsAfterFinished: {{ .Values.bedrockSubscription.ttlSecondsAfterFinished }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "duplo-ai-helpdesk.labels" . | nindent 8 }}
+        app.kubernetes.io/component: bedrock-subscription
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ include "duplo-ai-helpdesk.bedrockSubscription.serviceAccountName" . }}
+      {{- with include "duplo-ai-helpdesk.nodeSelector" (list . .Values.bedrockSubscription.nodeSelector) | fromYaml }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $tolerations := concat (default (list) .Values.bedrockSubscription.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: bedrock-subscription
+          image: "{{ .Values.bedrockSubscription.image.repository }}:{{ .Values.bedrockSubscription.image.tag }}"
+          imagePullPolicy: {{ .Values.bedrockSubscription.image.pullPolicy }}
+          env:
+            - name: AWS_DEFAULT_REGION
+              value: {{ .Values.config.infraRegion | quote }}
+          resources:
+            {{- toYaml .Values.bedrockSubscription.resources | nindent 12 }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              # Every AWS call is bounded. This Job is a pre/post-install/upgrade hook, so an
+              # unbounded call does not just fail the Job - Helm blocks on the hook until its own
+              # deadline expires and the whole release is rolled back.
+              AWS_TIMEOUTS="--cli-connect-timeout {{ .Values.bedrockSubscription.awsConnectTimeoutSeconds }} --cli-read-timeout {{ .Values.bedrockSubscription.awsReadTimeoutSeconds }}"
+              echo "Starting Bedrock model agreement setup in region: $AWS_DEFAULT_REGION"
+              echo "=== AWS Credential Check ==="
+              aws sts get-caller-identity || echo "FAILED: No AWS credentials configured"
+              echo ""
+
+              for model in {{ join " " .Values.bedrockSubscription.models }}; do
+                echo "Processing: $model"
+                echo "  Fetching offers for $model..."
+                OFFER_TOKEN=$(aws $AWS_TIMEOUTS bedrock list-foundation-model-agreement-offers \
+                  --model-id "$model" \
+                  --query 'offers[0].offerToken' \
+                  --output text 2>&1)
+                EXIT_CODE=$?
+
+                if [ $EXIT_CODE -ne 0 ]; then
+                  echo "  ERROR: AWS CLI failed with exit code $EXIT_CODE"
+                  echo "  Error message: $OFFER_TOKEN"
+                  continue
+                fi
+
+                if [ -z "$OFFER_TOKEN" ] || [ "$OFFER_TOKEN" = "None" ]; then
+                  echo "  No offer available for $model — skipping."
+                  continue
+                fi
+                aws $AWS_TIMEOUTS bedrock create-foundation-model-agreement \
+                  --model-id "$model" \
+                  --offer-token "$OFFER_TOKEN" \
+                  && echo "  Agreement accepted for $model." \
+                  || echo "  Already accepted or non-fatal error for $model — continuing."
+              done
+              echo "Bedrock subscription setup complete."
+{{- end }}

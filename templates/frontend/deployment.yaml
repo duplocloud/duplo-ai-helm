@@ -1,0 +1,87 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-frontend
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: frontend
+spec:
+  replicas: {{ .Values.frontend.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "duplo-ai-helpdesk.frontend.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
+        # Served as /ai-suite-dist/release/release.json via the downwardAPI volume below (nginx cannot read env).
+        duplo.io/release-info: {{ dict "release_tag" (.Values.frontend.image.tag | default "" | toString) | toJson | quote }}
+        {{- with omit (.Values.frontend.podAnnotations | default dict) "duplo.io/release-info" }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "duplo-ai-helpdesk.frontend.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.frontend.podSecurityContext | nindent 8 }}
+      containers:
+        - name: frontend
+          securityContext:
+            {{- toYaml .Values.frontend.securityContext | nindent 12 }}
+          image: "{{ .Values.frontend.image.repository }}:{{ .Values.frontend.image.tag }}"
+          imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
+          ports:
+            # The name carries the port number deliberately. Kubernetes merges the ports array on containerPort,
+            # so an upgrade that moves the port can leave the old entry in place, and two entries sharing a name
+            # are rejected (DUPLOAI-3676). A future port change must rename this and both probes with it.
+            - name: http-8080
+              containerPort: {{ .Values.frontend.service.targetPort }}
+              protocol: TCP
+          livenessProbe:
+            {{- toYaml .Values.frontend.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.frontend.readinessProbe | nindent 12 }}
+          resources:
+            {{- toYaml .Values.frontend.resources | nindent 12 }}
+          volumeMounts:
+            - name: release-info
+              mountPath: /usr/share/nginx/html/ai-suite-dist/release
+              readOnly: true
+            {{- if .Values.frontend.customConfig.enabled }}
+            # Directory mount (no subPath): kubelet sync updates branding without a restart.
+            # Intentionally no checksum annotation — it would force a rollout on every edit.
+            - name: custom-config
+              mountPath: /usr/share/nginx/html/custom-config
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: release-info
+          downwardAPI:
+            items:
+              - path: release.json
+                fieldRef:
+                  fieldPath: metadata.annotations['duplo.io/release-info']
+        {{- if .Values.frontend.customConfig.enabled }}
+        - name: custom-config
+          configMap:
+            name: {{ include "duplo-ai-helpdesk.frontend.customConfigMapName" . }}
+        {{- end }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.frontend.nodeSelector) | fromYaml }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.frontend.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $tolerations := concat (default (list) .Values.frontend.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -1,0 +1,138 @@
+# Builds the MongoDB 7.0.14 images the chart pins with libbrotli1 patched, from the Dockerfiles in
+# .github/mongodb-images. Each architecture builds on its own runner (mongod on arm64 needs ARMv8.2-A, which emulation
+# does not promise), then the image is scanned and run through smoke.sh from a registry on the runner, by digest.
+# A dispatch from main with publish set, or adding the publish-images label to a PR, pushes those same OCI layouts to
+# Quay, so the tested digests are published.
+name: Patched MongoDB images
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - '.github/mongodb-images/**'
+      - '.github/workflows/mongodb-images.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Push the tested images to quay.io/duplocloud/mongodb. Never moves a tag that already exists.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  REPO: quay.io/duplocloud/mongodb
+  BITNAMI_TAG: 7.0.14-debian-12-r3-p1
+  OFFICIAL_TAG: 7.0.14-p1
+  CVE: CVE-2026-111497
+  TRIVY: aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.arch }})
+    if: github.event.action != 'labeled' || github.event.label.name == 'publish-images'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            images: bitnami official
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            images: official
+    env:
+      ARCH: ${{ matrix.arch }}
+      IMAGES: ${{ matrix.images }}
+    steps:
+      - if: inputs.publish && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::A publish dispatch runs only from main, and this run is on $GITHUB_REF. Nothing was pushed." \
+            "To publish from a PR branch, add the publish-images label to the PR."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Install crane
+        run: .github/mongodb-images/install-crane.sh
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          docker run -d -p 127.0.0.1:5000:5000 registry:3.1.2@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3
+          echo "| Image | Platform | Manifest digest |" >>"$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- | --- |" >>"$GITHUB_STEP_SUMMARY"
+          for img in $IMAGES; do
+            layout=layouts/$img-$ARCH
+            docker buildx build --platform "linux/$ARCH" --provenance=false -f ".github/mongodb-images/$img.Dockerfile" \
+              --output "type=oci,dest=$layout,tar=false" .github/mongodb-images
+            digest=$(jq -r '.manifests[0].digest' "$layout/index.json")
+            crane push "$layout" "localhost:5000/$img@$digest" >/dev/null
+            docker pull -q "localhost:5000/$img@$digest"
+            echo "${img^^}_REF=localhost:5000/$img@$digest" >>"$GITHUB_ENV"
+            echo "| $img | linux/$ARCH | \`$digest\` |" >>"$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Scan
+        run: |
+          set -euo pipefail
+          echo "| Image | libbrotli1 | Critical + high | Fixable |" >>"$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- | --- | --- |" >>"$GITHUB_STEP_SUMMARY"
+          for img in $IMAGES; do
+            ref_var=${img^^}_REF
+            report=$RUNNER_TEMP/$img.json
+            brotli=$(docker run --rm --entrypoint dpkg-query "${!ref_var}" -W -f '${Version}' libbrotli1)
+            docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+              "$TRIVY" image --quiet --scanners vuln --format json "${!ref_var}" >"$report"
+            jq -r --arg img "$img-$ARCH" --arg brotli "$brotli" '
+              [.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL" or .Severity == "HIGH")]
+              | "| \($img) | \($brotli) | \(length) | \(map(select((.FixedVersion // "") != "")) | length) |"
+            ' "$report" >>"$GITHUB_STEP_SUMMARY"
+            hits=$(jq --arg cve "$CVE" '[.Results[]?.Vulnerabilities[]? | select(.VulnerabilityID == $cve)] | length' "$report")
+            [ "$hits" = 0 ] || { echo "::error::$img-$ARCH still carries $CVE"; exit 1; }
+          done
+
+      - name: Backup round trip
+        run: .github/mongodb-images/smoke.sh "$OFFICIAL_REF" "${BITNAMI_REF:-}"
+
+      - if: (inputs.publish && github.ref == 'refs/heads/main') || github.event.label.name == 'publish-images'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: layouts-${{ matrix.arch }}
+          path: layouts/
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: (inputs.publish && github.ref == 'refs/heads/main') || github.event.label.name == 'publish-images'
+    runs-on: ubuntu-24.04
+    concurrency: mongodb-images-publish
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: layouts-*
+          merge-multiple: true
+          path: layouts
+
+      - name: Install crane
+        run: .github/mongodb-images/install-crane.sh
+
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: quay.io
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_PASSWORD }}
+
+      - name: Push and tag
+        run: .github/mongodb-images/publish.sh layouts

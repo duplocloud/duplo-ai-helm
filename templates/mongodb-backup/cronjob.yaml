@@ -1,0 +1,143 @@
+{{- if and (include "duplo-ai-helpdesk.mongoInCluster" .) .Values.mongodbBackup.enabled }}
+{{- /*
+Backup CronJob supports both providers:
+  - Bitnami   (mongodb.enabled=true):            uses the Bitnami image + secret key "mongodb-root-password"
+  - self-hosted (mongodb.selfHosted.enabled=true): uses the multi-arch upstream image + secret key "MONGO_INITDB_ROOT_PASSWORD"
+Both dump against the corresponding <release>-mongodb[-selfhosted] Service.
+*/}}
+{{- $selfHosted := .Values.mongodb.selfHosted.enabled -}}
+{{- $backup := ternary
+      (dict "image"     (printf "%s:%s" .Values.mongodb.selfHosted.image.repository .Values.mongodb.selfHosted.image.tag)
+            "host"      (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .)
+            "secret"    (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .)
+            "secretKey" "MONGO_INITDB_ROOT_PASSWORD"
+            "runAsUser" 999)
+      (dict "image"     (printf "%s/%s:%s" .Values.mongodb.image.registry .Values.mongodb.image.repository .Values.mongodb.image.tag)
+            "host"      (include "duplo-ai-helpdesk.mongodb.fullname" .)
+            "secret"    (include "duplo-ai-helpdesk.mongodb.fullname" .)
+            "secretKey" "mongodb-root-password"
+            "runAsUser" 1001)
+      $selfHosted -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-mongodb-backup
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mongodb-backup
+spec:
+  schedule: {{ .Values.mongodbBackup.schedule | quote }}
+  concurrencyPolicy: Allow
+  failedJobsHistoryLimit: {{ .Values.mongodbBackup.failedJobsHistoryLimit }}
+  successfulJobsHistoryLimit: {{ .Values.mongodbBackup.successfulJobsHistoryLimit }}
+  {{- with .Values.mongodbBackup.startingDeadlineSeconds }}
+  startingDeadlineSeconds: {{ . }}
+  {{- end }}
+  jobTemplate:
+    spec:
+      {{- with .Values.mongodbBackup.backoffLimit }}
+      backoffLimit: {{ . }}
+      {{- end }}
+      {{- with .Values.mongodbBackup.ttlSecondsAfterFinished }}
+      ttlSecondsAfterFinished: {{ . }}
+      {{- end }}
+      template:
+        metadata:
+          labels:
+            {{- include "duplo-ai-helpdesk.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: mongodb-backup
+        spec:
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          restartPolicy: OnFailure
+          securityContext:
+            fsGroup: {{ $backup.runAsUser }}
+            runAsNonRoot: true
+            runAsUser: {{ $backup.runAsUser }}
+            runAsGroup: {{ $backup.runAsUser }}
+          {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.mongodbBackup.nodeSelector) | fromYaml }}
+          {{- with $nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.mongodbBackup.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- $tolerations := concat (default (list) .Values.mongodbBackup.tolerations) (default (list) .Values.tolerations) }}
+          {{- with $tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: mongodump
+              {{- /*
+              mongodbBackup.image, when set, overrides the provider default above — it is
+              the multi-arch MongoDB Inc build by default, which is correct for BOTH
+              providers. The Bitnami tag the sub-chart pins is linux/amd64 only, and this
+              pod (unlike mongod) has no PVC anchoring it to a node, so on a mixed or
+              Graviton cluster it lands on arm64 and the pull fails. Unset fields fall back
+              to mongodb.image.*; `mongodbBackup.image: null` falls back to the provider
+              default ($backup.image) entirely.
+              */}}
+              {{- $backupImage := .Values.mongodbBackup.image | default dict }}
+              {{- if $backupImage }}
+              {{- $registry := $backupImage.registry | default .Values.mongodb.image.registry }}
+              {{- $repository := $backupImage.repository | default .Values.mongodb.image.repository }}
+              {{- $tag := $backupImage.tag | default .Values.mongodb.image.tag }}
+              image: {{ printf "%s/%s:%s" $registry $repository $tag | quote }}
+              {{- else }}
+              image: {{ $backup.image | quote }}
+              {{- end }}
+              imagePullPolicy: {{ $backupImage.pullPolicy | default "IfNotPresent" }}
+              env:
+                - name: MONGODB_ROOT_USER
+                  value: {{ .Values.mongodb.auth.rootUser | quote }}
+                - name: MONGODB_ROOT_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $backup.secret }}
+                      key: {{ $backup.secretKey }}
+                - name: MONGODB_SERVICE_NAME
+                  value: {{ $backup.host }}
+                - name: MONGODB_PORT_NUMBER
+                  value: "27017"
+                - name: MONGODUMP_DIR
+                  value: {{ .Values.mongodbBackup.storage.mountPath | quote }}
+              command:
+                - /bin/sh
+                - -c
+                - >-
+                  mongodump --username=${MONGODB_ROOT_USER} --password=${MONGODB_ROOT_PASSWORD}
+                  --authenticationDatabase=admin --host=${MONGODB_SERVICE_NAME} --port=${MONGODB_PORT_NUMBER}
+                  --gzip --archive=${MONGODUMP_DIR}/mongodump-$(date '+%Y-%m-%d-%H-%M').gz
+              volumeMounts:
+                - name: datadir
+                  mountPath: {{ .Values.mongodbBackup.storage.mountPath | quote }}
+                  {{- with .Values.mongodbBackup.storage.subPath }}
+                  subPath: {{ . | quote }}
+                  {{- end }}
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                {{- toYaml .Values.mongodbBackup.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: {{ $backup.runAsUser }}
+                capabilities:
+                  drop:
+                    - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+          volumes:
+            - name: datadir
+              persistentVolumeClaim:
+                claimName: {{ .Values.mongodbBackup.storage.existingClaim | default (printf "%s-mongodump" (include "duplo-ai-helpdesk.mongodb.fullname" .)) }}
+            - name: tmp
+              emptyDir: {}
+{{- end }}

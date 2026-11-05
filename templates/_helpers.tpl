@@ -1,0 +1,993 @@
+{{/*
+Expand the name of the chart.
+*/}}
+{{- define "duplo-ai-helpdesk.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Create a default fully qualified app name.
+We truncate at 63 chars because some Kubernetes name fields are limited to this (by the DNS naming spec).
+If release name contains chart name it will be used as a full name.
+*/}}
+{{- define "duplo-ai-helpdesk.fullname" -}}
+{{- if .Values.fullnameOverride }}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- $name := default .Chart.Name .Values.nameOverride }}
+{{- if contains $name .Release.Name }}
+{{- .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Create chart label value.
+*/}}
+{{- define "duplo-ai-helpdesk.chart" -}}
+{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Common labels
+*/}}
+{{- define "duplo-ai-helpdesk.labels" -}}
+helm.sh/chart: {{ include "duplo-ai-helpdesk.chart" . }}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+{{- if .Chart.AppVersion }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+{{- end }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}
+
+{{/*
+Selector labels (shared base)
+*/}}
+{{- define "duplo-ai-helpdesk.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "duplo-ai-helpdesk.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{/*
+Backend selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.backend.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: backend
+{{- end }}
+
+{{/*
+Frontend selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.frontend.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: frontend
+{{- end }}
+
+{{/*
+ServiceAccount name for the backend
+*/}}
+{{- define "duplo-ai-helpdesk.serviceAccountName" -}}
+{{- if .Values.backend.serviceAccount.create }}
+{{- default (printf "%s-backend" (include "duplo-ai-helpdesk.fullname" .)) .Values.backend.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.backend.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{/*
+Name of the Secret to use (existing or managed)
+*/}}
+{{- define "duplo-ai-helpdesk.secretName" -}}
+{{- if .Values.secrets.existingSecret }}
+{{- .Values.secrets.existingSecret }}
+{{- else }}
+{{- printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .) }}
+{{- end }}
+{{- end }}
+
+{{/*
+Name of the ConfigMap
+*/}}
+{{- define "duplo-ai-helpdesk.configMapName" -}}
+{{- printf "%s-config" (include "duplo-ai-helpdesk.fullname" .) }}
+{{- end }}
+
+{{/*
+Fails the render if both MongoDB providers are enabled at once. Included from
+the top of every mongodb template so the guard fires ahead of any `required`
+value checks in those same templates (Helm renders templates in path order, so
+templates/mongodb/*.yaml is emitted before templates/validate.yaml — a raw
+`required` there would pre-empt this guard's error message).
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.validate" -}}
+{{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled -}}
+{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the multi-arch StatefulSet (Graviton/arm64)." -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Fully-qualified name of the Bitnami MongoDB sub-chart release. Matches the
+Bitnami mongodb.fullname in the common case (<release>-mongodb) and is the name of
+both the MongoDB Service and the root-password Secret it creates.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.fullname" -}}
+{{- printf "%s-mongodb" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Fully-qualified name of the self-hosted MongoDB StatefulSet, Service, and Secret.
+Deliberately distinct from the Bitnami sub-chart's name so the two providers can
+co-exist side by side during a mongodump/mongorestore migration and never collide
+on PVC, Service, StatefulSet, or Deployment names.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedFullname" -}}
+{{- printf "%s-mongodb-selfhosted" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+MongoDB connection string. Selects the correct in-cluster hostname based on which
+provider is enabled:
+  - mongodb.enabled=true            → <release>-mongodb              (Bitnami sub-chart)
+  - mongodb.selfHosted.enabled=true → <release>-mongodb-selfhosted   (self-hosted StatefulSet)
+Falls back to secrets.mongoDbConnectionString when neither is on (external MongoDB).
+*/}}
+{{- define "duplo-ai-helpdesk.mongoConnectionString" -}}
+{{- if .Values.mongodb.enabled -}}
+{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.fullname" .) -}}
+{{- else if .Values.mongodb.selfHosted.enabled -}}
+{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
+{{- else -}}
+{{- .Values.secrets.mongoDbConnectionString -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The in-cluster MongoDB Service hostname the backend should wait on. Resolves to
+whichever provider is enabled; empty when running against external MongoDB.
+*/}}
+{{- define "duplo-ai-helpdesk.mongoServiceHost" -}}
+{{- if .Values.mongodb.enabled -}}
+{{- include "duplo-ai-helpdesk.mongodb.fullname" . -}}
+{{- else if .Values.mongodb.selfHosted.enabled -}}
+{{- include "duplo-ai-helpdesk.mongodb.selfHostedFullname" . -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Whether any in-cluster MongoDB provider is enabled. Use this to gate wait-for-mongo
+init containers, backup jobs, and any other template that only makes sense when
+we're running mongod inside the cluster (as opposed to pointing at external Atlas).
+*/}}
+{{- define "duplo-ai-helpdesk.mongoInCluster" -}}
+{{- if or .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled }}true{{- end }}
+{{- end }}
+
+{{/*
+Quotes a ClickHouse ADO.NET connection-string field value if it contains a
+delimiter character, following System.Data.Common.DbConnectionStringBuilder's
+quoting rules (the parser ClickHouse.Client's ClickHouseConnection is built on):
+wrap in double quotes, doubling any embedded double quote. Without this, a
+username/password containing ';' or '=' silently truncates or mis-parses the
+field instead of failing loudly.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseConnStringValue" -}}
+{{- if or (contains ";" .) (contains "=" .) (contains "\"" .) (contains "'" .) -}}
+"{{ . | replace "\"" "\"\"" }}"
+{{- else -}}
+{{ . }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Fully qualified name the ClickHouse sub-chart gives its own resources (Service,
+Secret, StatefulSet). Mirrors common.names.fullname (vendored in the sub-chart)
+exactly, by calling that same shared named template with a context shaped the
+way the sub-chart's own templates call it — rather than re-guessing the
+<release>-clickhouse convention, which diverges the moment clickhouse.
+fullnameOverride is set.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseFullname" -}}
+{{- include "common.names.fullname" (dict "Values" .Values.clickhouse "Chart" (dict "Name" "clickhouse") "Release" .Release) -}}
+{{- end -}}
+
+{{/*
+ClickHouse admin password: clickhouse.auth.password if set, else generated once
+and persisted across upgrades by reading it back from this release's own
+Secret — same lookup-then-randAlphaNum pattern secret.yaml already uses for
+Authentication__JwtSharedSecret and Encryption__MasterKey. This is the single
+source of truth for the password: clickhouse.auth.existingSecret (values.yaml)
+points the sub-chart at the Secret this value is rendered into, so the
+sub-chart never generates a password of its own to drift out of sync with it.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseAdminPassword" -}}
+{{- if .Values.clickhouse.auth.password }}
+{{- .Values.clickhouse.auth.password }}
+{{- else }}
+{{- (lookup "v1" "Secret" .Release.Namespace (printf "%s-clickhouse-auth" .Release.Name)) | dig "data" "admin-password" "" | b64dec | default (randAlphaNum 32) }}
+{{- end }}
+{{- end }}
+
+{{/*
+ClickHouse connection string (ADO.NET style, consumed by Duplo.Ai.Common's
+ClickHouseAuditOptions), built from explicit host/username/password rather than
+deriving the password itself — templates/clickhouse-secret.yaml computes the
+password exactly once via clickHouseAdminPassword and passes that same string
+in here, so the admin-password key and this connection string's Password=
+field can never diverge. (They did during development: calling
+clickHouseAdminPassword a second time here, independently, meant its
+randAlphaNum fallback generated a different value each call, since nothing
+caches it between calls within one render.) Escapes both fields via
+clickHouseConnStringValue so a value containing ';', '=', '"' or "'" is still
+handled correctly.
+Takes a dict: host, username, password, and optionally database (default "audit"; the Langfuse
+session-search string passes "langfuse" — same instance and admin credentials, another database).
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseConnStringFor" -}}
+{{- $username := include "duplo-ai-helpdesk.clickHouseConnStringValue" .username }}
+{{- $password := include "duplo-ai-helpdesk.clickHouseConnStringValue" .password }}
+{{- printf "Host=%s;Port=8123;Database=%s;Username=%s;Password=%s" .host (.database | default "audit") $username $password }}
+{{- end }}
+
+{{/*
+Name and key of the Secret the backend should read Audit__ClickHouse__ConnectionString
+from as an explicit env var, bypassing envFrom entirely — empty when neither
+case applies, meaning the backend relies on envFrom's Secret instead (which only
+ever carries this key via secrets.clickHouseConnectionString/externalClickhouse.connectionUrl,
+and only when secrets.existingSecret is unset). See the backend Deployment's env block.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseEnvSecretName" -}}
+{{- if .Values.clickhouse.enabled }}
+{{- printf "%s-clickhouse-auth" .Release.Name }}
+{{- else if .Values.externalClickhouse.existingSecret }}
+{{- tpl .Values.externalClickhouse.existingSecret . }}
+{{- end }}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.clickHouseEnvSecretKey" -}}
+{{- if .Values.clickhouse.enabled }}
+{{- print "Audit__ClickHouse__ConnectionString" }}
+{{- else if .Values.externalClickhouse.existingSecret }}
+{{- tpl .Values.externalClickhouse.existingSecretKey . }}
+{{- end }}
+{{- end }}
+
+{{/*
+The Langfuse project id, read from the single place that defines it: LANGFUSE_INIT_PROJECT_ID in
+langfuse-stack.langfuse.additionalEnv, which is what Langfuse seeds itself with on first start
+(it generates a cuid of its own when that is unset).
+
+This exists so the backend does not carry a second, independent copy of the same literal. The two
+must agree: Langfuse:ClickHouse:ProjectId pins every session-search query to one project, and
+project_id leads Langfuse's ClickHouse primary key, so a mismatch does not fail loudly — it filters
+on a project that has no traces and the Sessions dashboard renders empty, which is indistinguishable
+from "nobody has used it yet". Deriving both from this one value makes that drift impossible rather
+than merely documented.
+
+Returns "" when langfuse-stack is disabled or the var is absent; configmap.yaml then omits the key
+rather than sending an empty one, leaving the backend's own default in force (session search is
+disabled in that case anyway -- Langfuse__ClickHouse__Enabled is gated on langfuse-stack.enabled
+too). A values file that overrides additionalEnv drops every LANGFUSE_INIT_* var, since Helm
+replaces lists wholesale — validateRequired already fails the render for that case via
+LANGFUSE_INIT_USER_EMAIL, so this does not repeat it.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProjectId" -}}
+{{- $langfuse := index .Values "langfuse-stack" }}
+{{- $projectId := "" }}
+{{- if $langfuse.enabled }}
+{{- range (default (list) $langfuse.langfuse.additionalEnv) }}
+{{- if eq .name "LANGFUSE_INIT_PROJECT_ID" }}
+{{- $projectId = .value }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $projectId }}
+{{- end }}
+
+{{/*
+Build provenance annotations (omitted when values are empty)
+*/}}
+{{- define "duplo-ai-helpdesk.buildAnnotations" -}}
+{{- if .Values.build.sha }}
+duplo.io/build-sha: {{ .Values.build.sha | quote }}
+{{- end }}
+{{- if .Values.build.ref }}
+duplo.io/build-ref: {{ .Values.build.ref | quote }}
+{{- end }}
+{{- if .Values.build.tag }}
+duplo.io/build-tag: {{ .Values.build.tag | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+Validate required values.
+jwtSharedSecret is no longer required when secrets.existingSecret is not set — secret.yaml
+auto-generates and persists it (same lookup-and-reuse pattern as encryptionMasterKey) so it
+survives helm upgrade without invalidating already-issued tokens. existingSecret consumers are
+still responsible for setting Authentication__JwtSharedSecret themselves, since the chart never
+manages that Secret's contents.
+Fails if nfs-server is enabled alongside an explicit storageClass (conflicting config).
+*/}}
+{{- define "duplo-ai-helpdesk.validateRequired" -}}
+{{- /* secrets.langfuseClickHouseConnectionString was removed (DUPLOAI-4514): session search is
+       gated on langfuse-stack.enabled alone, so a value left set would be silently ignored. Fail
+       loudly instead. Only a non-empty value fails -- values files that carry every chart key
+       hold it as '', which is harmless. No version in the message: the chart version and
+       appVersion differ, and either would read as wrong to someone checking `helm list`. */}}
+{{- if .Values.secrets.langfuseClickHouseConnectionString }}
+{{- fail "secrets.langfuseClickHouseConnectionString has been removed. External Langfuse ClickHouse is not supported (Audit Logs' externalClickhouse.* is unaffected); Langfuse session search requires langfuse-stack.enabled=true. Remove the value (DUPLOAI-4514)." }}
+{{- end }}
+{{- /* Drain budgets must stay meaningfully positive: the deployments derive the app's
+shutdown ceiling as grace - preStop - margin(30/70), so an undersized grace period
+renders a zero or NEGATIVE budget — no drain at all, silently inverting the feature
+(and helpdesk backends reject negative MaxWaitSeconds with a CrashLoopBackOff).
+Fail at render time instead. */}}
+{{- /* Components whose drain values are live: the agent's only count when it deploys. */}}
+{{- $drainComponents := list "backend" }}
+{{- if .Values.duploAgent.enabled }}{{- $drainComponents = append $drainComponents "duploAgent" }}{{- end }}
+{{- if .Values.gracefulDrain.enabled }}
+{{- range $name := $drainComponents }}
+{{- $c := index $.Values $name }}
+{{- $budget := sub (int $c.terminationGracePeriodSeconds) (int $c.preStopSleepSeconds) }}
+{{- /* Floor = drainBudget's largest margin (70, "maxwait") + a 30s minimum budget.
+       The margins live in duplo-ai-helpdesk.drainBudget below — keep in sync. */}}
+{{- if lt $budget 100 }}
+{{- fail (printf "%s.terminationGracePeriodSeconds (%v) must exceed %s.preStopSleepSeconds (%v) by at least 100s when gracefulDrain.enabled=true — the derived app drain budget (grace - preStop - 70s margin) would otherwise be zero or negative, i.e. no drain at all." $name $c.terminationGracePeriodSeconds $name $c.preStopSleepSeconds) }}
+{{- end }}
+{{- end }}
+{{- else }}
+{{- /* Flag-off floor: the agent's fallback grace must be a positive number — a nulled or
+       non-numeric value coerces to 0, making every agent pod deletion an instant SIGKILL. */}}
+{{- if and .Values.duploAgent.enabled (lt (int .Values.gracefulDrain.fallbackGracePeriodSeconds) 1) }}
+{{- fail "gracefulDrain.fallbackGracePeriodSeconds must be a positive number of seconds (it is the duplo-agent's terminationGracePeriodSeconds while gracefulDrain.enabled=false)." }}
+{{- end }}
+{{- /* Flag-off upgrade guard: unlike the backend (which never had the field), the agent's
+       terminationGracePeriodSeconds WAS live before this feature, and with the flag off the
+       pod now renders fallbackGracePeriodSeconds instead. An install that had raised the
+       agent knob would silently lose its drain window on upgrade, so fail at render time
+       and name the one-line values edit that fixes it. Tuned-to-the-fallback and
+       left-at-the-chart-default are both no-ops here, so neither fails. */}}
+{{- $agentGraceDefault := int (include "duplo-ai-helpdesk.duploAgent.defaultGracePeriodSeconds" .) }}
+{{- $agentGrace := int .Values.duploAgent.terminationGracePeriodSeconds }}
+{{- if and .Values.duploAgent.enabled (ne $agentGrace $agentGraceDefault) (ne $agentGrace (int .Values.gracefulDrain.fallbackGracePeriodSeconds)) }}
+{{- fail (printf "duploAgent.terminationGracePeriodSeconds (%v) is set but IGNORED while gracefulDrain.enabled=false — the agent pod renders gracefulDrain.fallbackGracePeriodSeconds (%v) instead, so the override would be silently dropped. Move the value to gracefulDrain.fallbackGracePeriodSeconds, or set gracefulDrain.enabled=true (drain-capable images required — see values.yaml)." .Values.duploAgent.terminationGracePeriodSeconds .Values.gracefulDrain.fallbackGracePeriodSeconds) }}
+{{- end }}
+{{- end }}
+{{- /* A PDB with maxUnavailable 0 blocks ALL voluntary evictions (deadlocking node drains
+       against the drain grace period), and nil renders a PDB the API server rejects. */}}
+{{- range $name := $drainComponents }}
+{{- $pdb := (index $.Values $name).podDisruptionBudget }}
+{{- if and $pdb.enabled (lt (int $pdb.maxUnavailable) 1) }}
+{{- fail (printf "%s.podDisruptionBudget.maxUnavailable must be >= 1 when the PDB is enabled — 0 blocks all voluntary evictions and deadlocks node drains; unset renders an invalid PDB." $name) }}
+{{- end }}
+{{- end }}
+{{- $nfsServer := index .Values "nfs-server" }}
+{{- if and $nfsServer.enabled .Values.backend.persistence.storageClass }}
+{{- fail "nfs-server.enabled=true conflicts with backend.persistence.storageClass being set. Use an external StorageClass OR the in-cluster NFS server, not both. Set nfs-server.enabled=false to use the external StorageClass." }}
+{{- end }}
+{{- if and .Values.backend.persistence.enabled (not $nfsServer.enabled) (not .Values.backend.persistence.storageClass) (not .Values.backend.persistence.existingClaim) }}
+{{- fail "backend.persistence is enabled but no storage is configured. Either set nfs-server.enabled=true for in-cluster NFS, set backend.persistence.storageClass to an external StorageClass (e.g. efs-sc), or set backend.persistence.existingClaim to use a pre-existing PVC." }}
+{{- end }}
+{{- if .Values.internalIngress.enabled }}
+{{- range .Values.internalIngress.paths }}
+{{- if and (eq .service "duplo-agent") (not $.Values.duploAgent.enabled) }}
+{{- fail "internalIngress has a path routing to 'duplo-agent' but duploAgent.enabled=false. Set duploAgent.enabled=true or remove the duplo-agent path from internalIngress.paths." }}
+{{- end }}
+{{- if and (eq .service "helpdesk-mcp") (not $.Values.helpdeskMcp.enabled) }}
+{{- fail "internalIngress has a path routing to 'helpdesk-mcp' but helpdeskMcp.enabled=false. Set helpdeskMcp.enabled=true or remove the helpdesk-mcp path from internalIngress.paths." }}
+{{- end }}
+{{- if and (eq .service "core-mcp") (not $.Values.coreMcp.enabled) }}
+{{- fail "internalIngress has a path routing to 'core-mcp' but coreMcp.enabled=false. Set coreMcp.enabled=true or remove the core-mcp path from internalIngress.paths." }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if .Values.collector.enabled }}
+{{- if and .Values.collector.auth.enabled (empty .Values.collector.auth.credentials) }}
+{{- fail "collector.auth.enabled=true needs collector.auth.credentials, at least one entry (type license or cloud). Add one, or set collector.auth.enabled=false." }}
+{{- end }}
+{{- if .Values.collector.auth.enabled }}
+{{- range $index, $credential := .Values.collector.auth.credentials }}
+{{- if kindIs "map" $credential }}
+{{- $token := get $credential "token" }}
+{{- if and $token (not (contains "{{env." (toString $token))) }}
+{{- fail (printf "collector.auth.credentials[%d].token is a literal value and would be rendered in plaintext into the collector ConfigMap. Use tokenFile pointing at a file in a mounted Secret (collector.extraVolumes and collector.extraVolumeMounts). If you must use an environment placeholder such as \"{{env.COLLECTOR_LICENSE_TOKEN}}\", set that variable with valueFrom.secretKeyRef, never a plain value." $index) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if empty .Values.collector.product.instance }}
+{{- fail "collector.product.instance is required when collector.enabled=true. Set a unique operator-provided value per cloud environment and cloud identity." }}
+{{- end }}
+{{- if empty .Values.collector.serviceAccount.irsaRoleArn }}
+{{- fail "collector.serviceAccount.irsaRoleArn is required when collector.enabled=true. Set the target IAM role ARN used by collector cloud identity." }}
+{{- end }}
+{{- end }}
+{{- if .Values.gateway.enabled }}
+{{- if empty .Values.gateway.className }}
+{{- fail "gateway.className is required when gateway.enabled=true. Default is \"gke-l7-global-external-managed\" for GCP GKE. Enable the Gateway API controller with: gcloud container clusters update <CLUSTER> --gateway-api=standard --region=<REGION>" }}
+{{- end }}
+{{- if and (empty .Values.gateway.tls.certMap) (empty .Values.gateway.tls.preSharedCerts) (empty .Values.gateway.tls.secretName) }}
+{{- fail "The external Gateway is HTTPS-only and requires a TLS certificate source. Set exactly one of: gateway.tls.certMap (Certificate Manager), gateway.tls.preSharedCerts (Google-managed SSL cert), or gateway.tls.secretName (Kubernetes TLS Secret)." }}
+{{- end }}
+{{- if empty .Values.config.authFrontendBaseUrl }}
+{{- fail "config.authFrontendBaseUrl is required when gateway.enabled=true. It is used as the primary HTTPRoute hostname." }}
+{{- end }}
+{{- end }}
+{{- $langfuse := index .Values "langfuse-stack" }}
+{{- if $langfuse.enabled }}
+{{- if empty .Values.langfuseProxy.hostname }}
+{{- fail "langfuseProxy.hostname is required when langfuse-stack.enabled=true. It is the public host users reach Langfuse on, via the SSO proxy." }}
+{{- end }}
+{{- $nextauthUrl := $langfuse.langfuse.nextauth.url }}
+{{- if empty $nextauthUrl }}
+{{- fail "langfuse-stack.langfuse.nextauth.url is required when langfuse-stack.enabled=true. Set it to https://<langfuseProxy.hostname> -- Langfuse builds its OAuth callback from this value." }}
+{{- end }}
+{{- $proxyHost := .Values.langfuseProxy.hostname | trimPrefix "https://" | trimPrefix "http://" | trimSuffix "/" }}
+{{- $nextauthHost := $nextauthUrl | trimPrefix "https://" | trimPrefix "http://" | trimSuffix "/" }}
+{{- if ne $proxyHost $nextauthHost }}
+{{- fail (printf "langfuse-stack.langfuse.nextauth.url (%s) must point at the same host as langfuseProxy.hostname (%s). A mismatch breaks the NextAuth callback and leaves users stuck in a login redirect loop." $nextauthHost $proxyHost) }}
+{{- end }}
+{{- /* The shared-account email is defined once via YAML anchor, but a -f override
+       replaces values outright and does not carry the anchor -- so re-check that
+       the account the proxy signs into is the one Langfuse actually seeds.
+       This must fail CLOSED: Helm replaces lists wholesale, so a values file that
+       sets langfuse-stack.langfuse.additionalEnv for any reason silently drops all
+       the LANGFUSE_INIT_* vars. Then Langfuse never seeds the shared org/project/
+       user or the agent's API key pair, and every SSO login dead-ends on
+       Langfuse's own sign-in page (the SESSION LIFETIME INVARIANT dead end) while
+       tracing silently produces nothing. An empty $seededEmail IS that scenario,
+       so it is an error, not a pass. */}}
+{{- $seededEmail := "" }}
+{{- range (default (list) $langfuse.langfuse.additionalEnv) }}
+{{- if eq .name "LANGFUSE_INIT_USER_EMAIL" }}
+{{- $seededEmail = .value }}
+{{- end }}
+{{- end }}
+{{- if empty $seededEmail }}
+{{- fail "langfuse-stack.langfuse.additionalEnv has no LANGFUSE_INIT_USER_EMAIL entry. Helm replaces lists wholesale, so overriding additionalEnv in a values file drops every LANGFUSE_INIT_* var the chart defines -- Langfuse would never seed the shared account the SSO proxy signs users into, and every login would dead-end on Langfuse's own sign-in page. Re-add all LANGFUSE_INIT_* entries from the chart's default values.yaml alongside your additions." }}
+{{- end }}
+{{- if ne $seededEmail .Values.langfuseProxy.sharedAccount.email }}
+{{- fail (printf "langfuseProxy.sharedAccount.email (%s) must match LANGFUSE_INIT_USER_EMAIL (%s) in langfuse-stack.langfuse.additionalEnv. The proxy would otherwise try to sign in as an account Langfuse never created." .Values.langfuseProxy.sharedAccount.email $seededEmail) }}
+{{- end }}
+{{- /* Datastore fullnameOverride / release-name consistency check.
+       postgresql/redis/s3.fullnameOverride are pinned to a literal
+       "helpdesk-langfuse-stack-<component>" prefix (see the comments on each
+       in values.yaml) because values.yaml cannot reference .Release.Name --
+       Helm never templates values files. Installing under any other release
+       name silently breaks nothing at render time; it produces a chart that
+       renders fine but points Langfuse at datastore Service names that don't
+       exist, which only surfaces later as connection failures inside the
+       Langfuse pods. Fail loudly here instead.
+       Only checked when that component is actually bundled (.deploy=true).
+       ClickHouse is not in this list: it is never bundled (see the deploy=true
+       guard below) and its release-name-pinned fields are checked separately. */}}
+{{- $datastoreOverrides := dict
+      "postgresql" $langfuse.postgresql.fullnameOverride
+      "redis"      $langfuse.redis.fullnameOverride
+      "s3"         $langfuse.s3.fullnameOverride }}
+{{- range $component, $override := $datastoreOverrides }}
+{{- if (index $langfuse $component).deploy }}
+{{- $suffix := printf "-langfuse-stack-%s" $component }}
+{{- if not (hasSuffix $suffix $override) }}
+{{- fail (printf "langfuse-stack.%s.fullnameOverride (%s) does not end in %q -- it must match the pattern <releaseName>%s for Langfuse's own hostname helpers to find this Service." $component $override $suffix $suffix) }}
+{{- end }}
+{{- $expectedRelease := trimSuffix $suffix $override }}
+{{- if ne $.Release.Name $expectedRelease }}
+{{- fail (printf "This release is named %q, but langfuse-stack.%s.fullnameOverride (%s) is pinned to release %q (values.yaml cannot reference .Release.Name -- see the comment on this value). Either install this chart as release %q, or update postgresql/redis/s3.fullnameOverride under langfuse-stack to all use the %q prefix." $.Release.Name $component $override $expectedRelease $expectedRelease $.Release.Name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* Langfuse's ClickHouse is ALWAYS the chart's shared instance (the top-level
+       clickhouse sub-chart). Bundling an isolated one via
+       langfuse-stack.clickhouse.deploy=true is not supported and is rejected
+       outright rather than half-working: values.yaml pins
+       langfuse-stack.clickhouse.host to the shared Service, and the vendored
+       Langfuse chart's hostname helper checks .host BEFORE .deploy, so
+       deploy=true would render a second ClickHouse StatefulSet that nothing
+       ever connects to while CLICKHOUSE_URL still pointed at the shared one --
+       paying for an instance with no consumer. */}}
+{{- if $langfuse.clickhouse.deploy }}
+{{- fail "langfuse-stack.clickhouse.deploy=true is not supported. Langfuse uses the chart's shared ClickHouse instance (the top-level clickhouse sub-chart): langfuse-stack.clickhouse.host is pinned to it, and the Langfuse chart resolves .host before .deploy, so a bundled instance would be deployed but never connected to. Leave deploy=false and set clickhouse.enabled=true." }}
+{{- end }}
+{{- /* The shared instance must actually be deployed. deploy=false only tells
+       Langfuse "don't bundle your own ClickHouse" -- it does not itself enable
+       the chart's top-level clickhouse sub-chart. Without this check, that
+       combination renders fine but leaves Langfuse pointed at a
+       "helpdesk-clickhouse" host that was never deployed, surfacing only
+       later as a runtime crash-loop (confirmed live) instead of a render-time
+       error. */}}
+{{- if not .Values.clickhouse.enabled }}
+{{- fail "langfuse-stack.enabled=true requires the shared ClickHouse instance, but clickhouse.enabled=false. Set clickhouse.enabled=true (and clickhouse.auth.password) -- Langfuse stores every trace, observation and score there." }}
+{{- end }}
+{{- /* Shared-ClickHouse wiring consistency. Three fields under
+       langfuse-stack.clickhouse are literals that must agree with the shared
+       instance's own configuration, and a mismatch renders clean and fails
+       only at runtime:
+       - host / auth.existingSecret are pinned to "<release>-clickhouse" (the
+         sub-chart's unaliased fullname), so a non-default release name that
+         the operator dutifully fixed for postgresql/redis/s3 (as the guard
+         above tells them to) would still leave Langfuse pointed at a
+         nonexistent ClickHouse host AND a nonexistent Secret.
+       - auth.username must equal clickhouse.auth.username: the Audit Logs
+         connection string follows clickhouse.auth.username, so overriding
+         that alone leaves Langfuse authenticating as a user that no longer
+         exists.
+       - database must not collide with the Audit Logs "audit" database that
+         shares the instance; both features run their own migrations. */}}
+{{- $sharedCh := printf "%s-clickhouse" .Release.Name }}
+{{- if ne $langfuse.clickhouse.host $sharedCh }}
+{{- fail (printf "langfuse-stack.clickhouse.host (%s) must be %q -- the shared ClickHouse Service is named <release>-clickhouse and this release is %q. values.yaml cannot reference .Release.Name, so set this explicitly when installing under a non-default release name." $langfuse.clickhouse.host $sharedCh .Release.Name) }}
+{{- end }}
+{{- $chAuthSecret := printf "%s-clickhouse-auth" .Release.Name }}
+{{- if ne $langfuse.clickhouse.auth.existingSecret $chAuthSecret }}
+{{- fail (printf "langfuse-stack.clickhouse.auth.existingSecret (%s) must be %q -- the shared ClickHouse admin password lives in the chart's own Secret <release>-clickhouse-auth (templates/clickhouse-secret.yaml) and this release is %q." $langfuse.clickhouse.auth.existingSecret $chAuthSecret .Release.Name) }}
+{{- end }}
+{{- if ne $langfuse.clickhouse.auth.username .Values.clickhouse.auth.username }}
+{{- fail (printf "langfuse-stack.clickhouse.auth.username (%s) must equal clickhouse.auth.username (%s). Both authenticate against the same shared instance, whose admin user is created from clickhouse.auth.username; the Audit Logs connection string follows that value, and Langfuse must too." $langfuse.clickhouse.auth.username .Values.clickhouse.auth.username) }}
+{{- end }}
+{{- if eq $langfuse.clickhouse.database "audit" }}
+{{- fail "langfuse-stack.clickhouse.database must not be \"audit\" -- that database belongs to the Audit Logs feature on the same shared instance, and both features run their own migrations against their database. Use a distinct name (default: langfuse)." }}
+{{- end }}
+{{- if ne $langfuse.clickhouse.database "langfuse" }}
+{{- fail (printf "langfuse-stack.clickhouse.database is %q but the shared instance only pre-creates \"langfuse\" (clickhouse.startdbScripts/02-create-langfuse-database.sh). Langfuse's migrations never CREATE DATABASE, so a database that is not pre-created fails with ClickHouse error 81. Either use the default name or add a matching startdbScripts entry." $langfuse.clickhouse.database) }}
+{{- end }}
+{{- end }}
+{{- /* Node-scheduling isolation check, for every pod a sub-chart renders.
+       This chart pins its own pods to the tenant's dedicated nodes through
+       .Values.nodeSelector and .Values.global.nodeSelector -- set per release
+       by the deploying tooling, not by this chart's defaults (it can't know
+       the tenant name). Sub-charts cannot read the parent's top-level
+       nodeSelector, only .Values.global. On a shared multi-tenant cluster a
+       pod that misses the pin can land on a DIFFERENT tenant's nodes, and
+       DuploCloud network-isolates tenants from each other, so that pod can't
+       reach cluster DNS or its own dependencies. This has broken a real
+       deployment (CrashLoopBackOff with no obvious cause), so fail at render
+       time instead.
+       The rule: every sub-chart pod that will render must end up with every
+       key/value of the release pin (global.nodeSelector with the top-level
+       nodeSelector merged over it, i.e. what this chart's own pods get before
+       their per-component keys). The check works out the selector each pod
+       will actually get rather than looking for set keys, so one rule covers
+       every way of missing the pin:
+       - only the top-level nodeSelector is set (sub-charts can't see it);
+       - an explicit sub-chart map, including `{}`, REPLACES the inherited
+         global.nodeSelector instead of adding to it, so a map that lacks a
+         pinned key drops that key (full-dump values files carry `{}` on
+         every component);
+       - ClickHouse Keeper (off in this chart) has no global default, so it
+         must repeat the pin itself;
+       - postgresql's password-update Job has no nodeSelector setting at all.
+       Inheritance comes from tpl-string defaults that render
+       global.nodeSelector: in values.yaml for the main clickhouse and mongodb
+       pods, in the mongodb fork (15.6.26-duplocloud.1) for its arbiter,
+       hidden and backup CronJob, in the nfs-server-provisioner fork
+       (1.8.0-duplocloud.1, which also tpl-renders the value; upstream
+       does not), and in the langfuse fork
+       (1.5.38-duplocloud.3) for its bundled postgresql, valkey (redis) and
+       minio (s3), plus a coalesce fallback in langfuse web/worker. A chart
+       bump that drops one fails this check rather than silently un-pinning
+       those pods.
+       With nothing pinned (no global or top-level nodeSelector, e.g. a
+       single-tenant cluster) the check is skipped. */}}
+{{- $pin := include "duplo-ai-helpdesk.releaseNodeSelector" . | fromYaml }}
+{{- if $pin }}
+{{- $lf := index .Values "langfuse-stack" }}
+{{- $mongo := .Values.mongodb }}
+{{- $ch := .Values.clickhouse }}
+{{- $nfs := index .Values "nfs-server" }}
+{{- $pods := list }}
+{{- if $ch.enabled }}
+{{- $pods = append $pods (dict "key" "clickhouse.nodeSelector" "value" $ch.nodeSelector "scope" $ch) }}
+{{- if dig "keeper" "enabled" false $ch }}
+{{- $pods = append $pods (dict "key" "clickhouse.keeper.nodeSelector" "value" (dig "keeper" "nodeSelector" nil $ch) "scope" $ch "hint" "ClickHouse Keeper has no global.nodeSelector default (keeper is off in this chart), so set clickhouse.keeper.nodeSelector to every pinned pair") }}
+{{- end }}
+{{- end }}
+{{- if $mongo.enabled }}
+{{- $pods = append $pods (dict "key" "mongodb.nodeSelector" "value" $mongo.nodeSelector "scope" $mongo) }}
+{{- $replicaset := eq (toString $mongo.architecture) "replicaset" }}
+{{- if and $replicaset (dig "arbiter" "enabled" false $mongo) }}
+{{- $pods = append $pods (dict "key" "mongodb.arbiter.nodeSelector" "value" (dig "arbiter" "nodeSelector" nil $mongo) "scope" $mongo) }}
+{{- end }}
+{{- if and $replicaset (dig "hidden" "enabled" false $mongo) }}
+{{- $pods = append $pods (dict "key" "mongodb.hidden.nodeSelector" "value" (dig "hidden" "nodeSelector" nil $mongo) "scope" $mongo) }}
+{{- end }}
+{{- if dig "backup" "enabled" false $mongo }}
+{{- $pods = append $pods (dict "key" "mongodb.backup.cronjob.nodeSelector" "value" (dig "backup" "cronjob" "nodeSelector" nil $mongo) "scope" $mongo) }}
+{{- end }}
+{{- end }}
+{{- if $lf.enabled }}
+{{- $lfShared := dig "langfuse" "nodeSelector" nil $lf }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.langfuse.web.pod.nodeSelector" "coalesce" (list (dig "langfuse" "web" "pod" "nodeSelector" nil $lf) $lfShared)) }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.langfuse.worker.pod.nodeSelector" "coalesce" (list (dig "langfuse" "worker" "pod" "nodeSelector" nil $lf) $lfShared)) }}
+{{- $pg := $lf.postgresql }}
+{{- if $pg.deploy }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.primary.nodeSelector" "value" (dig "primary" "nodeSelector" nil $pg) "scope" $pg) }}
+{{- if eq (toString $pg.architecture) "replication" }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.readReplicas.nodeSelector" "value" (dig "readReplicas" "nodeSelector" nil $pg) "scope" $pg) }}
+{{- end }}
+{{- if dig "backup" "enabled" false $pg }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.backup.cronjob.nodeSelector" "value" (dig "backup" "cronjob" "nodeSelector" nil $pg) "scope" $pg) }}
+{{- end }}
+{{- if dig "passwordUpdateJob" "enabled" false $pg }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.postgresql.passwordUpdateJob" "unpinnable" true "hint" "this Job has no nodeSelector setting, so it cannot be pinned; disable it on a pinned release") }}
+{{- end }}
+{{- end }}
+{{- $redis := $lf.redis }}
+{{- if $redis.deploy }}
+{{- /* Mirrors valkey's primary/application.yaml: no primary workload with
+       primary.replicaCount 0 (unless it is a DaemonSet), or in replication
+       mode with sentinel (sentinel itself is rejected by the langfuse chart
+       while redis.deploy is true, so that branch is defensive). */}}
+{{- $redisReplication := eq (toString $redis.architecture) "replication" }}
+{{- $redisSentinel := dig "sentinel" "enabled" false $redis }}
+{{- $primaryKind := toString (dig "primary" "kind" "StatefulSet" $redis) }}
+{{- $primaryCount := int64 (dig "primary" "replicaCount" 1 $redis) }}
+{{- if and (or (eq $primaryKind "DaemonSet") (gt $primaryCount 0)) (or (not $redisReplication) (not $redisSentinel)) }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.redis.primary.nodeSelector" "value" (dig "primary" "nodeSelector" nil $redis) "scope" $redis) }}
+{{- end }}
+{{- if $redisReplication }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.redis.replica.nodeSelector" "value" (dig "replica" "nodeSelector" nil $redis) "scope" $redis) }}
+{{- end }}
+{{- end }}
+{{- $s3 := $lf.s3 }}
+{{- if $s3.deploy }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.s3.nodeSelector" "value" $s3.nodeSelector "scope" $s3) }}
+{{- if dig "provisioning" "enabled" false $s3 }}
+{{- $pods = append $pods (dict "key" "langfuse-stack.s3.provisioning.nodeSelector" "value" (dig "provisioning" "nodeSelector" nil $s3) "scope" $s3) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $nfs.enabled }}
+{{- $pods = append $pods (dict "key" "nfs-server.nodeSelector" "value" $nfs.nodeSelector "scope" $nfs) }}
+{{- end }}
+{{- $problems := list }}
+{{- range $pods }}
+{{- $effective := include "duplo-ai-helpdesk.subchartNodeSelector" (list $ .) | fromYaml }}
+{{- $missing := list }}
+{{- range $key, $value := $pin }}
+{{- if or (not (hasKey $effective $key)) (ne (toString (get $effective $key)) (toString $value)) }}
+{{- $missing = append $missing (printf "%s: %v" $key $value) }}
+{{- end }}
+{{- end }}
+{{- if $missing }}
+{{- $hint := "" }}
+{{- if .hint }}{{- $hint = printf " -- %s" .hint }}{{- end }}
+{{- $problems = append $problems (printf "%s (missing %s)%s" .key (join ", " $missing) $hint) }}
+{{- end }}
+{{- end }}
+{{- if $problems }}
+{{- fail (printf "These sub-chart pods would not get this release's node pinning, so they can schedule onto a different tenant's network-isolated nodes and lose connectivity to their own dependencies:\n  - %s\nSub-charts read only global.nodeSelector, never the top-level nodeSelector, and an explicit sub-chart nodeSelector (including {}) replaces global.nodeSelector instead of adding to it. Set global.nodeSelector to include every pair:\nglobal:\n  nodeSelector:%s\nthen remove the listed sub-chart nodeSelector keys from your values, or make each one repeat every pair. For a key meant only for this chart's own pods, use <component>.nodeSelector instead of the top-level nodeSelector." (join "\n  - " $problems) (toYaml $pin | nindent 4)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+The nodeSelector for one of this chart's own pods: global.nodeSelector, then
+the top-level nodeSelector, then the component's own nodeSelector, each
+overriding the one before. Builds a fresh map, so no value is modified in
+place, and treats a null at any level as empty. Takes (list $ <component
+nodeSelector>) and returns YAML; use it as
+  include "duplo-ai-helpdesk.nodeSelector" (list . .Values.backend.nodeSelector) | fromYaml
+*/}}
+{{- define "duplo-ai-helpdesk.nodeSelector" -}}
+{{- $root := index . 0 }}
+{{- mergeOverwrite (dict) (default (dict) $root.Values.global.nodeSelector) (default (dict) $root.Values.nodeSelector) (default (dict) (index . 1)) | toYaml }}
+{{- end }}
+
+{{/*
+The pin every pod in the release must carry: global.nodeSelector with the
+top-level nodeSelector merged over it. Takes the root context, returns YAML.
+*/}}
+{{- define "duplo-ai-helpdesk.releaseNodeSelector" -}}
+{{- mergeOverwrite (dict) (default (dict) .Values.global.nodeSelector) (default (dict) .Values.nodeSelector) | toYaml }}
+{{- end }}
+
+{{/*
+The nodeSelector a sub-chart pod will actually get, as the sub-chart itself
+resolves it. Takes (list $ <pod>), where <pod> is an entry from the isolation
+check in validateRequired:
+- "value": a Bitnami-style value. A string is tpl-rendered the way the
+  sub-chart renders it: against "scope", that sub-chart's own values, with
+  .Values.global set to the global values it receives. So both the default
+  (`toYaml .Values.global.nodeSelector`) and a string that reads the
+  sub-chart's own keys (e.g. `toYaml .Values.primary.extraNodeLabels`)
+  resolve as they will in the pod. A map is used as is, so it replaces
+  global rather than adding to it; anything else pins nothing.
+- "coalesce": langfuse web/worker's (pod, shared) values; the fork takes the
+  first non-empty of those and global.nodeSelector.
+- "unpinnable": the pod has no nodeSelector setting at all.
+Returns YAML.
+*/}}
+{{- define "duplo-ai-helpdesk.subchartNodeSelector" -}}
+{{- $root := index . 0 }}
+{{- $pod := index . 1 }}
+{{- $selector := dict }}
+{{- if $pod.unpinnable }}
+{{- else if hasKey $pod "coalesce" }}
+{{- $value := coalesce (index $pod.coalesce 0) (index $pod.coalesce 1) $root.Values.global.nodeSelector }}
+{{- if kindIs "map" $value }}{{- $selector = $value }}{{- end }}
+{{- else if kindIs "string" $pod.value }}
+{{- $scope := default (dict) $pod.scope }}
+{{- $global := mergeOverwrite (deepCopy (default (dict) $scope.global)) (default (dict) $root.Values.global) }}
+{{- $values := mergeOverwrite (deepCopy $scope) (dict "global" $global) }}
+{{- $selector = tpl $pod.value (dict "Values" $values "Release" $root.Release "Chart" $root.Chart "Capabilities" $root.Capabilities "Template" $root.Template) | fromYaml }}
+{{- else if kindIs "map" $pod.value }}
+{{- $selector = $pod.value }}
+{{- end }}
+{{- toYaml (default (dict) $selector) }}
+{{- end }}
+
+{{/*
+Returns "true" when global.nodeSelector carries every key of the top-level
+nodeSelector with the same value, i.e. sub-charts inherit the same pinning as
+this chart's own pods. Takes the root context.
+Kept as a marker as well: the ai-ops install skill detects a chart with
+global.nodeSelector support (DUPLOAI-4477) by grepping templates/ for this
+define, so do not rename or remove it.
+*/}}
+{{- define "duplo-ai-helpdesk.globalCoversNodeSelector" -}}
+{{- $global := default (dict) .Values.global.nodeSelector }}
+{{- $covered := true }}
+{{- range $key, $value := (default (dict) .Values.nodeSelector) }}
+{{- if or (not (hasKey $global $key)) (ne (toString (get $global $key)) (toString $value)) }}
+{{- $covered = false }}
+{{- end }}
+{{- end }}
+{{- if $covered }}true{{- end }}
+{{- end }}
+
+{{/*
+Slack Backend selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.slackBackend.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: slack-backend
+{{- end }}
+
+{{/*
+Name of the Slack Backend Secret to use (existing or chart-managed)
+*/}}
+{{- define "duplo-ai-helpdesk.slackBackend.secretName" -}}
+{{- if .Values.slackBackend.envFromSecret.existingSecret }}
+{{- .Values.slackBackend.envFromSecret.existingSecret }}
+{{- else }}
+{{- .Values.slackBackend.envFromSecret.secretName }}
+{{- end }}
+{{- end }}
+
+{{/*
+Teams Backend selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.teamsBackend.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: teams-backend
+{{- end }}
+
+{{/*
+Name of the Teams Backend Secret to use (existing or chart-managed)
+*/}}
+{{- define "duplo-ai-helpdesk.teamsBackend.secretName" -}}
+{{- if .Values.teamsBackend.envFromSecret.existingSecret }}
+{{- .Values.teamsBackend.envFromSecret.existingSecret }}
+{{- else }}
+{{- .Values.teamsBackend.envFromSecret.secretName }}
+{{- end }}
+{{- end }}
+
+{{/*
+DuploAgent selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.duploAgent.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: duplo-agent
+{{- end }}
+
+{{/*
+DuploMcpServer selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.duploMcpServer.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: mcp-server
+{{- end }}
+
+{{/*
+HelpdeskMcp selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.helpdeskMcp.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: helpdesk-mcp
+{{- end }}
+
+{{/*
+CoreMcp selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.coreMcp.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: core-mcp
+{{- end }}
+
+{{/*
+Langfuse SSO proxy selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProxy.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: langfuse-proxy
+{{- end }}
+
+{{/*
+Collector selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.collector.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: analytics-collector
+{{- end }}
+
+{{/*
+ServiceAccount name for the duploAgent
+*/}}
+{{- define "duplo-ai-helpdesk.duploAgent.serviceAccountName" -}}
+{{- if .Values.duploAgent.serviceAccount.create }}
+{{- default (printf "%s-duplo-agent" (include "duplo-ai-helpdesk.fullname" .)) .Values.duploAgent.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.duploAgent.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{/*
+ServiceAccount name for the Bedrock subscription Job
+*/}}
+{{- define "duplo-ai-helpdesk.bedrockSubscription.serviceAccountName" -}}
+{{- if .Values.bedrockSubscription.serviceAccount.create }}
+{{- default (printf "%s-bedrock-subscription" (include "duplo-ai-helpdesk.fullname" .)) .Values.bedrockSubscription.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.bedrockSubscription.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{/*
+ServiceAccount name for the collector
+*/}}
+{{- define "duplo-ai-helpdesk.collector.serviceAccountName" -}}
+{{- if .Values.collector.serviceAccount.create }}
+{{- default (printf "%s-collector" (include "duplo-ai-helpdesk.fullname" .)) .Values.collector.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.collector.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{/*
+Name of the collector bootstrap ConfigMap
+*/}}
+{{- define "duplo-ai-helpdesk.collector.configMapName" -}}
+{{- printf "%s-collector-bootstrap" (include "duplo-ai-helpdesk.fullname" .) }}
+{{- end }}
+
+{{/*
+Name of the frontend custom branding ConfigMap
+*/}}
+{{- define "duplo-ai-helpdesk.frontend.customConfigMapName" -}}
+{{- printf "%s-frontend-custom-config" (include "duplo-ai-helpdesk.fullname" .) }}
+{{- end }}
+
+{{/*
+Ingress rule block shared across hosts.
+Usage: include "duplo-ai-helpdesk.ingressRule" (dict "host" "hostname" "root" .)
+*/}}
+{{- define "duplo-ai-helpdesk.ingressRule" -}}
+{{- $ctx := .root -}}
+- host: {{ .host | quote }}
+  http:
+    paths:
+      {{- range $ctx.Values.ingress.paths }}
+      {{- if or (not (eq .service "helpdesk-mcp")) $ctx.Values.helpdeskMcp.enabled }}
+      {{- if or (not (eq .service "core-mcp")) $ctx.Values.coreMcp.enabled }}
+      - path: {{ .path }}
+        pathType: {{ .pathType }}
+        backend:
+          service:
+            {{- if eq .service "backend" }}
+            name: {{ include "duplo-ai-helpdesk.fullname" $ctx }}-backend
+            port:
+              number: {{ $ctx.Values.backend.service.port }}
+            {{- else if eq .service "helpdesk-mcp" }}
+            name: {{ include "duplo-ai-helpdesk.fullname" $ctx }}-helpdesk-mcp
+            port:
+              number: {{ $ctx.Values.helpdeskMcp.service.port }}
+            {{- else if eq .service "core-mcp" }}
+            name: {{ include "duplo-ai-helpdesk.fullname" $ctx }}-core-mcp
+            port:
+              number: {{ .port | default 8000 }}
+            {{- else }}
+            name: {{ include "duplo-ai-helpdesk.fullname" $ctx }}-frontend
+            port:
+              number: {{ $ctx.Values.frontend.service.port }}
+            {{- end }}
+      {{- end }}
+      {{- end }}
+      {{- end }}
+{{- end }}
+{{/*
+Rolling-update strategy shared by the two drain-aware Deployments (backend, duplo-agent).
+Context: dict with "root" ($) and "component" (.Values.backend / .Values.duploAgent).
+maxUnavailable:0 needs spare capacity for the surge pod — on a full node group the surge
+stays Pending, no old pod is freed to make room, and the rollout stalls until
+progressDeadlineSeconds trips. With gracefulDrain on, an old pod may legitimately sit in
+Terminating for the full grace period, so the progress deadline is raised to
+grace + 600s — at the k8s default 600s anything watching `kubectl rollout status` or
+`helm upgrade --atomic` could read a mid-drain rollout as failed and roll back.
+NOTE: with maxUnavailable:0 the surge pod mounts the component's PVC while the old pod
+still holds it — fine on the chart's default ReadWriteMany accessModes, but a
+ReadWriteOnce storage class hard-deadlocks the rollout until the progress deadline.
+*/}}
+{{- define "duplo-ai-helpdesk.rolloutStrategy" -}}
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 0
+    maxSurge: 1
+{{- if .root.Values.gracefulDrain.enabled }}
+progressDeadlineSeconds: {{ add (int .component.terminationGracePeriodSeconds) 600 }}
+{{- end }}
+{{- end }}
+
+{{/*
+Chart-default duploAgent.terminationGracePeriodSeconds. Hardcoded because a template sees
+only the MERGED values, never values.yaml's defaults, and validateRequired's flag-off
+upgrade guard has to tell "the operator set this" apart from "the chart shipped this".
+Keep in sync with values.yaml duploAgent.terminationGracePeriodSeconds — drift makes the
+default-values render fail loudly (CI renders it on every push), never silently.
+*/}}
+{{- define "duplo-ai-helpdesk.duploAgent.defaultGracePeriodSeconds" -}}1800{{- end }}
+
+{{/*
+Derived app drain budget: terminationGracePeriodSeconds - preStopSleepSeconds - margin.
+Context: dict with "component" and "kind" ("shutdown" -> 30s margin for the rest of host
+shutdown; "maxwait" -> 70s, staying under the shutdown ceiling). The margins are mapped
+HERE, not at call sites, so validateRequired's 100s floor (= maxwait margin 70 + 30s
+minimum budget, defined above in this file) cannot silently drift from them.
+validateRequired guarantees the result is positive whenever gracefulDrain is enabled, so
+this can never emit a zero/negative budget (which would mean NO drain, silently
+inverting the feature).
+*/}}
+{{- define "duplo-ai-helpdesk.drainBudget" -}}
+{{- $margin := eq .kind "shutdown" | ternary 30 70 -}}
+{{- sub (sub (int .component.terminationGracePeriodSeconds) (int .component.preStopSleepSeconds)) $margin -}}
+{{- end }}
+
+{{/*
+preStop hook shared by the drain-aware Deployments (only rendered when
+gracefulDrain.enabled — callers gate it). Endpoint-propagation only. int, not
+`| default 30`: default treats 0 as unset, which would make preStopSleepSeconds: 0
+unsettable AND diverge from the drainBudget arithmetic (which already uses int) —
+the two paths must agree.
+Context: the component dict (.Values.backend / .Values.duploAgent).
+*/}}
+{{- define "duplo-ai-helpdesk.drainPreStop" -}}
+lifecycle:
+  preStop:
+    exec:
+      command: ["/bin/sh", "-c", "sleep {{ int .preStopSleepSeconds }}"]
+{{- end }}
+
+{{/*
+The operator-chosen pairing audience, or "" when the chart should generate one.
+Precedence: secrets.duploCloudPairingAudience, then an explicit collector.product.auth.audience.
+The legacy uniform audience (AiHelpDeskV2-app) and an empty value both count as UNSET: the legacy value
+can still arrive from an install's stored values or from release channel files, and must never become
+the per-deployment secret.
+*/}}
+{{- define "duplo-ai-helpdesk.pairingAudienceExplicit" -}}
+{{- $legacy := "AiHelpDeskV2-app" -}}
+{{- $fromCollector := .Values.collector.product.auth.audience | default "" | toString | trim -}}
+{{- if eq $fromCollector $legacy }}{{ $fromCollector = "" }}{{ end -}}
+{{- .Values.secrets.duploCloudPairingAudience | default $fromCollector -}}
+{{- end }}
+
+{{/*
+Authority for service-to-service token validation (JWKS at {Authority}/.well-known/jwks.json): the control plane base URL without trailing slashes.
+*/}}
+{{- define "duplo-ai-helpdesk.duploCloudAuthority" -}}
+{{- regexReplaceAll "/+$" (.Values.collector.controlPlaneUrl | default "" | toString | trim) "" -}}
+{{- end }}

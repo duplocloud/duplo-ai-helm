@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "duplo-ai-helpdesk.configMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+data:
+  ASPNETCORE_ENVIRONMENT: {{ .Values.config.aspnetcoreEnvironment | quote }}
+  MongoDB__DatabaseName: {{ .Values.config.mongoDbDatabaseName | quote }}
+  Authentication__SuperUsers: {{ .Values.config.authSuperUsers | quote }}
+  Authentication__AllowedOrigins: {{ .Values.config.authAllowedOrigins | quote }}
+  Authentication__FrontendBaseUrl: {{ .Values.config.authFrontendBaseUrl | quote }}
+  Authentication__OpenIdConnect__CallbackPath: {{ .Values.config.authCallbackPath | quote }}
+  AIStudio__IsMasterDisabled: {{ .Values.config.aiStudioIsMasterDisabled | quote }}
+  AIStudio__XtermHost: {{ .Values.xterm.hostname | quote }}
+  DUPLO_MASTER_URL: {{ .Values.config.duploMasterUrl | quote }}
+  INFRA_REGION: {{ .Values.config.infraRegion | quote }}
+  AgentBaseUrl: {{ .Values.config.agentBaseUrl | default (printf "http://%s-duplo-agent:%d" (include "duplo-ai-helpdesk.fullname" .) (.Values.duploAgent.service.port | int)) | quote }}
+  Authentication__IdpSync__IntervalMinutes: {{ .Values.config.authIdpSyncIntervalMinutes | quote }}
+  Authentication__IdpSync__AzureAd__Enabled: {{ .Values.config.authIdpSyncAzureAdEnabled | quote }}
+  Authentication__IdpSync__AzureAd__AdminGroupName: {{ .Values.config.authIdpSyncAzureAdAdminGroupName | quote }}
+  Authentication__IdpSync__AzureAd__UserGroupPrefix: {{ .Values.config.authIdpSyncAzureAdUserGroupPrefix | quote }}
+  Authentication__IdpSync__Okta__Enabled: {{ .Values.config.authIdpSyncOktaEnabled | quote }}
+  Authentication__IdpSync__Okta__AdminGroupName: {{ .Values.config.authIdpSyncOktaAdminGroupName | quote }}
+  Authentication__IdpSync__Okta__UserGroupPrefix: {{ .Values.config.authIdpSyncOktaUserGroupPrefix | quote }}
+  Authentication__IdpSync__Okta__Domain: {{ .Values.config.authIdpSyncOktaDomain | quote }}
+  CLOUD_PROVIDER: {{ .Values.config.cloudProvider | quote }}
+  GOOGLE_CLOUD_PROJECT: {{ .Values.config.googleCloudProject | quote }}
+  Audit__ClickHouse__Enabled: {{ or .Values.clickhouse.enabled (ne .Values.externalClickhouse.connectionUrl "") (ne .Values.externalClickhouse.existingSecret "") (ne .Values.secrets.clickHouseConnectionString "") | quote }}
+  Audit__ClickHouse__TableName: {{ .Values.config.auditClickHouseTableName | quote }}
+  Audit__ClickHouse__RetentionDays: {{ .Values.config.auditClickHouseRetentionDays | quote }}
+  {{- /* Gated on langfuse-stack.enabled alone: only Langfuse itself creates the traces/observations
+         tables session search reads. clickhouse.enabled (needed by Audit Trail too) or a set
+         existingSecret says nothing about whether those tables exist -- with ClickHouse up but no
+         Langfuse, the query hit UNKNOWN_TABLE and the page returned 500 (DUPLOAI-4514). */}}
+  Langfuse__ClickHouse__Enabled: {{ (index .Values "langfuse-stack").enabled | quote }}
+  {{- /* Derived from LANGFUSE_INIT_PROJECT_ID so the backend cannot drift from the project Langfuse
+         actually seeds -- a mismatch renders the dashboard empty rather than erroring. Omitted when
+         the chart does not know the value, leaving the backend's own default in force. */}}
+  {{- $langfuseProjectId := include "duplo-ai-helpdesk.langfuseProjectId" . }}
+  {{- if $langfuseProjectId }}
+  Langfuse__ClickHouse__ProjectId: {{ $langfuseProjectId | quote }}
+  {{- end }}
+  # Authority = the control plane base URL (collector.controlPlaneUrl, no trailing slash).
+  # The pairing audience itself is in the Secret (DuploCloud__PairingAudience).
+  DuploCloud__Authority: {{ include "duplo-ai-helpdesk.duploCloudAuthority" . | quote }}
+  {{- /* One indexed key per column: the .NET environment-variable provider binds Name__0, Name__1 ... into a list. */}}
+  {{- range $i, $col := .Values.analytics.deniedColumns }}
+  Analytics__Streams__audit-api-usage__DeniedColumns__{{ $i }}: {{ $col | default "" | quote }}
+  {{- end }}

@@ -1,0 +1,1050 @@
+nameOverride: ''
+fullnameOverride: ''
+imagePullSecrets: []
+global:
+  nodeSelector: {}
+nodeSelector: {}
+tolerations: &id001
+- key: dedicated
+  operator: Equal
+  value: hd
+  effect: NoSchedule
+build:
+  ref: ''
+  sha: ''
+  tag: ''
+gracefulDrain:
+  enabled: false
+  fallbackGracePeriodSeconds: 120
+backend:
+  image:
+    repository: quay.io/duplocloud/backend
+    tag: 0.2.24.3
+    pullPolicy: IfNotPresent
+  initContainer:
+    enabled: true
+    image:
+      repository: mongo
+      tag: 8.3.13
+      pullPolicy: IfNotPresent
+    maxAttempts: 30
+    retryDelaySeconds: 10
+    resources: {}
+  replicaCount: 1
+  terminationGracePeriodSeconds: 1800
+  preStopSleepSeconds: 30
+  podDisruptionBudget:
+    enabled: false
+    maxUnavailable: 1
+  topologySpreadConstraints: []
+  service:
+    type: ClusterIP
+    port: 60021
+    targetPort: 60021
+    nodePort: ''
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: 60021
+    initialDelaySeconds: 30
+    periodSeconds: 15
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /healthz
+      port: 60021
+    initialDelaySeconds: 15
+    periodSeconds: 10
+    failureThreshold: 3
+  hpa:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: ''
+  serviceAccount:
+    create: true
+    name: ''
+    irsaRoleArn: ''
+    annotations: {}
+  podAnnotations: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+    runAsGroup: 1001
+    fsGroup: 1001
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  extraEnv: []
+  persistence:
+    enabled: true
+    existingClaim: ''
+    storageClass: ''
+    accessModes:
+    - ReadWriteMany
+    size: 10Gi
+    volumeMounts:
+    - mountPath: /data/ai-helpdesk
+      subPath: ''
+    - mountPath: /data/skills
+      subPath: skills
+      readOnly: true
+    mountPath: /data/ai-helpdesk
+    subPath: ''
+frontend:
+  image:
+    repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
+    tag: 0.2.24.3
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  service:
+    type: ClusterIP
+    port: 80
+    targetPort: 8080
+    nodePort: ''
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+  livenessProbe:
+    httpGet:
+      path: /
+      port: http-8080
+    initialDelaySeconds: 10
+    periodSeconds: 15
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /
+      port: http-8080
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    failureThreshold: 3
+  podAnnotations: {}
+  podSecurityContext: {}
+  securityContext: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  customConfig:
+    enabled: false
+    config: {}
+config:
+  aspnetcoreEnvironment: Production
+  mongoDbDatabaseName: duplo-ai-helpdesk
+  authSuperUsers: ''
+  authAllowedOrigins: ''
+  authFrontendBaseUrl: ''
+  authCallbackPath: /api/Account/ExternalLoginCallback
+  aiStudioIsMasterDisabled: true
+  duploMasterUrl: ''
+  infraRegion: us-east-1
+  cloudProvider: ''
+  googleCloudProject: ''
+  agentBaseUrl: ''
+  azureBaseUrl: ''
+  authIdpSyncIntervalMinutes: '5'
+  authIdpSyncAzureAdEnabled: 'false'
+  authIdpSyncAzureAdAdminGroupName: HelpDesk-Admin
+  authIdpSyncAzureAdUserGroupPrefix: HelpDesk-UG-
+  authIdpSyncOktaEnabled: 'false'
+  authIdpSyncOktaAdminGroupName: HelpDesk-Admin
+  authIdpSyncOktaUserGroupPrefix: HelpDesk-UG-
+  authIdpSyncOktaDomain: ''
+  auditClickHouseTableName: audit_events
+  auditClickHouseRetentionDays: '90'
+secrets:
+  existingSecret: ''
+  mongoDbConnectionString: ''
+  clickHouseConnectionString: ''
+  jwtSharedSecret: ''
+  duploCloudPairingAudience: ''
+  encryptionMasterKey: ''
+  googleClientId: ''
+  googleClientSecret: ''
+  microsoftClientId: ''
+  microsoftClientSecret: ''
+  microsoftTenantId: ''
+  keycloakAuthority: ''
+  keycloakClientId: ''
+  keycloakClientSecret: ''
+  keycloakRealm: ''
+  keycloakHost: ''
+  oktaClientId: ''
+  oktaClientSecret: ''
+  oktaDomain: ''
+  idpSyncOktaApiToken: ''
+  authProvisioningToken: ''
+  licensingToken: ''
+  azureClientId: ''
+  azureApiKey: ''
+analytics:
+  deniedColumns:
+  - Payload
+  - AdditionalHeaders
+  - QueryString
+nfs-server:
+  enabled: false
+  storageClass:
+    name: nfs
+  tolerations: *id001
+mongodb:
+  enabled: true
+  tolerations: *id001
+  nodeSelector: '{{- toYaml .Values.global.nodeSelector }}'
+  image:
+    registry: quay.io
+    repository: duplocloud/mongodb
+    tag: 7.0.14-debian-12-r3-p1
+  auth:
+    rootUser: authuser
+    rootPassword: ''
+  persistence:
+    enabled: true
+    size: 8Gi
+    storageClass: ''
+    existingClaim: ''
+    resourcePolicy: keep
+  selfHosted:
+    enabled: false
+    image:
+      repository: quay.io/duplocloud/mongodb
+      tag: 7.0.14-p1
+      pullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 500m
+        memory: 512Mi
+      limits:
+        cpu: 750m
+        memory: 768Mi
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  backup:
+    enabled: false
+mongodbBackup:
+  enabled: true
+  image:
+    registry: quay.io
+    repository: duplocloud/mongodb
+    tag: 7.0.14-p1
+    pullPolicy: IfNotPresent
+  schedule: 0 0 * * *
+  failedJobsHistoryLimit: 1
+  successfulJobsHistoryLimit: 2
+  startingDeadlineSeconds: ''
+  ttlSecondsAfterFinished: ''
+  backoffLimit: 6
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  storage:
+    existingClaim: ''
+    storageClass: ''
+    accessModes:
+    - ReadWriteOnce
+    size: 25Gi
+    mountPath: /backup/mongodb
+    subPath: ''
+    resourcePolicy: keep
+clickhouse:
+  global:
+    security:
+      allowInsecureImages: true
+  image:
+    registry: quay.io
+    repository: duplocloud/langfuse-clickhouse
+  enabled: false
+  tolerations: *id001
+  nodeSelector: '{{- toYaml .Values.global.nodeSelector }}'
+  resourcesPreset: medium
+  shards: 1
+  replicaCount: 1
+  keeper:
+    enabled: false
+  auth:
+    username: audit
+    password: ''
+    existingSecret: '{{ .Release.Name }}-clickhouse-auth'
+    existingSecretKey: admin-password
+  startdbScripts:
+    01-create-audit-database.sh: '#!/bin/bash
+
+      clickhouse-client --user "$CLICKHOUSE_ADMIN_USER" --password "$CLICKHOUSE_ADMIN_PASSWORD"
+      --query "CREATE DATABASE IF NOT EXISTS audit"
+
+      '
+    02-create-langfuse-database.sh: '#!/bin/bash
+
+      clickhouse-client --user "$CLICKHOUSE_ADMIN_USER" --password "$CLICKHOUSE_ADMIN_PASSWORD"
+      --query "CREATE DATABASE IF NOT EXISTS langfuse"
+
+      '
+  configdFiles:
+    low-memory.xml: "<clickhouse>\n  <mark_cache_size>67108864</mark_cache_size>\n\
+      \  <uncompressed_cache_size>0</uncompressed_cache_size>\n  <background_pool_size>2</background_pool_size>\n\
+      \  <merge_tree>\n    <number_of_free_entries_in_pool_to_execute_mutation>2</number_of_free_entries_in_pool_to_execute_mutation>\n\
+      \    <number_of_free_entries_in_pool_to_lower_max_size_of_merge>2</number_of_free_entries_in_pool_to_lower_max_size_of_merge>\n\
+      \    <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>2</number_of_free_entries_in_pool_to_execute_optimize_entire_partition>\n\
+      \  </merge_tree>\n  <query_log remove=\"1\"/>\n  <query_thread_log remove=\"\
+      1\"/>\n  <query_views_log remove=\"1\"/>\n  <trace_log remove=\"1\"/>\n  <metric_log\
+      \ remove=\"1\"/>\n  <asynchronous_metric_log remove=\"1\"/>\n  <part_log remove=\"\
+      1\"/>\n  <processors_profile_log remove=\"1\"/>\n  <text_log remove=\"1\"/>\n\
+      \  <error_log remove=\"1\"/>\n  <latency_log remove=\"1\"/>\n  <query_metric_log\
+      \ remove=\"1\"/>\n</clickhouse>\n"
+  usersdFiles:
+    low-memory.xml: "<clickhouse>\n  <profiles>\n    <default>\n      <max_threads>1</max_threads>\n\
+      \      <max_memory_usage>536870912</max_memory_usage>\n      <max_bytes_before_external_sort>268435456</max_bytes_before_external_sort>\n\
+      \      <max_bytes_before_external_group_by>268435456</max_bytes_before_external_group_by>\n\
+      \    </default>\n  </profiles>\n</clickhouse>\n"
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ''
+    existingClaim: ''
+externalClickhouse:
+  connectionUrl: ''
+  existingSecret: ''
+  existingSecretKey: Audit__ClickHouse__ConnectionString
+xterm:
+  enabled: true
+  hostname: ''
+  replicaCount: 1
+  service:
+    type: ClusterIP
+    port: 80
+  image:
+    repository: quay.io/duplocloud/duplo-xterm
+    tag: 0.2.24.3
+    pullPolicy: IfNotPresent
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  proxy:
+    image:
+      repository: quay.io/duplocloud/duplo-ai-sso-proxy
+      tag: v1.0.0
+      pullPolicy: IfNotPresent
+    nginxImage:
+      repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
+      tag: v1.0.0
+      pullPolicy: IfNotPresent
+    port: 8080
+    backendUrl: http://localhost:6060
+    portalHost: ''
+    resources: {}
+    appResources: {}
+    initResources: {}
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65532
+      runAsGroup: 65532
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop:
+        - ALL
+      seccompProfile:
+        type: RuntimeDefault
+langfuse-stack:
+  enabled: false
+  langfuse:
+    salt:
+      secretKeyRef:
+        name: langfuse-secrets
+        key: salt
+    encryptionKey:
+      secretKeyRef:
+        name: langfuse-secrets
+        key: encryptionKey
+    nextauth:
+      url: ''
+      secret:
+        secretKeyRef:
+          name: langfuse-secrets
+          key: nextauthSecret
+    features:
+      signUpDisabled: true
+    additionalEnv:
+    - name: LANGFUSE_INIT_ORG_ID
+      value: duplo
+    - name: LANGFUSE_INIT_ORG_NAME
+      value: DuploCloud
+    - name: LANGFUSE_INIT_PROJECT_ID
+      value: default
+    - name: LANGFUSE_INIT_PROJECT_NAME
+      value: Default
+    - name: LANGFUSE_INIT_USER_EMAIL
+      value: sso-shared@duplocloud.net
+    - name: LANGFUSE_INIT_USER_NAME
+      value: Duplo SSO
+    - name: LANGFUSE_INIT_USER_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: langfuse-secrets
+          key: sharedAccountPassword
+    - name: LANGFUSE_INIT_PROJECT_PUBLIC_KEY
+      valueFrom:
+        secretKeyRef:
+          name: langfuse-secrets
+          key: agentApiKeyPublic
+    - name: LANGFUSE_INIT_PROJECT_SECRET_KEY
+      valueFrom:
+        secretKeyRef:
+          name: langfuse-secrets
+          key: agentApiKeySecret
+    nodeSelector: {}
+    tolerations: *id001
+    image:
+      pullPolicy: IfNotPresent
+    web:
+      image:
+        repository: quay.io/duplocloud/langfuse
+      resources:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+        limits:
+          cpu: '1'
+          memory: 1Gi
+    worker:
+      image:
+        repository: quay.io/duplocloud/langfuse-worker
+      resources:
+        requests:
+          cpu: 250m
+          memory: 768Mi
+        limits:
+          cpu: '1'
+          memory: 1536Mi
+  postgresql:
+    deploy: true
+    fullnameOverride: helpdesk-langfuse-stack-postgresql
+    image:
+      registry: quay.io
+      repository: duplocloud/langfuse-postgresql
+    auth:
+      existingSecret: langfuse-secrets
+      secretKeys:
+        userPasswordKey: postgresPassword
+    primary:
+      networkPolicy:
+        enabled: false
+      tolerations: *id001
+  clickhouse:
+    deploy: false
+    host: helpdesk-clickhouse
+    httpPort: 8123
+    nativePort: 9000
+    database: langfuse
+    clusterEnabled: false
+    auth:
+      username: audit
+      existingSecret: helpdesk-clickhouse-auth
+      existingSecretKey: admin-password
+  redis:
+    deploy: true
+    fullnameOverride: helpdesk-langfuse-stack-redis
+    image:
+      registry: quay.io
+      repository: duplocloud/langfuse-valkey
+    auth:
+      existingSecret: langfuse-secrets
+      existingSecretPasswordKey: redisPassword
+    networkPolicy:
+      enabled: false
+    primary:
+      tolerations: *id001
+  s3:
+    deploy: true
+    fullnameOverride: helpdesk-langfuse-stack-s3
+    image:
+      registry: quay.io
+      repository: duplocloud/langfuse-minio
+    auth:
+      existingSecret: langfuse-secrets
+      rootUserSecretKey: root-user
+      rootPasswordSecretKey: s3RootPassword
+    networkPolicy:
+      enabled: false
+    tolerations: *id001
+langfuseProxy:
+  hostname: ''
+  replicaCount: 1
+  image:
+    repository: quay.io/duplocloud/duplo-ai-sso-proxy
+    tag: duploai-2641-42479232453c3cfa9a21742abbf0836311bba9fe
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 80
+    targetPort: 80
+  portalHost: ''
+  backendUrl: ''
+  exposePublicApi: false
+  sharedAccount:
+    email: sso-shared@duplocloud.net
+    name: Duplo SSO
+    orgId: duplo
+    orgName: DuploCloud
+    projectId: default
+    projectName: Default
+  embedding:
+    enabled: true
+    frameAncestors: ''
+  resources: {}
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: 80
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: 80
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    failureThreshold: 3
+  extraEnv:
+  - name: ALLOWED_ROLES
+    value: Administrator
+  podAnnotations: {}
+  podSecurityContext: {}
+  securityContext: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+ingress:
+  enabled: true
+  className: alb
+  annotations:
+    alb.ingress.kubernetes.io/ssl-redirect: '443'
+  paths:
+  - path: /api
+    pathType: Prefix
+    service: backend
+  - path: /admin/IsGoogleAuthenticationDisabled
+    pathType: Prefix
+    service: backend
+  - path: /v3
+    pathType: Prefix
+    service: backend
+  - path: /v1
+    pathType: Prefix
+    service: backend
+  - path: /signin-google
+    pathType: Prefix
+    service: backend
+  - path: /access/GetAuthConfig
+    pathType: Prefix
+    service: backend
+  - path: /admin/GetUserRoleInfo
+    pathType: Prefix
+    service: backend
+  - path: /admin/GetAllUserRoles
+    pathType: Prefix
+    service: backend
+  - path: /admin/duploaccounts/ListDuploAccounts
+    pathType: Prefix
+    service: backend
+  - path: /admin/GetTenantsForUser
+    pathType: Prefix
+    service: backend
+  - path: /swagger
+    pathType: Prefix
+    service: backend
+  - path: /mcp
+    pathType: Prefix
+    service: helpdesk-mcp
+    port: 8000
+  - path: /core-mcp
+    pathType: Prefix
+    service: core-mcp
+    port: 8000
+  - path: /
+    pathType: Prefix
+    service: frontend
+  tls: []
+internalIngress:
+  enabled: true
+  className: alb
+  hostname: ''
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/target-type: ip
+  paths:
+  - path: /
+    pathType: Prefix
+    service: duplo-agent
+    port: 8000
+  tls: []
+gateway:
+  enabled: false
+  className: gke-l7-global-external-managed
+  staticIpName: ''
+  annotations: {}
+  tls:
+    certMap: ''
+    preSharedCerts: ''
+    secretName: ''
+    sslPolicy: ''
+  internal:
+    enabled: true
+    className: gke-l7-rilb
+    staticIpName: ''
+    annotations: {}
+    hostname: ''
+    tls:
+      enabled: false
+      preSharedCerts: ''
+duploAgent:
+  enabled: true
+  image:
+    repository: quay.io/duplocloud/duplo-agent
+    tag: 0.2.24.3
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  terminationGracePeriodSeconds: 1800
+  preStopSleepSeconds: 30
+  podDisruptionBudget:
+    enabled: false
+    maxUnavailable: 1
+  topologySpreadConstraints: []
+  hpa:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 70
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      periodSeconds: 120
+    scaleUp:
+      stabilizationWindowSeconds: 30
+  service:
+    type: ClusterIP
+    port: 8000
+    targetPort: 8000
+    nodePort: ''
+  resources:
+    requests:
+      memory: 1Gi
+      cpu: 500m
+    limits:
+      memory: 8Gi
+      cpu: 2
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: 8000
+    timeoutSeconds: 5
+    periodSeconds: 15
+    failureThreshold: 4
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: 8000
+    timeoutSeconds: 5
+    periodSeconds: 10
+    failureThreshold: 3
+    initialDelaySeconds: 5
+  startupProbe:
+    httpGet:
+      path: /health
+      port: 8000
+    failureThreshold: 12
+    initialDelaySeconds: 1
+    periodSeconds: 5
+    timeoutSeconds: 5
+  persistence:
+    enabled: true
+    existingClaim: ''
+    storageClass: ''
+    accessModes:
+    - ReadWriteMany
+    size: 10Gi
+    volumeMounts:
+    - mountPath: /data/tickets
+      name: efs
+      subPath: tickets
+    - mountPath: /data/projects
+      name: efs
+      subPath: projects
+    - mountPath: /data/skills
+      name: efs
+      subPath: skills
+      readOnly: true
+    - mountPath: /home/appuser/.claude/projects
+      name: efs
+      subPath: agents
+    - mountPath: /data/workspaces
+      name: efs
+      subPath: workspaces
+    mountPath: /data
+    subPath: ''
+  serviceAccount:
+    create: true
+    name: ''
+    irsaRoleArn: ''
+    annotations: {}
+  podAnnotations: {}
+  podSecurityContext: {}
+  securityContext:
+    capabilities:
+      add:
+      - SYS_ADMIN
+      - NET_ADMIN
+  dind:
+    enabled: false
+    image:
+      repository: docker
+      tag: 29.9.2-dind
+      pullPolicy: IfNotPresent
+    port: 2375
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+    storage:
+      sizeLimit: 20Gi
+    extraArgs: []
+  extraEnv: []
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+slackBackend:
+  enabled: false
+  image:
+    repository: quay.io/duplocloud/ai-helpdesk-slack-backend
+    tag: 0.2.24.3
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+  livenessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /health
+      port: 3000
+    periodSeconds: 5
+  readinessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /health
+      port: 3000
+    periodSeconds: 5
+  startupProbe:
+    failureThreshold: 25
+    httpGet:
+      path: /health
+      port: 3000
+    initialDelaySeconds: 60
+    periodSeconds: 10
+  env:
+    helpdeskWorkspaceLabel: ''
+    helpdeskDefaultWorkspace: ''
+    helpdeskDefaultAgent: ''
+    helpdeskAllowedScopeIds: ''
+  envFromSecret:
+    create: true
+    secretName: slack-managed-portals
+    data:
+      SLACK_APP_TOKEN: ''
+      SLACK_BOT_TOKEN: ''
+      DUPLO_SLACK_APP_PORTALS: []
+  podAnnotations: {}
+  podSecurityContext: {}
+  securityContext: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+teamsBackend:
+  enabled: false
+  image:
+    repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
+    tag: 0.2.24.3
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  service:
+    type: ClusterIP
+    port: 80
+    targetPort: 3978
+    nodePort: ''
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+  livenessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /teams/health
+      port: 3978
+    periodSeconds: 5
+  readinessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /teams/health
+      port: 3978
+    periodSeconds: 5
+  startupProbe:
+    failureThreshold: 25
+    httpGet:
+      path: /teams/health
+      port: 3978
+    initialDelaySeconds: 60
+    periodSeconds: 10
+  env:
+    nodeEnv: production
+    teamsPublicBaseUrl: ''
+    teamsPort: '3978'
+    helpdeskWorkspaceLabel: ''
+    helpdeskDefaultWorkspace: ''
+    helpdeskDefaultAgent: ''
+    helpdeskAllowedScopeIds: ''
+  envFromSecret:
+    create: true
+    secretName: teams-managed-portals
+    data:
+      MS_APP_ID: ''
+      MS_APP_PASSWORD: ''
+      MS_APP_TENANT_ID: ''
+      TEAMS_MODAL_SECRET: ''
+      DUPLO_SLACK_APP_PORTALS: []
+  podAnnotations: {}
+  podSecurityContext: {}
+  securityContext: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  hostname: ''
+helpdeskMcp:
+  enabled: true
+  image:
+    repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
+    tag: 0.2.24.3
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  service:
+    type: ClusterIP
+    port: 8000
+    targetPort: 8000
+    nodePort: ''
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  livenessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /health
+      port: 8000
+    periodSeconds: 10
+    initialDelaySeconds: 30
+  readinessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /ready
+      port: 8000
+    periodSeconds: 10
+    initialDelaySeconds: 10
+  startupProbe:
+    failureThreshold: 25
+    httpGet:
+      path: /health
+      port: 8000
+    initialDelaySeconds: 30
+    periodSeconds: 10
+  extraEnv: []
+  podAnnotations: {}
+  podSecurityContext: {}
+  securityContext: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+coreMcp:
+  enabled: false
+  image:
+    repository: docker.io/duplocloud/mcp
+    tag: latest
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  service:
+    type: ClusterIP
+    port: 8000
+    targetPort: 8000
+    nodePort: ''
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  livenessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /health
+      port: 8000
+    periodSeconds: 10
+    initialDelaySeconds: 30
+  readinessProbe:
+    failureThreshold: 2
+    httpGet:
+      path: /health
+      port: 8000
+    periodSeconds: 10
+    initialDelaySeconds: 10
+  startupProbe:
+    failureThreshold: 25
+    httpGet:
+      path: /health
+      port: 8000
+    initialDelaySeconds: 30
+    periodSeconds: 10
+  extraEnv: []
+  podAnnotations: {}
+  podSecurityContext: {}
+  securityContext: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+collector:
+  enabled: false
+  image:
+    repository: quay.io/duplocloud/duplo-analytics-collector
+    tag: 0.2.24.3
+    pullPolicy: IfNotPresent
+  initContainer:
+    enabled: true
+    image:
+      repository: mongo
+      tag: 8.3.13
+      pullPolicy: IfNotPresent
+    maxAttempts: 30
+    retryDelaySeconds: 10
+    resources: {}
+  replicaCount: 1
+  controlPlaneUrl: https://controlplane.prod-apps.duplocloud.net/
+  # Bootstrap `collector.auth`, rendered as written (see the collector's bootstrap config reference).
+  # Off by default: no block is rendered, and the collector sends one cloud credential, as before.
+  # The chart does not wire a license for you. Supply the token yourself as a file from a mounted Secret
+  # (`extraVolumes`/`extraVolumeMounts`) and point `tokenFile` at it. A `token` env placeholder also works, but
+  # then set that variable in `extraEnv` with `valueFrom.secretKeyRef`, never a plain `value`.
+  auth:
+    enabled: false
+    credentials: []
+    # - type: license
+    #   tokenFile: /var/run/secrets/duplo/license/token   # read on every exchange; rotation needs no restart
+    #   # token: "{{env.COLLECTOR_LICENSE_TOKEN}}"    # read once at startup; rotation needs a restart
+    # - type: cloud
+    #   mode: auto
+  product:
+    name: AiHelpdeskV2
+    instance: ''
+    auth:
+      mode: duplo_jwt
+      audience: ''
+    features:
+    - reporting
+    - billing
+  serviceAccount:
+    create: true
+    name: ''
+    irsaRoleArn: ''
+    annotations: {}
+  resources:
+    requests:
+      cpu: 10m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  podAnnotations: {}
+  podSecurityContext: {}
+  securityContext: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  terminationGracePeriodSeconds: 30
+bedrockSubscription:
+  enabled: true
+  models:
+  - anthropic.claude-sonnet-5
+  - anthropic.claude-opus-5
+  - anthropic.claude-sonnet-4-6
+  - anthropic.claude-3-haiku-20240307-v1:0
+  - anthropic.claude-sonnet-4-5-20250929-v1:0
+  - anthropic.claude-haiku-4-5-20251001-v1:0
+  - anthropic.claude-opus-4-1-20250805-v1:0
+  - anthropic.claude-opus-4-20250514-v1:0
+  - anthropic.claude-sonnet-4-20250514-v1:0
+  - anthropic.claude-3-5-sonnet-20240620-v1:0
+  image:
+    repository: amazon/aws-cli
+    tag: latest
+    pullPolicy: IfNotPresent
+  serviceAccount:
+    create: true
+    name: helpdesk-bedrock-subscription
+    irsaRoleArn: ''
+    annotations: {}
+  activeDeadlineSeconds: 300
+  awsConnectTimeoutSeconds: 10
+  awsReadTimeoutSeconds: 30
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 3600
+  nodeSelector: {}
+  tolerations: []

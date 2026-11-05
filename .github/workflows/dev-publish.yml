@@ -1,0 +1,102 @@
+name: 'Dev Chart Publisher'
+
+on:
+  push:
+    branches:
+      - '**'  # All branches
+  workflow_dispatch:
+
+jobs:
+  ci-checks:
+    name: 'CI Checks'
+    uses: duplocloud-internal/.github/.github/workflows/ci-checks.yml@feature/DUPLO-35229-update-service-pipeline
+    secrets:
+      GITLEAKS_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
+  build:
+    name: 'Build and Validate'
+    needs: ci-checks
+    uses: ./.github/workflows/helm-build.yml
+
+  publish-dev:
+    name: 'Publish Dev Chart'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - name: Add Bitnami repo
+        run: helm repo add bitnami https://charts.bitnami.com/bitnami
+
+      - name: Add nfs repo
+        run: helm repo add nfs-ganesha-server-and-external-provisioner https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner
+
+      - name: Add langfuse repo
+        run: helm repo add langfuse https://langfuse.github.io/langfuse-k8s
+
+      - name: Build chart dependencies
+        run: helm dependency build
+
+      - name: Generate dev version
+        id: version
+        run: |
+          set -euo pipefail
+          SHORT_SHA=${GITHUB_SHA:0:7}
+
+          # Sanitize branch name (replace / with -)
+          BRANCH_NAME=$(echo "${{ github.ref_name }}" | sed 's/\//-/g')
+
+          # Dev charts are a SemVer prerelease of the current Chart.yaml version:
+          #   <chart-version>-<branch>-<short-sha>  e.g. 0.2.18-feature-duplo-agent-dind-sidecar-a1b2c3d
+          # The short SHA makes each commit a unique, traceable release (no longer overwrites per-branch).
+          CHART_VERSION=$(grep '^version:' Chart.yaml | awk '{print $2}')
+
+          DEV_VERSION="${CHART_VERSION}-${BRANCH_NAME}-${SHORT_SHA}"
+          echo "dev_version=$DEV_VERSION" >> "$GITHUB_OUTPUT"
+          echo "branch=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Update Chart.yaml with dev version (temporary)
+        run: |
+          sed -i "s/^version: .*/version: ${{ steps.version.outputs.dev_version }}/" Chart.yaml
+          echo "Updated Chart.yaml version to: ${{ steps.version.outputs.dev_version }}"
+          grep '^version:' Chart.yaml
+
+      - name: Package Helm chart
+        run: helm package .
+
+      - name: Login to OCI registry
+        run: |
+          echo "${{ secrets.QUAY_PASSWORD }}" | helm registry login quay.io \
+            --username "${{ secrets.QUAY_USERNAME }}" \
+            --password-stdin
+
+      - name: Push chart to OCI registry
+        run: |
+          helm push helpdesk-${{ steps.version.outputs.dev_version }}.tgz oci://quay.io/duplocloud
+
+      - name: Output chart version
+        run: |
+          DEV_VERSION="${{ steps.version.outputs.dev_version }}"
+          cat >> $GITHUB_STEP_SUMMARY << EOF
+          ## 📦 Dev Chart Published
+
+          **Version:** \`${DEV_VERSION}\`
+
+          **Install:**
+          \`\`\`bash
+          helm install my-release oci://quay.io/duplocloud/helpdesk --version ${DEV_VERSION}
+          \`\`\`
+
+          **Branch:** ${{ github.ref_name }}
+          **Commit:** ${{ github.sha }}
+          EOF
+
+      - name: Logout from OCI registry
+        if: always()
+        run: helm registry logout quay.io

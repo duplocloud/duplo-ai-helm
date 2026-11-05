@@ -1,0 +1,41 @@
+{{- if and .Values.duploAgent.enabled .Values.duploAgent.hpa.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-duplo-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: duplo-agent
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "duplo-ai-helpdesk.fullname" . }}-duplo-agent
+  minReplicas: {{ .Values.duploAgent.hpa.minReplicas }}
+  maxReplicas: {{ .Values.duploAgent.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.duploAgent.hpa.targetCPUUtilizationPercentage }}
+    {{- if .Values.duploAgent.hpa.targetMemoryUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.duploAgent.hpa.targetMemoryUtilizationPercentage }}
+    {{- end }}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: {{ .Values.duploAgent.hpa.scaleDown.stabilizationWindowSeconds }}
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: {{ .Values.duploAgent.hpa.scaleDown.periodSeconds }}
+    scaleUp:
+      stabilizationWindowSeconds: {{ .Values.duploAgent.hpa.scaleUp.stabilizationWindowSeconds }}
+{{- end }}

@@ -1,0 +1,25 @@
+{{- if .Values.helpdeskMcp.enabled -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-helpdesk-mcp
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: helpdesk-mcp
+  annotations:
+    alb.ingress.kubernetes.io/healthcheck-path: /health
+spec:
+  type: {{ .Values.helpdeskMcp.service.type }}
+  selector:
+    {{- include "duplo-ai-helpdesk.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: helpdesk-mcp
+  ports:
+    - name: http
+      protocol: TCP
+      port: {{ .Values.helpdeskMcp.service.port }}
+      targetPort: {{ .Values.helpdeskMcp.service.targetPort }}
+      {{- if and (eq .Values.helpdeskMcp.service.type "NodePort") .Values.helpdeskMcp.service.nodePort }}
+      nodePort: {{ .Values.helpdeskMcp.service.nodePort }}
+      {{- end }}
+{{- end }}

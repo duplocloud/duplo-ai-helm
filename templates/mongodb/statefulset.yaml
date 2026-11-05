@@ -1,0 +1,159 @@
+{{- include "duplo-ai-helpdesk.mongodb.validate" . }}
+{{- if .Values.mongodb.selfHosted.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "duplo-ai-helpdesk.mongodb.selfHostedFullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mongodb-selfhosted
+spec:
+  serviceName: {{ include "duplo-ai-helpdesk.mongodb.selfHostedFullname" . }}
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "duplo-ai-helpdesk.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: mongodb-selfhosted
+  template:
+    metadata:
+      # NOTE: no checksum/secret annotation. Rolling the mongod pod on a
+      # rootPassword change does NOT rotate the on-disk credential (the
+      # upstream image honours MONGO_INITDB_ROOT_* only when /data/db is
+      # empty), so the pod restart would just add downtime to a rotation
+      # that has to be done server-side first. See the values.yaml note
+      # under mongodb.auth.rootPassword for the correct procedure.
+      {{- $buildAnnotations := include "duplo-ai-helpdesk.buildAnnotations" . }}
+      {{- if $buildAnnotations }}
+      annotations:
+        {{- $buildAnnotations | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "duplo-ai-helpdesk.labels" . | nindent 8 }}
+        app.kubernetes.io/component: mongodb-selfhosted
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        fsGroup: 999
+        fsGroupChangePolicy: Always
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.mongodb.selfHosted.nodeSelector) | fromYaml }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $tolerations := concat (default (list) .Values.mongodb.selfHosted.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.mongodb.selfHosted.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: mongodb
+          image: "{{ .Values.mongodb.selfHosted.image.repository }}:{{ .Values.mongodb.selfHosted.image.tag }}"
+          imagePullPolicy: {{ .Values.mongodb.selfHosted.image.pullPolicy | default "IfNotPresent" }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+          ports:
+            - name: mongodb
+              containerPort: 27017
+              protocol: TCP
+          envFrom:
+            - secretRef:
+                name: {{ include "duplo-ai-helpdesk.mongodb.selfHostedFullname" . }}
+          {{- with .Values.mongodb.selfHosted.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # startupProbe uses the unauthenticated `ping` and gives mongod up to
+          # 5 min (30 * 10s) to finish first-boot initialisation on slow storage.
+          # Once startup succeeds, liveness/readiness take over.
+          startupProbe:
+            exec:
+              command:
+                - mongosh
+                - --quiet
+                - --eval
+                - "db.adminCommand('ping')"
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          # liveness stays on the unauthenticated `ping` — it only fires when
+          # mongod is completely wedged, not when auth is misconfigured.
+          livenessProbe:
+            exec:
+              command:
+                - mongosh
+                - --quiet
+                - --eval
+                - "db.adminCommand('ping')"
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
+          # readiness authenticates so the pod does NOT report Ready if the
+          # backend's credentials would fail. Uses a `sh -c` wrapper because
+          # Kubernetes only expands variables from `env: value:` entries in
+          # exec probe args; variables sourced via `envFrom` (like ours) are
+          # invisible to that expansion path (see kubernetes/kubernetes#40846).
+          # The `sh -c` child inherits the container's fully-resolved env, and
+          # unparenthesised `$VAR` references keep credentials out of the
+          # PodSpec argv (which `kubectl describe pod` prints unredacted).
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - >-
+                  mongosh --quiet
+                  -u "$MONGO_INITDB_ROOT_USERNAME"
+                  -p "$MONGO_INITDB_ROOT_PASSWORD"
+                  --authenticationDatabase admin
+                  --eval "db.hello().isWritablePrimary"
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /data/db
+      {{- if and .Values.mongodb.persistence.enabled .Values.mongodb.persistence.existingClaim }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.mongodb.persistence.existingClaim | quote }}
+      {{- else if not .Values.mongodb.persistence.enabled }}
+      volumes:
+        - name: data
+          emptyDir: {}
+      {{- end }}
+  {{- if and .Values.mongodb.persistence.enabled (not .Values.mongodb.persistence.existingClaim) }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        {{- if .Values.mongodb.persistence.storageClass }}
+        storageClassName: {{ .Values.mongodb.persistence.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.mongodb.persistence.size | default "8Gi" }}
+  {{- end }}
+{{- end }}

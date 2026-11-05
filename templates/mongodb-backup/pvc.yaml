@@ -1,0 +1,26 @@
+{{- if and (include "duplo-ai-helpdesk.mongoInCluster" .) .Values.mongodbBackup.enabled (not .Values.mongodbBackup.storage.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  # Named to match the Bitnami sub-chart's former backup PVC (<release>-mongodb-mongodump)
+  # so that on upgrade Helm adopts the existing volume in place instead of deleting it,
+  # preserving historical mongodump archives.
+  name: {{ include "duplo-ai-helpdesk.mongodb.fullname" . }}-mongodump
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mongodb-backup
+  {{- if eq .Values.mongodbBackup.storage.resourcePolicy "keep" }}
+  annotations:
+    helm.sh/resource-policy: keep
+  {{- end }}
+spec:
+  accessModes:
+    {{- toYaml .Values.mongodbBackup.storage.accessModes | nindent 4 }}
+  {{- with .Values.mongodbBackup.storage.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.mongodbBackup.storage.size | quote }}
+{{- end }}

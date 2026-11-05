@@ -1,0 +1,75 @@
+{{- if and .Values.gateway.enabled .Values.gateway.internal.enabled }}
+{{- $fullName := include "duplo-ai-helpdesk.fullname" . }}
+{{- $internalListener := ternary "https" "http" .Values.gateway.internal.tls.enabled }}
+# Internal HTTPRoute — routes internal traffic (e.g. backend → duplo-agent)
+# through the internal Gateway without any public exposure.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullName }}-internal
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: httproute-internal
+spec:
+  parentRefs:
+    - name: {{ $fullName }}-internal
+      namespace: {{ .Release.Namespace }}
+      sectionName: {{ $internalListener }}
+  {{- if .Values.gateway.internal.hostname }}
+  hostnames:
+    - {{ .Values.gateway.internal.hostname | quote }}
+  {{- end }}
+  rules:
+    {{- range .Values.internalIngress.paths }}
+    {{- if eq .service "duplo-agent" }}
+    {{- if $.Values.duploAgent.enabled }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ .path | quote }}
+      backendRefs:
+        - name: {{ $fullName }}-duplo-agent
+          port: {{ $.Values.duploAgent.service.port | default 8000 }}
+    {{- end }}
+    {{- else if eq .service "slack-backend" }}
+    {{- if $.Values.slackBackend.enabled }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ .path | quote }}
+      backendRefs:
+        - name: {{ $fullName }}-slack-backend
+          port: {{ $.Values.slackBackend.service.port | default 3000 }}
+    {{- end }}
+    {{- else if eq .service "backend" }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ .path | quote }}
+      backendRefs:
+        - name: {{ $fullName }}-backend
+          port: {{ $.Values.backend.service.port | default 60021 }}
+    {{- else if eq .service "helpdesk-mcp" }}
+    {{- if $.Values.helpdeskMcp.enabled }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ .path | quote }}
+      backendRefs:
+        - name: {{ $fullName }}-helpdesk-mcp
+          port: {{ $.Values.helpdeskMcp.service.port | default 8000 }}
+    {{- end }}
+    {{- else if eq .service "core-mcp" }}
+    {{- if $.Values.coreMcp.enabled }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ .path | quote }}
+      backendRefs:
+        - name: {{ $fullName }}-core-mcp
+          port: {{ $.Values.coreMcp.service.port | default 8000 }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+{{- end }}

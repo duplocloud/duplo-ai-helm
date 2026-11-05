@@ -1,0 +1,39 @@
+# Patterns to ignore when building Helm packages. Everything packaged is embedded in every helm release Secret,
+# which Kubernetes caps at 1 MiB, so anything not needed to render the chart stays out.
+
+# Version-control and editor metadata. Left unanchored on purpose: this noise is unwanted at any depth.
+.git
+.gitignore
+.github/
+.DS_Store
+._*
+.idea/
+.vscode/
+*.swp
+*.bak
+*.tmp
+*.orig
+*~
+
+# Agent and assistant artifacts. Some are deliberately tracked in git, so they are kept out of the chart here rather
+# than in .gitignore.
+/.claude/
+/.cursor/
+/.mcp.json
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+
+# Repo-only directories. Anchored to the root for the same reason as /helpdesk-*.tgz below - unanchored, `docs/` and
+# `scripts/` would also strip charts/<dep>/docs/ and charts/<dep>/templates/scripts/ from a directory-vendored subchart.
+/docs/
+/scripts/
+
+# README.md stays packaged so `helm show readme` and the registry's chart page keep working, and docs/ above is the bulk
+# of the Markdown anyway. A negated rule (!README.md) is not an option - helm treats '!' as "ignore everything that does
+# not match", which drops Chart.yaml and fails the package with "Chart.yaml file is missing".
+
+# Local build output. A packaged chart left in the repo root otherwise lands back inside the next one. Anchored to the
+# root so a future charts/helpdesk-*.tgz dependency isn't silently dropped: helm matches an unanchored pattern against
+# the basename at any depth.
+/helpdesk-*.tgz

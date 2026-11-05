@@ -1,0 +1,24 @@
+# Blocking nightly image security gate (DUPLOAI-3209) for the mongodb image the chart deploys. mongodb is a mirrored
+# upstream image with no source repo of its own, so its nightly lives here, next to the chart that pins it. The tag
+# below must track .Values.mongodb.image.tag in values.yaml; bump both together. Branch builds elsewhere run the
+# same gate report-only from the shared ci.yml. A red run here means a finding needs remediating within the A1.1
+# window. Evidence is in the run's job summary and the mongodb-scan-findings artifact.
+name: Nightly image scan
+
+on:
+  schedule:
+    - cron: '35 8 * * *'   # daily, UTC; minutes staggered across repos
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mongodb:
+    uses: duplocloud-internal/.github/.github/workflows/nightly-scan.yml@main
+    with:
+      image_name: duplocloud/mongodb
+      tag: 7.0.14-debian-12-r3-p1
+    secrets:
+      REGISTRY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      REGISTRY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
