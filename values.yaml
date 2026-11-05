@@ -19,7 +19,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: 0.2.24.2
+    tag: 0.2.24.3
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -109,7 +109,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 0.2.24.2
+    tag: 0.2.24.3
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -213,7 +213,7 @@ mongodb:
   image:
     registry: quay.io
     repository: duplocloud/mongodb
-    tag: 7.0.14-debian-12-r3
+    tag: 7.0.14-debian-12-r3-p1
   auth:
     rootUser: authuser
     rootPassword: ''
@@ -227,7 +227,7 @@ mongodb:
     enabled: false
     image:
       repository: quay.io/duplocloud/mongodb
-      tag: 7.0.14
+      tag: 7.0.14-p1
       pullPolicy: IfNotPresent
     resources:
       requests:
@@ -246,7 +246,7 @@ mongodbBackup:
   image:
     registry: quay.io
     repository: duplocloud/mongodb
-    tag: 7.0.14
+    tag: 7.0.14-p1
     pullPolicy: IfNotPresent
   schedule: 0 0 * * *
   failedJobsHistoryLimit: 1
@@ -341,7 +341,7 @@ xterm:
     port: 80
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: 0.2.24.2
+    tag: 0.2.24.3
     pullPolicy: IfNotPresent
   resources: {}
   nodeSelector: {}
@@ -630,7 +630,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: 0.2.24.2
+    tag: 0.2.24.3
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 1800
@@ -748,7 +748,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: 0.2.24.2
+    tag: 0.2.24.3
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -799,7 +799,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: 0.2.24.2
+    tag: 0.2.24.3
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -861,7 +861,7 @@ helpdeskMcp:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: 0.2.24.2
+    tag: 0.2.24.3
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -955,7 +955,7 @@ collector:
   enabled: false
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: 0.2.24.2
+    tag: 0.2.24.3
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
