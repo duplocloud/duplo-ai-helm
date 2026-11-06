@@ -24,7 +24,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: rc-0.2.25-68e5f20
+    tag: rc-0.2.25-9f9a069
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -68,10 +68,6 @@ backend:
     initialDelaySeconds: 15
     periodSeconds: 10
     failureThreshold: 3
-  # Gives the backend up to 5 min (30 * 10s) to finish startup — including the licensing
-  # hosted services' MongoDB index builds, which block Kestrel from listening at all — before
-  # liveness/readiness are evaluated. Matches the budget mongodb's own statefulset startupProbe
-  # uses for first-boot initialisation (DUPLOAI-4765).
   startupProbe:
     httpGet:
       path: /healthz
