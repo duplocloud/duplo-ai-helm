@@ -1,6 +1,7 @@
-# Builds the MongoDB 7.0.14 images the chart pins with libbrotli1 patched, from the Dockerfiles in
-# .github/mongodb-images. Each architecture builds on its own runner (mongod on arm64 needs ARMv8.2-A, which emulation
-# does not promise), then the image is scanned and run through smoke.sh from a registry on the runner, by digest.
+# Builds the MongoDB 8.0 images the chart pins, from the Dockerfiles in .github/mongodb-images: the Bitnami-layout
+# server and the multi-arch backup image. Each architecture builds on its own runner (mongod on arm64 needs ARMv8.2-A,
+# which emulation does not promise), then the image is scanned and run through smoke.sh, and the server through
+# swap.sh, from a registry on the runner, by digest.
 # A dispatch from main with publish set, or adding the publish-images label to a PR, pushes those same OCI layouts to
 # Quay, so the tested digests are published.
 name: Patched MongoDB images
@@ -23,9 +24,12 @@ permissions:
 
 env:
   REPO: quay.io/duplocloud/mongodb
-  BITNAMI_TAG: 7.0.14-debian-12-r3-p1
-  OFFICIAL_TAG: 7.0.14-p1
-  CVE: CVE-2026-111497
+  BITNAMI_TAG: 8.0.34-debian-12-p1
+  OFFICIAL_TAG: 8.0.34-p1
+  # The server the chart pinned before, which swap.sh rolls back to (7.0.14-debian-12-r3-p1).
+  PREVIOUS_BITNAMI: quay.io/duplocloud/mongodb@sha256:eeb7e49c3229a6951b39b5ee94ee290c26fd23a341c29683630a35f4a0e80be5
+  # Each one fails the build when the scan still finds it. CVE-2026-111497 is Brotli, CVE-2025-14847 is MongoBleed.
+  CVES: CVE-2026-111497 CVE-2025-14847
   TRIVY: aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
 
 jobs:
@@ -94,12 +98,18 @@ jobs:
               [.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL" or .Severity == "HIGH")]
               | "| \($img) | \($brotli) | \(length) | \(map(select((.FixedVersion // "") != "")) | length) |"
             ' "$report" >>"$GITHUB_STEP_SUMMARY"
-            hits=$(jq --arg cve "$CVE" '[.Results[]?.Vulnerabilities[]? | select(.VulnerabilityID == $cve)] | length' "$report")
-            [ "$hits" = 0 ] || { echo "::error::$img-$ARCH still carries $CVE"; exit 1; }
+            for cve in $CVES; do
+              hits=$(jq --arg cve "$cve" '[.Results[]?.Vulnerabilities[]? | select(.VulnerabilityID == $cve)] | length' "$report")
+              [ "$hits" = 0 ] || { echo "::error::$img-$ARCH still carries $cve"; exit 1; }
+            done
           done
 
       - name: Backup round trip
         run: .github/mongodb-images/smoke.sh "$OFFICIAL_REF" "${BITNAMI_REF:-}"
+
+      - name: Upgrade and rollback on one volume
+        if: contains(matrix.images, 'bitnami')
+        run: .github/mongodb-images/swap.sh "$BITNAMI_REF" "$PREVIOUS_BITNAMI"
 
       - if: (inputs.publish && github.ref == 'refs/heads/main') || github.event.label.name == 'publish-images'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
