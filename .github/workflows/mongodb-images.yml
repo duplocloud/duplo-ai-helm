@@ -57,6 +57,17 @@ jobs:
             "To publish from a PR branch, add the publish-images label to the PR."
           exit 1
 
+      # Headroom for the leg that builds both images, holds each in the layout, the registry and the daemon, and runs
+      # swap.sh: drop the preinstalled toolchains and images this job never uses.
+      - name: Free disk
+        if: contains(matrix.images, 'bitnami')
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          docker image prune --all --force >/dev/null
+          df -h /
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -92,8 +103,8 @@ jobs:
             ref_var=${img^^}_REF
             report=$RUNNER_TEMP/$img.json
             brotli=$(docker run --rm --entrypoint dpkg-query "${!ref_var}" -W -f '${Version}' libbrotli1)
-            docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
-              "$TRIVY" image --quiet --scanners vuln --format json "${!ref_var}" >"$report"
+            docker run --rm --network host -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+              "$TRIVY" image --quiet --scanners vuln --format json --image-src remote "${!ref_var}" >"$report"
             jq -r --arg img "$img-$ARCH" --arg brotli "$brotli" '
               [.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL" or .Severity == "HIGH")]
               | "| \($img) | \($brotli) | \(length) | \(map(select((.FixedVersion // "") != "")) | length) |"
