@@ -1,11 +1,10 @@
-# Blocking scheduled image security gate (DUPLOAI-3209) for the MongoDB images the chart deploys. They are mirrored
-# upstream images with no source repo of our own, so their scan lives here, next to the chart that pins them. Each job
-# reads its tag from values.yaml on main, the released chart, when it runs (tag_from), so a release that moves a pin
-# moves the scan with it (DUPLOAI-4527). Branch builds elsewhere run the same gate report-only from the shared ci.yml.
+# Blocking scheduled image security gate (DUPLOAI-3209) for the MongoDB images the chart deploys. They are built from
+# .github/mongodb-images with no source repo of their own, so their scan lives here, next to the chart that pins them.
+# Each job reads its tag from values.yaml on main, the released chart, when it runs (tag_from), so a release that moves
+# a pin moves the scan with it (DUPLOAI-4527). Branch builds elsewhere run the same gate report-only from the shared
+# ci.yml.
 # A red run here means a finding needs remediating within the A1.1 window. Evidence is in the run's job summary and
 # the *-scan-findings artifacts.
-# The hardened tags in values.yaml name the mirror's permanent tag for each pinned build, so a mirror refresh does not
-# change what this scan reads until a release moves the pins.
 name: Nightly image scan
 
 on:
@@ -17,12 +16,12 @@ permissions:
   contents: read
 
 jobs:
-  # mongodb.selfHosted.hardenedImage.tag: the hardened MongoDB server, the default provider since DUPLOAI-4525.
+  # mongodb.image.tag: the Bitnami sub-chart's MongoDB server, the default provider.
   mongodb:
     uses: duplocloud-internal/.github/.github/workflows/nightly-scan.yml@main
     with:
-      image_name: duplocloud/dhi-mongodb
-      tag_from: duplocloud-internal/helpdesk-helm@main:values.yaml#mongodb.selfHosted.hardenedImage.tag
+      image_name: duplocloud/mongodb
+      tag_from: duplocloud-internal/helpdesk-helm@main:values.yaml#mongodb.image.tag
       short_name: mongodb
       smoke-test: none
     secrets:
@@ -30,20 +29,33 @@ jobs:
       REGISTRY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
       TAG_SOURCE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # mongodb.selfHosted.hardenedImage.toolsTag: its tools image, which runs the bootstrap and the migration dump.
-  mongodb-tools:
+  # mongodb.selfHosted.hardenedImage.tag: the hardened server behind mongodb.selfHosted.enabled.
+  mongodb-selfhosted:
     uses: duplocloud-internal/.github/.github/workflows/nightly-scan.yml@main
     with:
       image_name: duplocloud/dhi-mongodb
-      tag_from: duplocloud-internal/helpdesk-helm@main:values.yaml#mongodb.selfHosted.hardenedImage.toolsTag
-      short_name: mongodb-tools
+      tag_from: duplocloud-internal/helpdesk-helm@main:values.yaml#mongodb.selfHosted.hardenedImage.tag
+      short_name: mongodb-selfhosted
       smoke-test: none
     secrets:
       REGISTRY_USERNAME: ${{ secrets.QUAY_USERNAME }}
       REGISTRY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
       TAG_SOURCE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # mongodbBackup.image.tag: the nightly mongodump, still the upstream multi-arch image.
+  # mongodb.selfHosted.hardenedImage.toolsTag: its tools image, which runs the bootstrap and the migration dump.
+  mongodb-selfhosted-tools:
+    uses: duplocloud-internal/.github/.github/workflows/nightly-scan.yml@main
+    with:
+      image_name: duplocloud/dhi-mongodb
+      tag_from: duplocloud-internal/helpdesk-helm@main:values.yaml#mongodb.selfHosted.hardenedImage.toolsTag
+      short_name: mongodb-selfhosted-tools
+      smoke-test: none
+    secrets:
+      REGISTRY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+      REGISTRY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
+      TAG_SOURCE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # mongodbBackup.image.tag: the nightly mongodump, the multi-arch image.
   mongodb-backup:
     uses: duplocloud-internal/.github/.github/workflows/nightly-scan.yml@main
     with:

@@ -6,7 +6,7 @@ This chart deploys the **duplo-ai-helpdesk** application stack:
 
 - **Backend** — ASP.NET Core API server
 - **Frontend** — nginx-served React SPA
-- **MongoDB** — self-hosted StatefulSet on the hardened MongoDB 8.0 image by default, with the upstream multi-arch image available through `mongodb.selfHosted.hardened: false`; a release on the Bitnami subchart moves its data over on its next upgrade (see [Self-hosted MongoDB](#self-hosted-mongodb)). The Bitnami subchart (amd64-only) stays selectable
+- **MongoDB** - Bitnami subchart on MongoDB 8.0.34 (amd64 only) by default. A self-hosted StatefulSet on the hardened MongoDB 8.0 image is opt-in (see [Self-hosted MongoDB](#self-hosted-mongodb))
 - **ClickHouse** — Bitnami subchart; single-node, indexed store shared by the self-service Audit Logs search screen and (when enabled) Langfuse's trace storage — one instance, not one per feature
 - **Langfuse** — optional LLM observability platform, fronted by an SSO auth proxy; uses the shared ClickHouse above rather than bundling its own
 - **XTerm terminal** — optional web-based terminal integration
@@ -113,6 +113,25 @@ helm install my-dev oci://quay.io/duplocloud/helpdesk --version 0.0.0-feature-au
 For detailed release process documentation, see [RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md).
 
 ### Upgrade notes
+
+**MongoDB moves to 8.0.34 on the same volume.** The Bitnami subchart stays the default provider and only its server
+image changes, from `7.0.14-debian-12-r3-p1` to `8.0.34-debian-12-p1`. An upgrade replaces the one MongoDB pod, and
+the new server opens the existing data directory. Nothing is dumped or restored.
+
+- **Rollout.** `mongodb.updateStrategy` is `RollingUpdate` with `maxUnavailable: 1` and no `maxSurge`. The data volume
+  is ReadWriteOnce, so the old pod stops before the new one starts, and the backend loses MongoDB for that restart.
+- **Feature compatibility version.** 8.0.34 opens data at feature compatibility version 7.0 and leaves it there. Data
+  still at 6.0 makes it exit with code 62, so check first with
+  `db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })` and raise a 6.0 release to 7.0 on its current
+  chart before upgrading. A fresh install runs `mongodb.initdbScripts.pin-fcv-7.0.js`, which sets 7.0 on the new volume.
+- **Rollback.** Data at 7.0 opens on 7.0.14 again, so going back to 0.2.24.3 is the same image swap in reverse. Raising
+  the feature compatibility version to 8.0 removes that path, so leave it at 7.0 until 8.0 is settled.
+- **Architecture.** The server image is linux/amd64 only, as the 7.0.14 image was. The backup image (`8.0.34-p1`) is
+  multi-arch.
+- **Self-hosted.** A release on the self-hosted StatefulSet keeps it only with `mongodb.enabled=false` and
+  `mongodb.selfHosted.enabled=true` set in its values. Without them the upgrade selects Bitnami, which opens whatever
+  the Bitnami volume holds (nothing, or the data kept from before the move to self-hosted) while the self-hosted volume
+  is kept.
 
 **Langfuse Sessions search follows `langfuse-stack.enabled` (DUPLOAI-4514).** Earlier charts also
 switched it on when `clickhouse.enabled`, `secrets.existingSecret` or
@@ -604,13 +623,17 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `secrets.licensingToken` | `""` | **Required.** License token issued by DuploCloud. The backend refuses to start without a valid license (not applicable with `secrets.existingSecret`, which must then carry `Licensing__Token`) |
 | `secrets.jwtSharedSecret` | `""` | JWT signing secret. Auto-generated and persisted across upgrades if left empty (not applicable with `secrets.existingSecret`) |
 | `secrets.duploCloudPairingAudience` | `""` | Pairing audience shared by the backend (`DuploCloud__PairingAudience`) and the collector. Auto-generated once as `duplo-helpdesk-pairing:<namespace>:<32 random chars>` and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. An existing value is reused from `<fullname>-secrets` or from a `DuploCloud__PairingAudience` key already in `secrets.existingSecret` (checked first). Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new random value on every render, which restarts the backend and collector each time: set this value to pin it |
+| `mongodb.enabled` | `true` | Bitnami sub-chart, the default provider. Mutually exclusive with `mongodb.selfHosted.enabled` |
+| `mongodb.image.tag` | `8.0.34-debian-12-p1` | Bitnami server image (`quay.io/duplocloud/mongodb`), linux/amd64 only |
+| `mongodb.updateStrategy` | `RollingUpdate`, `maxUnavailable: 1` | One pod holds the ReadWriteOnce volume, so the old pod stops before the new one starts. No `maxSurge`, since `mongodb.useStatefulSet` renders this onto a StatefulSet, which refuses that field |
+| `mongodb.initdbScripts` | `pin-fcv-7.0.js` | Runs once on an empty volume and sets feature compatibility version 7.0, so 0.2.24.3 (7.0.14) can still open the data |
 | `mongodb.auth.rootPassword` | `""` | MongoDB root password. Required for the Bitnami sub-chart. The self-hosted provider reuses the release's existing password (the Bitnami Secret, then its own) when this is empty, and generates one on a fresh install. A fresh install with `secrets.existingSecret` needs it set to the password in that Secret's `MongoDB__ConnectionString`, and the render fails without it |
 | `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
 | `mongodb.persistence.resourcePolicy` | `"keep"` | PVC retention — `"keep"` preserves the volume on uninstall or provider switch; `""` deletes with the release |
-| `mongodb.selfHosted.enabled` | `true` | Self-hosted mongod StatefulSet, the default provider, on the amd64-only hardened images by default (`mongodb.selfHosted.hardened: false` for the multi-arch image). Mutually exclusive with `mongodb.enabled=true`: to stay on Bitnami, set `mongodb.enabled=true` and this to `false`. A release on an external MongoDB (`secrets.mongoDbConnectionString`) sets this to `false`, and the render fails otherwise |
+| `mongodb.selfHosted.enabled` | `false` | Self-hosted mongod StatefulSet, opt-in, on the amd64-only hardened images by default (`mongodb.selfHosted.hardened: false` for the multi-arch image). Set `mongodb.enabled=false` with it, since the two are mutually exclusive. A release on an external MongoDB (`secrets.mongoDbConnectionString`) leaves this `false`, and the render fails otherwise |
 | `mongodb.selfHosted.migrateFromBitnami` | `true` | When the release still runs the Bitnami workload, the upgrade dumps it in a pre-upgrade hook and the bootstrap restores the dump before mongod serves. Needs `mongodbBackup` on (the dump goes on its volume) and `mongodb.persistence.existingClaim` unset. `false` leaves the move to you |
-| `mongodb.selfHosted.hardened` | `true` | Run the self-hosted StatefulSet on the hardened MongoDB 8.0 images (`hardenedImage.*`) instead of `image.*`. Those images are linux/amd64 only, so the StatefulSet (and a backup on the tools image) requires amd64 nodes. Set to `false` for the upstream multi-arch image on a cluster with no amd64 capacity. **Upgrade note — new in this release:** an install already on the self-hosted path moves to the 8.0 image on its existing volume at the next `helm upgrade`, with no value change, and its pod then needs an amd64 node. That in-place switch is unrehearsed, so take a `mongodump` first, or set `hardened: false` to stay on the current image |
+| `mongodb.selfHosted.hardened` | `true` | Run the self-hosted StatefulSet on the hardened MongoDB 8.0 images (`hardenedImage.*`) instead of `image.*`. Those images are linux/amd64 only, so the StatefulSet (and a backup on the tools image) requires amd64 nodes. Set to `false` for the upstream multi-arch image on a cluster with no amd64 capacity. A self-hosted install on the upstream image moves to the 8.0 image on its existing volume when this is on, and its pod then needs an amd64 node. That in-place switch is unrehearsed, so take a `mongodump` first |
 | `mongodb.selfHosted.image.repository` | `quay.io/duplocloud/mongodb` | Self-hosted image repository (multi-arch, built from `docker.io/library/mongo`) |
 | `mongodb.selfHosted.image.tag` | `"7.0.14-p1"` | Self-hosted image tag |
 | `mongodb.selfHosted.image.toolsTag` | `""` | Tools image for the bootstrap and a `mongodbBackup.image: null` backup; empty means the server image, which carries `mongosh` and the database tools |
@@ -639,7 +662,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodbBackup.enabled` | `true` | Chart-managed nightly `mongodump` CronJob |
 | `mongodbBackup.image.registry` | `quay.io` | Registry for the mongodump image. Falls back to `mongodb.image.registry` when unset |
 | `mongodbBackup.image.repository` | `duplocloud/mongodb` | Repository for the mongodump image. Falls back to `mongodb.image.repository` |
-| `mongodbBackup.image.tag` | `7.0.14-p1` | Tag for the mongodump image (multi-arch), see [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes). Falls back to `mongodb.image.tag` |
+| `mongodbBackup.image.tag` | `8.0.34-p1` | Tag for the mongodump image (multi-arch), see [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes). Falls back to `mongodb.image.tag` |
 | `mongodbBackup.image.pullPolicy` | `IfNotPresent` | Pull policy for the mongodump container |
 | `mongodbBackup.nodeSelector` | `{}` | nodeSelector for the backup pod (merged with the global `nodeSelector`; this wins) |
 | `ingress.enabled` | `false` | Enable ingress |
@@ -867,37 +890,29 @@ precisely because the pod no longer enters a user namespace.
 
 ## Self-hosted MongoDB
 
-The Bitnami MongoDB sub-chart image is amd64-only, two years old and no longer
-patched upstream. The chart-managed self-hosted StatefulSet replaces it, and runs
-the hardened MongoDB 8.0 images by default (Docker Hardened Images, mirrored to
-`quay.io/duplocloud/dhi-mongodb:8.0-debian13` and `:8.0-debian13-compat`;
-decisions in `docs/mongodb-hardened-base.md`).
+The chart-managed self-hosted StatefulSet is an opt-in alternative to the Bitnami sub-chart. It runs the hardened
+MongoDB 8.0 images by default (Docker Hardened Images, mirrored to `quay.io/duplocloud/dhi-mongodb:8.0-debian13` and
+`:8.0-debian13-compat`, decisions in `docs/mongodb-hardened-base.md`). To select it:
 
-Those images are published for linux/amd64 only, so the chart adds a
-`kubernetes.io/arch: amd64` node requirement to the StatefulSet. A cluster with no
-amd64 capacity can fall back to `quay.io/duplocloud/mongodb:7.0.14-p1`, a multi-arch
-image built from the upstream MongoDB Inc image, which carries no architecture
-requirement and is not a hardened base:
+```yaml
+mongodb:
+  enabled: false                       # the Bitnami sub-chart
+  selfHosted:
+    enabled: true
+```
+
+`mongodb.enabled` and `mongodb.selfHosted.enabled` are mutually exclusive, and the render fails if both are true.
+
+The hardened images are published for linux/amd64 only, so the chart adds a `kubernetes.io/arch: amd64` node
+requirement to the StatefulSet. A cluster with no amd64 capacity can fall back to
+`quay.io/duplocloud/mongodb:7.0.14-p1`, a multi-arch image built from the upstream MongoDB Inc image, which carries no
+architecture requirement and is not a hardened base:
 
 ```yaml
 mongodb:
   selfHosted:
     hardened: false
 ```
-
-To keep a release on the Bitnami sub-chart instead:
-
-```yaml
-mongodb:
-  enabled: true                        # the Bitnami sub-chart
-  selfHosted:
-    enabled: false
-  auth:
-    rootPassword: <secret>
-```
-
-`mongodb.enabled` and `mongodb.selfHosted.enabled` are mutually exclusive — the
-render fails clearly if both are true.
 
 The self-hosted StatefulSet, headless Service, and root-credentials Secret are
 named `<release>-mongodb-selfhosted` (distinct from Bitnami's `<release>-mongodb`)
@@ -911,10 +926,9 @@ tools image, which requires amd64 nodes when `hardened` is on.
 The backup PVC (`<release>-mongodb-mongodump`) name is stable across a provider
 switch and defaults to `helm.sh/resource-policy: keep`.
 
-**Bitnami → self-hosted migration** (automatic on upgrade, non-destructive):
+**Bitnami → self-hosted migration** (automatic on the upgrade that selects it, non-destructive):
 
-A release that still runs the Bitnami sub-chart moves on its next `helm upgrade` to a chart version with the
-self-hosted default, with no value change:
+A release that runs the Bitnami sub-chart moves on the `helm upgrade` that sets the two values above:
 
 1. A pre-upgrade hook Job (`<release>-helpdesk-mongodb-migrate-dump`) dumps the running Bitnami server onto the backup
    volume, at `helpdesk-migration/bitnami.archive.gz`.
@@ -930,8 +944,10 @@ self-hosted default, with no value change:
 The first upgrade after the self-hosted pod is ready drops the dump volume from the StatefulSet, which restarts
 mongod once. An upgrade run while the restore is still going keeps the dump mounted, since the StatefulSet carries
 a `duplocloud.net/mongodb-restore-pending` annotation until then. Writes the backend makes
-between the dump and its own restart are not carried over, so run the upgrade in a quiet window. A 7.0 dump restores
-into 8.0, which starts at feature compatibility version 8.0, so there is nothing to raise afterwards.
+between the dump and its own restart are not carried over, so run the upgrade in a quiet window. A dump from 7.0.14 or
+8.0.34 restores into the hardened 8.0 server, which starts at feature compatibility version 8.0, so there is nothing
+to raise afterwards. A rollback to Bitnami after the move cannot use the restored volume. It opens the kept Bitnami
+volume as it was at the dump.
 
 What to plan for around the move:
 
@@ -1205,14 +1221,14 @@ nfs-server:
 
 ## MongoDB backup on arm64 / Graviton nodes
 
-The Bitnami image the mongodb sub-chart runs (`mongodb.image`, `7.0.14-debian-12-r3-p1`) is
+The Bitnami image the mongodb sub-chart runs (`mongodb.image`, `8.0.34-debian-12-p1`) is
 published for **linux/amd64 only**. mongod itself rarely notices — its PVC keeps it on one
 node — but the `mongodump` pod is recreated from scratch on every schedule and has no such
 anchor. On a mixed or Graviton cluster it eventually lands on an arm64 node and the pull
 fails:
 
 ```
-Failed to pull image "quay.io/duplocloud/mongodb:7.0.14-debian-12-r3-p1":
+Failed to pull image "quay.io/duplocloud/mongodb:8.0.34-debian-12-p1":
   no match for platform in manifest: not found
 ```
 
@@ -1221,7 +1237,7 @@ tag — the tag is fine, the architecture isn't. The Job stays `Active` and retr
 backups silently stop.
 
 The backup CronJob therefore has its **own** image, `mongodbBackup.image`, defaulting to the
-multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:7.0.14-p1`, linux/amd64 +
+multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:8.0.34-p1`, linux/amd64 +
 linux/arm64). It ships the same `mongodump` binary and takes the same flags, and the
 CronJob overrides the image entrypoint, so nothing else about the job changes.
 

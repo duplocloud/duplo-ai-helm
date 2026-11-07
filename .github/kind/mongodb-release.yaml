@@ -1,0 +1,29 @@
+# The release values of the MongoDB kind jobs (mongodb-install.yml). The release carries only what MongoDB needs. The
+# application workloads that cannot start without a real environment are switched off or left pending. No root password
+# is set here, so an upgrade has to find it in the release's own Secret.
+secrets:
+  existingSecret: ci-placeholder-secret
+backend:
+  persistence:
+    storageClass: standard
+mongodb:
+  auth:
+    rootUser: authuser
+imagePullSecrets:
+  - name: dhi-pull
+xterm:
+  enabled: false
+duploAgent:
+  enabled: false
+slackBackend:
+  enabled: false
+helpdeskMcp:
+  enabled: false
+ingress:
+  enabled: false
+internalIngress:
+  enabled: false
+bedrockSubscription:
+  enabled: false
+installer:
+  enabled: false
