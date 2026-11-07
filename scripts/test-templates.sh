@@ -999,9 +999,8 @@ echo "mongodb providers"
 MONGODB_SECRET=templates/mongodb/secret.yaml
 MONGODB_STATEFULSET=templates/mongodb/statefulset.yaml
 
-# The Bitnami sub-chart is the default. Its single pod holds an RWO volume, so an image change stops the old pod as the
-# new one starts, and a fresh volume starts at FCV 7.0 so a 7.0 server can still open the data. No maxSurge, since the
-# same value lands on a StatefulSet under useStatefulSet, where Helm 4 server-side apply refuses the field.
+# The Bitnami sub-chart is the default. No maxSurge, since the same value lands on a StatefulSet under useStatefulSet,
+# where Helm 4 server-side apply refuses the field.
 render mongo-provider-default "$MONGODB_WORKLOAD"
 assert_has "the Bitnami sub-chart is the default, and stops the old pod as the new one starts" mongo-provider-default "
   strategy:
