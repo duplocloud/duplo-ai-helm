@@ -647,7 +647,9 @@ jobs:
           image=$(kubectl -n "$NS" get cronjob "$cronjob" -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].image}')
           kubectl -n "$NS" create job backup-once --from=cronjob/"$cronjob"
           kubectl -n "$NS" wait --for=condition=complete job/backup-once --timeout=300s || {
-            kubectl -n "$NS" logs job/backup-once --tail=50 || true; exit 1; }
+            kubectl -n "$NS" get pods,pvc -o wide
+            kubectl -n "$NS" describe pod -l job-name=backup-once | tail -30
+            kubectl -n "$NS" logs job/backup-once --all-containers --tail=50 || true; exit 1; }
           kubectl -n "$NS" apply -f - <<EOM
           apiVersion: v1
           kind: Pod
