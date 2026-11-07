@@ -712,6 +712,8 @@ jobs:
           set -euo pipefail
           source /tmp/swap.sh
           mapfile -t previous < /tmp/previous-args
+          # A 2-vCPU runner fits one release's pods at a time.
+          kubectl delete namespace "$NS"
           roll "$NS-fresh" . --set mongodb.auth.rootPassword="$MONGO_PW"
           expect "$NS-fresh" "fresh $CURRENT" "$CURRENT" 100
           roll "$NS-fresh" "${previous[@]}"
