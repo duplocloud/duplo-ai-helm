@@ -229,13 +229,20 @@ nfs-server:
     name: nfs
   tolerations: *id001
 mongodb:
-  enabled: false
+  enabled: true
   tolerations: *id001
   nodeSelector: '{{- toYaml .Values.global.nodeSelector }}'
   image:
     registry: quay.io
     repository: duplocloud/mongodb
-    tag: 7.0.14-debian-12-r3-p1
+    tag: 8.0.34-debian-12-p1
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  initdbScripts:
+    pin-fcv-7.0.js: |
+      db.adminCommand({ setFeatureCompatibilityVersion: "7.0", confirm: true });
   auth:
     rootUser: authuser
     rootPassword: ''
@@ -246,7 +253,7 @@ mongodb:
     existingClaim: ''
     resourcePolicy: keep
   selfHosted:
-    enabled: true
+    enabled: false
     hardened: true
     migrateFromBitnami: true
     image:
@@ -280,7 +287,7 @@ mongodbBackup:
   image:
     registry: quay.io
     repository: duplocloud/mongodb
-    tag: 7.0.14-p1
+    tag: 8.0.34-p1
     pullPolicy: IfNotPresent
   schedule: 0 0 * * *
   failedJobsHistoryLimit: 1

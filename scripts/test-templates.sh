@@ -16,9 +16,9 @@ BASE_ARGS=(
 
 # The image the mongodump CronJob must default to. Multi-arch (linux/amd64 + linux/arm64),
 # unlike the Bitnami sub-chart image, which is amd64-only and cannot be pulled on Graviton nodes.
-BACKUP_IMAGE_DEFAULT="quay.io/duplocloud/mongodb:7.0.14-p1"
+BACKUP_IMAGE_DEFAULT="quay.io/duplocloud/mongodb:8.0.34-p1"
 # The image the mongodb sub-chart itself is pinned to. The backup fix must not move this.
-MONGODB_IMAGE_PINNED="quay.io/duplocloud/mongodb:7.0.14-debian-12-r3-p1"
+MONGODB_IMAGE_PINNED="quay.io/duplocloud/mongodb:8.0.34-debian-12-p1"
 
 BACKUP_CRONJOB=templates/mongodb-backup/cronjob.yaml
 MONGODB_WORKLOAD=charts/mongodb/templates/standalone/dep-sts.yaml
@@ -94,7 +94,7 @@ render backup-override "$BACKUP_CRONJOB" --set mongodbBackup.image.tag=7.0.20
 assert_images "honours a mongodbBackup.image override" \
   "quay.io/duplocloud/mongodb:7.0.20" backup-override
 
-# The Bitnami sub-chart is no longer the default provider; these cases select it explicitly.
+# Selects the Bitnami sub-chart, so these cases test it whichever provider is the default.
 BITNAMI=(
   --set mongodb.enabled=true
   --set mongodb.selfHosted.enabled=false
@@ -417,7 +417,8 @@ assert_has "without existingSecret, reads the chart's own Secret" installer-char
             secretName: test-helpdesk-secrets
 "
 
-render installer-placed "$INSTALLER_DIR/statefulset.yaml" \
+# The MongoDB sub-chart reads only global.nodeSelector, so the isolation check would refuse top-level-only pairs.
+render installer-placed "$INSTALLER_DIR/statefulset.yaml" --set mongodb.enabled=false \
   --set nodeSelector.tenantname=duploservices-t1 \
   --set nodeSelector.pool=global \
   --set installer.nodeSelector.pool=installer \
@@ -736,7 +737,7 @@ assert_count() {
 render backend-default "$BACKEND_DEPLOYMENT"
 assert_uses "backend wait runs on the hardened busybox" "$BUSYBOX_IMAGE_DEFAULT" backend-default
 assert_not_uses "backend wait no longer pulls busybox:1.36" "busybox:1.36" backend-default
-assert_contains "backend wait connects with nc -e (busybox nc has no -z)" "until nc -w 5 test-mongodb-selfhosted 27017 -e true; do" backend-default
+assert_contains "backend wait connects with nc -e (busybox nc has no -z)" "until nc -w 5 test-mongodb 27017 -e true; do" backend-default
 assert_contains "backend wait runs as the hardened image's nonroot uid" "runAsUser: 65532" backend-default
 
 render backend-digest "$BACKEND_DEPLOYMENT" --set busyboxImage.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
@@ -993,20 +994,42 @@ assert_has "egress on: the chart does not override an extraEnv 0 with 1" egress-
               value: "0"'
 
 echo
-echo "mongodb provider default (DUPLOAI-4525)"
+echo "mongodb providers"
 
 MONGODB_SECRET=templates/mongodb/secret.yaml
 MONGODB_STATEFULSET=templates/mongodb/statefulset.yaml
 
-render mongo-provider-default "$MONGODB_STATEFULSET"
-assert_uses "the self-hosted StatefulSet is the default, on the hardened image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:e75a052ad0179726ff0e7cb340edc4cb1929006075a18cb740f020813af7fa78" mongo-provider-default
+# The Bitnami sub-chart is the default. No maxSurge, since the same value lands on a StatefulSet under useStatefulSet,
+# where Helm 4 server-side apply refuses the field.
+render mongo-provider-default "$MONGODB_WORKLOAD"
+assert_has "the Bitnami sub-chart is the default, and stops the old pod as the new one starts" mongo-provider-default "
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 1
+    type: RollingUpdate"
+assert_contains "the default mounts the init scripts" "mountPath: /docker-entrypoint-initdb.d" mongo-provider-default
+render mongo-initdb charts/mongodb/templates/initialization-configmap.yaml
+assert_contains "a fresh volume is pinned to FCV 7.0" \
+  'db.adminCommand({ setFeatureCompatibilityVersion: "7.0", confirm: true });' mongo-initdb
+render_all mongo-default-all
+assert_count "the default renders nothing of the self-hosted provider" "mongodb-selfhosted" 0 mongo-default-all
+
+# The self-hosted StatefulSet on the hardened image, selected explicitly. No rootPassword, unlike SELF_HOSTED, so the
+# generated-password path runs.
+DHI=(
+  --set mongodb.enabled=false
+  --set mongodb.selfHosted.enabled=true
+)
+
+render mongo-selfhosted "$MONGODB_STATEFULSET" "${DHI[@]}"
+assert_uses "selfHosted runs on the hardened image" \
+  "quay.io/duplocloud/dhi-mongodb@sha256:e75a052ad0179726ff0e7cb340edc4cb1929006075a18cb740f020813af7fa78" mongo-selfhosted
 assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
-  "refusing to initialise it" mongo-provider-default
-assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-provider-default
+  "refusing to initialise it" mongo-selfhosted
+assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-selfhosted
 
 # No rootPassword is set: the render generates one, and both Secrets carry the same value.
-render mongo-secret-default "$MONGODB_SECRET"
+render mongo-secret-default "$MONGODB_SECRET" "${DHI[@]}"
 self_pw=$(sed -n 's/^  MONGO_INITDB_ROOT_PASSWORD: "\(.*\)"$/\1/p' "$RENDER_DIR/mongo-secret-default.yaml")
 compat_pw=$(sed -n 's/^  mongodb-root-password: "\(.*\)"$/\1/p' "$RENDER_DIR/mongo-secret-default.yaml")
 if [ -n "$self_pw" ] && [ "$self_pw" = "$compat_pw" ]; then
@@ -1016,32 +1039,33 @@ else
     "self-hosted: ${self_pw:-<empty>}" "compat:      ${compat_pw:-<empty>}"
 fi
 
-render mongo-secret-existing "$MONGODB_SECRET" --set mongodb.auth.existingSecret=helpdesk-mongodb
+render mongo-secret-existing "$MONGODB_SECRET" "${DHI[@]}" --set mongodb.auth.existingSecret=helpdesk-mongodb
 assert_count "mongodb.auth.existingSecret: no <release>-mongodb Secret is rendered over it" "mongodb-root-password:" 0 mongo-secret-existing
 
-render_all mongo-no-migration
+render_all mongo-no-migration "${DHI[@]}"
 assert_count "helm template renders no migration hook (the Bitnami lookup is empty)" "mongodb-migrate-dump" 0 mongo-no-migration
 
 assert_contains "the bootstrap stops on a second move instead of serving the earlier copy" \
-  "a newer Bitnami dump is waiting" mongo-provider-default
+  "a newer Bitnami dump is waiting" mongo-selfhosted
 
-render mongo-services "templates/mongodb/service.yaml"
+render mongo-services "templates/mongodb/service.yaml" "${DHI[@]}"
 assert_count "the self-hosted pod answers under its own name and the Bitnami one" "app.kubernetes.io/component: mongodb-selfhosted" 4 mongo-services
 assert_count "a <release>-mongodb Service keeps an existingSecret connection string working (test-mongodb and test-mongodb-selfhosted)" "  name: test-mongodb" 2 mongo-services
 
-render_fails "both providers on is still refused" "mutually exclusive" "$MONGODB_STATEFULSET" \
-  --set mongodb.enabled=true
-render_fails "an external MongoDB connection string with the self-hosted default is refused" \
-  "set mongodb.selfHosted.enabled=false" "$MONGODB_STATEFULSET" \
+render_fails "both providers on is refused" "mutually exclusive" "$MONGODB_STATEFULSET" \
+  --set mongodb.selfHosted.enabled=true
+render_fails "an external MongoDB connection string with the self-hosted provider is refused" \
+  "set mongodb.selfHosted.enabled=false" "$MONGODB_STATEFULSET" "${DHI[@]}" \
   --set secrets.existingSecret= --set secrets.mongoDbConnectionString=mongodb://external:27017/
 render secrets-external-mongo templates/secret.yaml --set secrets.existingSecret= \
-  --set secrets.mongoDbConnectionString=mongodb://external:27017/ --set mongodb.selfHosted.enabled=false
-assert_contains "with mongodb.selfHosted.enabled=false the external connection string is used" \
+  --set secrets.mongoDbConnectionString=mongodb://external:27017/ --set mongodb.enabled=false
+assert_contains "with no in-cluster provider the external connection string is used" \
   "MongoDB__ConnectionString: \"$(printf %s mongodb://external:27017/ | base64 | tr -d '\n')\"" secrets-external-mongo
 
 # A long release name keeps the self-hosted names within the 52 characters a StatefulSet can have.
 long_release=a-release-name-of-thirty-three-ch-plus-more
-helm template "$long_release" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only "$MONGODB_STATEFULSET" > "$RENDER_DIR/mongo-long-release.yaml"
+helm template "$long_release" "$CHART_DIR" "${BASE_ARGS[@]}" "${DHI[@]}" --show-only "$MONGODB_STATEFULSET" \
+  > "$RENDER_DIR/mongo-long-release.yaml"
 assert_contains "a 43-character release name keeps the self-hosted StatefulSet name to 52 characters" \
   "  name: a-release-name-of-thirty-three-ch-mongodb-selfhosted" mongo-long-release
 echo
@@ -1052,12 +1076,7 @@ echo "tenant nodeSelector inheritance (DUPLOAI-4477)"
 # postgresql/redis/s3) included -- or those pods can land on another tenant's isolated nodes.
 # Released as "helpdesk": the langfuse-stack fullnameOverrides are pinned to that release name.
 TENANT_SELECTOR="tenantname: duploservices-t1"
-# DUPLOAI-4525 made the self-hosted StatefulSet the default provider, which has no arbiter/hidden
-# members and isn't a sub-chart in the first place -- pin back to the Bitnami sub-chart these
-# tests were written against (still a fully supported mongodb.enabled=true configuration).
 LANGFUSE=(
-  --set mongodb.enabled=true
-  --set mongodb.selfHosted.enabled=false
   --set clickhouse.enabled=true
   --set langfuse-stack.enabled=true
   --set langfuseProxy.hostname=langfuse.example.test

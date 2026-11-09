@@ -5,12 +5,15 @@
 #   Hardened Images tags pulled straight from dhi.io (pull secret from the organization credentials; the chart points
 #   at the Quay mirror of the same tags) with the backup on the tools image, and the multi-arch upstream mirror that
 #   mongodb.selfHosted.hardened=false falls back to. Both set the flag explicitly.
-# migrate: a release on the Bitnami provider moves to the default hardened self-hosted StatefulSet with a plain
-#   `helm upgrade` and no password: the pre-upgrade hook dumps the Bitnami server, the bootstrap restores the dump before
+# migrate: a release on the Bitnami provider moves to the hardened self-hosted StatefulSet with a `helm upgrade` that
+#   selects it and no password: the pre-upgrade hook dumps the Bitnami server, the bootstrap restores the dump before
 #   mongod serves, the password carries over from the Bitnami Secret, and the Bitnami data volume stays. An upgrade run
 #   while the restore is still going keeps the dump mounted, and one after it leaves the data alone. Finally it raises
-#   the feature compatibility version. It also checks that a fresh install with secrets.existingSecret and no root
-#   password is refused.
+#   the feature compatibility version. It also checks that a fresh self-hosted install with secrets.existingSecret and
+#   no root password is refused.
+# swap: the default Bitnami provider changes its server image in place on one volume. The previous chart writes, this
+#   chart opens the data, the backup dumps and restores it, the previous chart opens it again, and this chart once more.
+#   A fresh install of this chart pins the feature compatibility version the previous server needs, which it then opens.
 name: MongoDB install (kind)
 
 on:
@@ -20,7 +23,9 @@ on:
       - 'templates/mongodb-backup/**'
       - 'templates/_helpers.tpl'
       - 'values.yaml'
+      - 'charts/mongodb-*.tgz'
       - '.github/workflows/mongodb-install.yml'
+      - '.github/kind/mongodb-release.yaml'
   workflow_dispatch:
 
 permissions:
@@ -44,8 +49,8 @@ jobs:
             clearDigests: 'true'
             toolsImage: dhi.io/mongodb:8.0-debian13-compat
             backupImage: 'null'
-          # What a default install actually gets: the hardened 8.0 server dumped by the chart-default 7.0.14-p1
-          # mongodump, rather than the tools image the row above selects.
+          # What a hardened self-hosted install gets: the server dumped by the chart-default backup image, rather than
+          # the tools image the row above selects.
           - name: hardened-default-backup
             repositoryKey: mongodb.selfHosted.hardenedImage.repository
             repository: dhi.io/mongodb
@@ -317,6 +322,7 @@ jobs:
     env:
       NS: mongo-migrate
       RELEASE: hd
+      VALUES: .github/kind/mongodb-release.yaml
       UPSTREAM_TOOLS: quay.io/duplocloud/mongodb:7.0.14-p1
       HARDENED_TOOLS: dhi.io/mongodb:8.0-debian13-compat
     steps:
@@ -330,7 +336,7 @@ jobs:
         with:
           cluster_name: mongo-migrate
 
-      - name: Test credentials and shared values
+      - name: Test credentials and the self-hosted flags
         run: |
           set -euo pipefail
           pw=$(openssl rand -hex 16)
@@ -338,37 +344,13 @@ jobs:
           echo "MONGO_PW=$pw" >> "$GITHUB_ENV"
           echo "BITNAMI_URI=mongodb://authuser:$pw@$RELEASE-mongodb:27017/?authSource=admin" >> "$GITHUB_ENV"
           echo "SELFHOSTED_URI=mongodb://authuser:$pw@$RELEASE-mongodb-selfhosted:27017/?authSource=admin" >> "$GITHUB_ENV"
-          # The release carries only what the migration needs; the application workloads that cannot start without a
-          # real environment are switched off or left pending. The root password is passed on the Bitnami install only:
-          # the upgrades must find it in the release's own Secret.
-          cat > /tmp/common.yaml <<EOF
-          secrets:
-            existingSecret: ci-placeholder-secret
-          backend:
-            persistence:
-              storageClass: standard
-          mongodb:
-            auth:
-              rootUser: authuser
-          imagePullSecrets:
-            - name: dhi-pull
-          xterm:
-            enabled: false
-          duploAgent:
-            enabled: false
-          slackBackend:
-            enabled: false
-          helpdeskMcp:
-            enabled: false
-          ingress:
-            enabled: false
-          internalIngress:
-            enabled: false
-          bedrockSubscription:
-            enabled: false
-          installer:
-            enabled: false
-          EOF
+          # The self-hosted provider on the hardened tags straight from dhi.io, since the pinned digests are the Quay
+          # mirror's. Every step that moves the release, or expects a refusal of the move, passes these.
+          printf '%s\n' --set mongodb.enabled=false --set mongodb.selfHosted.enabled=true \
+            --set mongodb.selfHosted.hardenedImage.repository=dhi.io/mongodb \
+            --set mongodb.selfHosted.hardenedImage.digest= --set mongodb.selfHosted.hardenedImage.toolsDigest= \
+            --set mongodb.selfHosted.hardenedImage.tag=8.0-debian13 \
+            --set mongodb.selfHosted.hardenedImage.toolsTag=8.0-debian13-compat > /tmp/selfhosted-args
 
       - name: Namespace, pull secret and the one-shot pod helper
         env:
@@ -445,7 +427,7 @@ jobs:
         run: |
           set -euo pipefail
           source /tmp/pods.sh
-          helm install "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml \
+          helm install "$RELEASE" . --namespace "$NS" -f "$VALUES" \
             --set mongodb.enabled=true --set mongodb.selfHosted.enabled=false --set mongodb.auth.rootPassword="$MONGO_PW"
           kubectl -n "$NS" rollout status deployment/"$RELEASE"-mongodb --timeout=300s || {
             kubectl -n "$NS" describe pod -l app.kubernetes.io/name=mongodb | tail -40; exit 1; }
@@ -463,24 +445,21 @@ jobs:
           set -euo pipefail
           # The hook Job mounts the dump PVC before the upgrade creates anything, so a claim that is not there yet would
           # leave the Job Pending until Helm's timeout. The guard has to name it at render time instead.
-          if helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml --dry-run=server \
+          mapfile -t args < /tmp/selfhosted-args
+          if helm upgrade "$RELEASE" . --namespace "$NS" -f "$VALUES" "${args[@]}" --dry-run=server \
               --set mongodbBackup.storage.existingClaim=not-created-yet > /tmp/missing-claim.txt 2>&1; then
             echo "::error::the move rendered against a dump volume that does not exist"; exit 1
           fi
           grep -q 'backup volume not-created-yet' /tmp/missing-claim.txt || { cat /tmp/missing-claim.txt; exit 1; }
           echo "- the move is refused at render time while its dump volume does not exist" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upgrade to the chart defaults, which move the data to the hardened self-hosted StatefulSet
+      - name: Upgrade to the hardened self-hosted StatefulSet, which moves the data
         run: |
           set -euo pipefail
-          # No provider flags and no password: the defaults select the hardened self-hosted provider, and the chart
-          # finds the Bitnami workload, dumps it in a pre-upgrade hook and restores it in the bootstrap.
-          printf '%s\n' --set mongodb.selfHosted.hardenedImage.repository=dhi.io/mongodb \
-            --set mongodb.selfHosted.hardenedImage.digest= --set mongodb.selfHosted.hardenedImage.toolsDigest= \
-            --set mongodb.selfHosted.hardenedImage.tag=8.0-debian13 \
-            --set mongodb.selfHosted.hardenedImage.toolsTag=8.0-debian13-compat > /tmp/upgrade-args
-          mapfile -t args < /tmp/upgrade-args
-          helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml "${args[@]}" || {
+          # No password: the chart finds the Bitnami workload, dumps it in a pre-upgrade hook and restores it in the
+          # bootstrap.
+          mapfile -t args < /tmp/selfhosted-args
+          helm upgrade "$RELEASE" . --namespace "$NS" -f "$VALUES" "${args[@]}" || {
             kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-migrate --tail=50 || true
             kubectl -n "$NS" describe job -l app.kubernetes.io/component=mongodb-migrate | tail -20 || true
             exit 1; }
@@ -488,7 +467,7 @@ jobs:
           # An upgrade at this point must keep the dump mounted. A pod that is already ready leaves nothing to check.
           sts="$RELEASE"-mongodb-selfhosted
           if [[ -z "$(kubectl -n "$NS" get statefulset "$sts" -o jsonpath='{.status.readyReplicas}')" ]]; then
-            helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml "${args[@]}"
+            helm upgrade "$RELEASE" . --namespace "$NS" -f "$VALUES" "${args[@]}"
             kubectl -n "$NS" get statefulset "$sts" -o jsonpath='{.spec.template.spec.volumes[*].name}' | grep -qw migration || {
               echo "::error::an upgrade during the restore dropped the migration volume"; exit 1; }
             kubectl -n "$NS" get statefulset "$sts" -o jsonpath='{.metadata.annotations.duplocloud\.net/mongodb-restore-pending}' | grep -q '^true$'
@@ -545,8 +524,8 @@ jobs:
         run: |
           set -euo pipefail
           source /tmp/pods.sh
-          mapfile -t args < /tmp/upgrade-args
-          helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml "${args[@]}"
+          mapfile -t args < /tmp/selfhosted-args
+          helm upgrade "$RELEASE" . --namespace "$NS" -f "$VALUES" "${args[@]}"
           if kubectl -n "$NS" get statefulset "$RELEASE"-mongodb-selfhosted -o jsonpath='{.spec.template.spec.volumes[*].name}' | grep -qw migration; then
             echo "::error::the migration volume is still mounted after the restore finished"; exit 1
           fi
@@ -562,21 +541,180 @@ jobs:
           grep -q '^marker after the second upgrade: 42$' /tmp/marker2.txt
           echo "- a second upgrade dropped the migration volume, the bootstrap left the data alone: $(cat /tmp/marker2.txt)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: A fresh install with secrets.existingSecret and no root password is refused
+      - name: A fresh self-hosted install with secrets.existingSecret and no root password is refused
         run: |
           set -euo pipefail
+          mapfile -t args < /tmp/selfhosted-args
           ns=mongo-existing-secret
           kubectl create namespace "$ns"
           kubectl -n "$ns" create secret generic ci-placeholder-secret \
             --from-literal=MongoDB__ConnectionString="mongodb://authuser:not-generated@$RELEASE-mongodb-selfhosted:27017/" \
             --from-literal=DuploCloud__PairingAudience="duplo-helpdesk-pairing:$ns:ci-placeholder-pairing-audience-32c"
-          if helm install "$RELEASE" . --namespace "$ns" -f /tmp/common.yaml --dry-run=server > /tmp/existing-secret.txt 2>&1; then
+          if helm install "$RELEASE" . --namespace "$ns" -f "$VALUES" "${args[@]}" --dry-run=server \
+              > /tmp/existing-secret.txt 2>&1; then
             echo "::error::the install rendered a generated root password next to secrets.existingSecret"; exit 1
           fi
           # The error names both fixes: self-hosted off for an external MongoDB, the root password for the in-cluster one.
           for fix in 'set mongodb.selfHosted.enabled=false' 'set mongodb.auth.rootPassword'; do
             grep -q "$fix" /tmp/existing-secret.txt || { cat /tmp/existing-secret.txt; exit 1; }
           done
-          helm install "$RELEASE" . --namespace "$ns" -f /tmp/common.yaml --set mongodb.auth.rootPassword=not-generated \
-            --dry-run=server > /dev/null
+          helm install "$RELEASE" . --namespace "$ns" -f "$VALUES" "${args[@]}" \
+            --set mongodb.auth.rootPassword=not-generated --dry-run=server > /dev/null
           echo "- a fresh install with secrets.existingSecret needs mongodb.auth.rootPassword, and renders once it is set" >> "$GITHUB_STEP_SUMMARY"
+
+  swap:
+    name: Swap (server image in place, on the Bitnami provider)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NS: mongo-swap
+      RELEASE: hd
+      VALUES: .github/kind/mongodb-release.yaml
+      # The chart a rollback from this one lands on.
+      PREVIOUS_CHART: oci://quay.io/duplocloud/helpdesk
+      PREVIOUS_VERSION: 0.2.24-hotfix.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: mongo-swap
+
+      - name: Server versions, credentials and the helpers
+        run: |
+          set -euo pipefail
+          echo "CURRENT=$(yq '.mongodb.image.tag' values.yaml | cut -d- -f1)" >> "$GITHUB_ENV"
+          echo "PREVIOUS=$(helm show values "$PREVIOUS_CHART" --version "$PREVIOUS_VERSION" | yq '.mongodb.image.tag' | cut -d- -f1)" \
+            >> "$GITHUB_ENV"
+          pw=$(openssl rand -hex 16)
+          echo "::add-mask::$pw"
+          echo "MONGO_PW=$pw" >> "$GITHUB_ENV"
+          kubectl create namespace "$NS"
+          kubectl create namespace "$NS-fresh"
+          cat > /tmp/swap.sh <<'SH'
+          # mongosh_in <namespace> <script> runs a script in the server pod as the root user its environment carries.
+          mongosh_in() {
+            kubectl -n "$1" exec deploy/"$RELEASE"-mongodb -c mongodb -- bash -c \
+              'mongosh --quiet -u "$MONGODB_ROOT_USER" -p "$MONGODB_ROOT_PASSWORD" --authenticationDatabase admin --eval "$1"' _ "$2"
+          }
+          # expect <namespace> <label> <version> <documents> adds 100 documents, then checks the server version, a
+          # feature compatibility version of 7.0 and the running total.
+          expect() {
+            local ns=$1 label=$2 version=$3 docs=$4 got
+            mongosh_in "$ns" 'db.getSiblingDB("swap").items.insertMany([...Array(100).keys()].map(i => ({i})))' >/dev/null
+            got=$(mongosh_in "$ns" '
+              const f = db.adminCommand({getParameter: 1, featureCompatibilityVersion: 1}).featureCompatibilityVersion.version
+              print(db.version() + " fcv " + f + " docs " + db.getSiblingDB("swap").items.countDocuments())')
+            [[ "$got" == "$version fcv 7.0 docs $docs" ]] || {
+              echo "::error::$label: want $version fcv 7.0 docs $docs, got $got"; return 1; }
+            echo "- $label: $got" >> "$GITHUB_STEP_SUMMARY"
+          }
+          # roll <namespace> <chart args...> installs or upgrades the release and waits for the server's rollout. A
+          # rollout that keeps the old pod on the ReadWriteOnce volume until the new one is ready never finishes.
+          roll() {
+            local ns=$1; shift
+            helm upgrade --install "$RELEASE" "$@" --namespace "$ns" -f "$VALUES"
+            kubectl -n "$ns" rollout status deployment/"$RELEASE"-mongodb --timeout=300s || {
+              kubectl -n "$ns" get pods -o wide
+              kubectl -n "$ns" logs -l app.kubernetes.io/component=mongodb --all-containers --prefix --tail=30 || true
+              return 1; }
+          }
+          SH
+          # The previous chart carries no rollout strategy of its own, so it gets the one this chart sets.
+          printf '%s\n' "$PREVIOUS_CHART" --version "$PREVIOUS_VERSION" \
+            --set mongodb.updateStrategy.type=RollingUpdate \
+            --set mongodb.updateStrategy.rollingUpdate.maxUnavailable=1 > /tmp/previous-args
+
+      - name: The previous chart writes, this one opens the data in place
+        run: |
+          set -euo pipefail
+          source /tmp/swap.sh
+          mapfile -t previous < /tmp/previous-args
+          roll "$NS" "${previous[@]}" --set mongodb.auth.rootPassword="$MONGO_PW"
+          expect "$NS" "fresh $PREVIOUS" "$PREVIOUS" 100
+          roll "$NS" .
+          expect "$NS" "upgrade in place to $CURRENT" "$CURRENT" 200
+
+      - name: The backup dumps the swapped server, and the dump restores into a scratch database
+        run: |
+          set -euo pipefail
+          source /tmp/swap.sh
+          cronjob=$(kubectl -n "$NS" get cronjob -l app.kubernetes.io/component=mongodb-backup -o jsonpath='{.items[0].metadata.name}')
+          image=$(kubectl -n "$NS" get cronjob "$cronjob" -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].image}')
+          kubectl -n "$NS" create job backup-once --from=cronjob/"$cronjob"
+          kubectl -n "$NS" wait --for=condition=complete job/backup-once --timeout=300s || {
+            kubectl -n "$NS" get pods,pvc -o wide
+            kubectl -n "$NS" describe pod -l job-name=backup-once | tail -30
+            kubectl -n "$NS" logs job/backup-once --all-containers --tail=50 || true; exit 1; }
+          kubectl -n "$NS" apply -f - <<EOM
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: restore-check
+          spec:
+            restartPolicy: Never
+            securityContext:
+              runAsUser: 1001
+              runAsGroup: 1001
+              fsGroup: 1001
+              runAsNonRoot: true
+            containers:
+              - name: restore
+                image: $image
+                env:
+                  - name: HOME
+                    value: /tmp
+                  - name: PW
+                    valueFrom:
+                      secretKeyRef:
+                        name: ${RELEASE}-mongodb
+                        key: mongodb-root-password
+                command: ["/bin/bash", "-c"]
+                args:
+                  - |
+                    set -euo pipefail
+                    uri="mongodb://authuser:\$PW@${RELEASE}-mongodb:27017/?authSource=admin"
+                    dump=\$(ls -t /backup/mongodb/mongodump-*.gz | head -1)
+                    mongorestore --uri="\$uri" --gzip --archive="\$dump" --nsInclude='swap.*' --nsFrom='swap.*' --nsTo='restored.*'
+                    mongosh --quiet "\$uri" --eval 'print("restored documents: " + db.getSiblingDB("restored").items.countDocuments())'
+                volumeMounts:
+                  - name: backup
+                    mountPath: /backup/mongodb
+                    readOnly: true
+            volumes:
+              - name: backup
+                persistentVolumeClaim:
+                  claimName: ${RELEASE}-mongodb-mongodump
+          EOM
+          kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Succeeded pod/restore-check --timeout=300s || {
+            kubectl -n "$NS" logs restore-check || kubectl -n "$NS" describe pod restore-check | tail -20; exit 1; }
+          kubectl -n "$NS" logs restore-check | tee /tmp/restore.txt
+          grep -q '^restored documents: 200$' /tmp/restore.txt
+          mongosh_in "$NS" 'db.getSiblingDB("restored").dropDatabase()' >/dev/null
+          echo "- the $image backup dumped the $CURRENT server, and the dump restored 200 documents" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The previous chart opens the data again, and this one once more
+        run: |
+          set -euo pipefail
+          source /tmp/swap.sh
+          mapfile -t previous < /tmp/previous-args
+          roll "$NS" "${previous[@]}"
+          expect "$NS" "rollback to $PREVIOUS" "$PREVIOUS" 300
+          roll "$NS" .
+          expect "$NS" "upgrade again to $CURRENT" "$CURRENT" 400
+
+      - name: A fresh install of this chart pins the feature compatibility version the previous server needs
+        run: |
+          set -euo pipefail
+          source /tmp/swap.sh
+          mapfile -t previous < /tmp/previous-args
+          # A 2-vCPU runner fits one release's pods at a time.
+          kubectl delete namespace "$NS"
+          roll "$NS-fresh" . --set mongodb.auth.rootPassword="$MONGO_PW"
+          expect "$NS-fresh" "fresh $CURRENT" "$CURRENT" 100
+          roll "$NS-fresh" "${previous[@]}"
+          expect "$NS-fresh" "rollback of a fresh install to $PREVIOUS" "$PREVIOUS" 200

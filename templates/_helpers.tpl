@@ -104,7 +104,7 @@ templates/mongodb/*.yaml is emitted before templates/validate.yaml — a raw
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.validate" -}}
 {{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled -}}
-{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. The self-hosted StatefulSet is the default (mongodb.selfHosted.enabled=true); to stay on the Bitnami sub-chart, set mongodb.enabled=true and mongodb.selfHosted.enabled=false." -}}
+{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. The Bitnami sub-chart is the default (mongodb.enabled=true). To run the self-hosted StatefulSet instead, set mongodb.enabled=false and mongodb.selfHosted.enabled=true." -}}
 {{- end -}}
 {{- end }}
 

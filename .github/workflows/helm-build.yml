@@ -171,17 +171,14 @@ jobs:
           done
           echo "frontend port $name=$port, both probes target $name"
 
-      # The default `Helm template (values)` step above covers the self-hosted path on the hardened image, the
-      # default provider since DUPLOAI-4525. The Bitnami sub-chart is still selectable (mongodb.enabled=true,
-      # mongodb.selfHosted.enabled=false) for a release that stays on it.
-      - name: Helm template (Bitnami mongo path, opt-in)
+      # The Bitnami sub-chart is the default provider. This step sets no provider flag, so it fails if the default
+      # moves.
+      - name: Helm template (Bitnami mongo path, default)
         run: |
           helm template test . \
             -f ./values.yaml \
             --set secrets.existingSecret="ci-placeholder-secret" \
             --set backend.persistence.storageClass=standard \
-            --set mongodb.enabled=true \
-            --set mongodb.selfHosted.enabled=false \
             --set mongodb.auth.rootPassword=ci-placeholder-password > /tmp/bitnami.yaml
           grep -q 'name: test-mongodb$' /tmp/bitnami.yaml || { echo "::error::Bitnami render has no test-mongodb workload"; exit 1; }
           ! grep -q 'test-mongodb-selfhosted' /tmp/bitnami.yaml || { echo "::error::Bitnami render also rendered the self-hosted provider"; exit 1; }
@@ -207,9 +204,9 @@ jobs:
           done
           ! grep -q 'kubernetes.io/arch' /tmp/selfhosted-mongodb.yaml || { echo "::error::self-hosted mongodb render pins an architecture by default"; exit 1; }
 
-      # The default: the Docker Hardened Images tags and an amd64 node requirement, since those images are
-      # published for linux/amd64 only. This step sets no flag, so it fails if the default ever moves.
-      - name: Helm template (selfHosted mongo path, default)
+      # mongodb.selfHosted.hardened defaults on: the Docker Hardened Images tags and an amd64 node requirement, since
+      # those images are published for linux/amd64 only.
+      - name: Helm template (selfHosted mongo path, hardened)
         run: |
           helm template test . \
             -f ./values.yaml \
@@ -259,12 +256,7 @@ jobs:
       - name: Helm template (langfuse enabled)
         run: |
           set -euo pipefail
-          # DUPLOAI-4525 made the self-hosted StatefulSet the default provider; pin back to the
-          # Bitnami sub-chart so the mongodb.nodeSelector isolation guard below still has a
-          # sub-chart to check (still a fully supported mongodb.enabled=true configuration).
           LF_FLAGS=(
-            --set mongodb.enabled=true
-            --set mongodb.selfHosted.enabled=false
             --set secrets.existingSecret="ci-placeholder-secret"
             --set backend.persistence.storageClass=standard
             --set config.authFrontendBaseUrl=https://helpdesk.ci.example.com
