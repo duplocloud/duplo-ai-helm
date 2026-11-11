@@ -767,7 +767,9 @@ duploAgent:
       - SYS_ADMIN
       - NET_ADMIN
   networkEgress:
-    enabled: true
+    # Starting value only (DUPLOAI-5259): once an admin saves the Global toggle on
+    # Agent Policies -> Network Egress, the toggle decides. Off by default.
+    enabled: false
     allowedDomains: []
     deniedDomains: []
     allowDefaults: false

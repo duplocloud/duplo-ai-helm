@@ -967,18 +967,18 @@ render dind-no-persistence "$AGENT_DEPLOYMENT" "${DIND_EGRESS[@]}" --set duploAg
 assert_count "dind: the agent mounts the socket even without persistence" "mountPath: /var/run/dind" 2 dind-no-persistence
 
 render agent-default "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true
-assert_has "egress: the allowlist is on by default" agent-default '            - name: CCA_SANDBOX_NETWORK
-              value: "1"'
+assert_has "egress: off by default, the admin toggle switches it (DUPLOAI-5259)" agent-default '            - name: CCA_SANDBOX_NETWORK
+              value: "0"'
 assert_contains "dind: on by default, on the socket" "exec dockerd --host=unix:///var/run/dind/docker.sock" agent-default
 assert_has "egress: allowDefaults is off by default" agent-default '            - name: CCA_SANDBOX_ALLOW_DEFAULTS
               value: "0"'
 
 render dind-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.dind.enabled=false
 assert_lacks "dind off: no socket volume or DOCKER_HOST" dind-off 'dind-socket|DOCKER_HOST'
-assert_has "egress: still on with dind off" dind-off '            - name: CCA_SANDBOX_NETWORK
-              value: "1"'
+assert_has "egress: still the starting value with dind off" dind-off '            - name: CCA_SANDBOX_NETWORK
+              value: "0"'
 
-# The agent reads an unset CCA_SANDBOX_NETWORK as on, so networkEgress.enabled=false must render "0".
+# networkEgress.enabled is the starting value; false renders "0" explicitly.
 render egress-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.networkEgress.enabled=false
 assert_has "egress off: renders CCA_SANDBOX_NETWORK=0" egress-off '            - name: CCA_SANDBOX_NETWORK
               value: "0"'
@@ -986,8 +986,18 @@ assert_count "egress off: CCA_SANDBOX_NETWORK is set once" "name: CCA_SANDBOX_NE
 render egress-off-extraenv "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.networkEgress.enabled=false \
   --set "duploAgent.extraEnv[0].name=CCA_SANDBOX_NETWORK" --set-string "duploAgent.extraEnv[0].value=1"
 assert_count "egress off: an extraEnv CCA_SANDBOX_NETWORK is left as the only entry" "name: CCA_SANDBOX_NETWORK" 1 egress-off-extraenv
-assert_lacks "egress off: the chart does not override extraEnv with 0" egress-off-extraenv 'value: "0"$'
-render egress-on-extraenv-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true \
+assert_has "egress off: the chart does not override extraEnv with 0" egress-off-extraenv '            - name: CCA_SANDBOX_NETWORK
+              value: "1"'
+# The admin can switch egress on from the UI with this chart's value off, so the operator's own
+# policy must be in force regardless of networkEgress.enabled.
+render egress-off-floor "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true \
+  --set "duploAgent.networkEgress.allowedDomains={grafana.example.com}" \
+  --set "duploAgent.networkEgress.deniedDomains={evil.example.com}"
+assert_has "egress off: the operator allow list still renders" egress-off-floor '            - name: CCA_SANDBOX_ALLOWED_DOMAINS
+              value: "grafana.example.com"'
+assert_has "egress off: the operator deny list still renders" egress-off-floor '            - name: CCA_SANDBOX_DENIED_DOMAINS
+              value: "evil.example.com"'
+render egress-on-extraenv-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.networkEgress.enabled=true \
   --set "duploAgent.extraEnv[0].name=CCA_SANDBOX_NETWORK" --set-string "duploAgent.extraEnv[0].value=0"
 assert_count "egress on: an extraEnv CCA_SANDBOX_NETWORK is left as the only entry" "name: CCA_SANDBOX_NETWORK" 1 egress-on-extraenv-off
 assert_has "egress on: the chart does not override an extraEnv 0 with 1" egress-on-extraenv-off '            - name: CCA_SANDBOX_NETWORK

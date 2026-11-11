@@ -724,7 +724,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `duploAgent.dind.image.tag` | `29.9.2-dind` | DinD daemon image tag |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
-| `duploAgent.networkEgress.enabled` | `true` | Bound where the agent's shell commands may connect (see [Network egress allowlist](#network-egress-allowlist)). `false` renders `CCA_SANDBOX_NETWORK=0`, since the agent reads an unset variable as on. No pod-spec change and no Kubernetes floor; needs an agent image carrying `socat` and the native filesystem sandbox |
+| `duploAgent.networkEgress.enabled` | `false` | **Starting value** for egress control (DUPLOAI-5259; see [Network egress allowlist](#network-egress-allowlist)). Renders `CCA_SANDBOX_NETWORK` `1`/`0`. Once an admin saves the Global toggle on Admin → Agent Policies → Network Egress, the toggle decides, both ways, on the next message — no redeploy. The other `networkEgress` values render either way, so they are in force when the toggle turns enforcement on |
 | `duploAgent.networkEgress.allowedDomains` | `[]` | Extra hosts to allow, on top of the floor and the ticket's derived hosts. A domain covers its subdomains; CIDR ranges are not supported |
 | `duploAgent.networkEgress.deniedDomains` | `[]` | Hosts to deny outright. Denials win over allows |
 | `duploAgent.networkEgress.allowDefaults` | `false` | Break-glass: add the agent's popular-domain suggestions (cloud control planes, source forges, package indexes) to every ticket. Leave off and add what a deployment needs through the settings page's "Add Popular Domains" or `allowedDomains` |
@@ -814,18 +814,22 @@ auto-mode classifier: that one reasons about what a command *means*, this one ab
 actually reach, so an exfiltration phrased convincingly enough still has nowhere to send anything.
 
 The chart's five values are the deployment's own policy and the **floor** beneath every
-admin-authored scope: an allowlist can be enforced before anyone opens Admin → Agent Policies, and
-break-glass does not depend on the backend being reachable. An authored policy can only narrow this
-— allow lists intersect, deny lists union, and `allowDefaults`/`deriveHosts` are one-way (a narrower
-scope may turn one off, never on).
+admin-authored scope: they render whatever `networkEgress.enabled` says, so they are in force the moment an admin turns
+enforcement on. Authored allow lists add to this floor, an authored denial cannot remove a floor
+host, and `allowDefaults`/`deriveHosts` are the deployment's alone.
 
-Whether the sandbox runs at all is **this chart's decision, not the settings page's**. The agent
-lets the broadest layer that states `enabled` decide, and `networkEgress.enabled` here always
-states it, so an admin cannot switch the boundary off from Admin → Agent Policies — that would
-remove it rather than narrow it, and workspace settings are writable on a delegable grant rather
-than by platform admins alone. They cannot switch it on either: enabling needs an agent image that
-carries `socat` and the native filesystem sandbox, which no UI toggle can arrange, and the agent
-pins `failIfUnavailable`, so a turn would fail rather than run unbounded.
+**Whether the sandbox runs is the admin's Global toggle; this chart sets the starting value.**
+Egress control is opt-in: `networkEgress.enabled` defaults to `false`. Until an admin saves the
+Global toggle on Admin → Agent Policies → Network Egress, the agent follows this value; after that
+it follows the toggle, both ways, on the next message (the agent rebuilds the sandbox per message,
+so no restart). Only the Global scope can switch it: workspace settings are writable on a delegable
+grant, so a workspace value is refused. An install upgraded with `networkEgress.enabled: true` in
+its own values stays on until an admin saves the toggle.
+
+Switching on from the UI works without a redeploy only because the agent image always carries
+`socat` and the container always gets `SYS_ADMIN`/`NET_ADMIN` and an unconfined seccomp profile.
+**Keep those unconditional** — do not gate them on `networkEgress.enabled`: the agent pins
+`failIfUnavailable`, so an admin turning egress on would fail every turn instead.
 
 Requirements and caveats:
 
