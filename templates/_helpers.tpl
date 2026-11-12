@@ -536,6 +536,14 @@ Fails if nfs-server is enabled alongside an explicit storageClass (conflicting c
 {{- if .Values.secrets.langfuseClickHouseConnectionString }}
 {{- fail "secrets.langfuseClickHouseConnectionString has been removed. External Langfuse ClickHouse is not supported (Audit Logs' externalClickhouse.* is unaffected); Langfuse session search requires langfuse-stack.enabled=true. Remove the value (DUPLOAI-4514)." }}
 {{- end }}
+{{- /* duploAgent.networkEgress.enabled was removed (DUPLOAI-5259): the backend seeds the Global
+       toggle from bootstrap.networkEgress.enabled. An install that set it to true to turn egress on
+       would otherwise come up with egress off and nothing saying why, so fail and name the new key.
+       false asked for what is now the default, so it still renders. */}}
+{{- $legacyEgress := dig "networkEgress" "enabled" nil (.Values.duploAgent | default dict) }}
+{{- if and (not (kindIs "invalid" $legacyEgress)) (ne (toString $legacyEgress) "false") }}
+{{- fail (printf "duploAgent.networkEgress.enabled has been removed (got %q); set bootstrap.networkEgress.enabled instead. It seeds the Global network-egress toggle on first startup; after that the toggle on Agent Policies -> Network Egress decides (DUPLOAI-5259)." (toString $legacyEgress)) }}
+{{- end }}
 {{- /* Drain budgets must stay meaningfully positive: the deployments derive the app's
 shutdown ceiling as grace - preStop - margin(30/70), so an undersized grace period
 renders a zero or NEGATIVE budget — no drain at all, silently inverting the feature

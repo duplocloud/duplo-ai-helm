@@ -71,15 +71,11 @@ runs on a Debian 13 busybox shell that cannot start in that image, so the chart 
 your values to clear this warning; the README's upgrade notes show how for values Helm has stored.
 {{- end }}
 {{- end }}
-{{- $egressOn := .Values.duploAgent.networkEgress.enabled }}
-{{- range .Values.duploAgent.extraEnv }}
-{{- if eq (toString .name) "CCA_SANDBOX_NETWORK" }}
-{{- $egressOn = has (lower (trim (toString .value))) (list "1" "true" "yes") }}
-{{- end }}
-{{- end }}
-{{- if and .Values.duploAgent.enabled $egressOn .Values.duploAgent.dind.enabled }}
+{{- /* Egress can be switched on from Agent Policies → Network Egress whatever this chart says
+       (DUPLOAI-5259), so the docker caveat applies whenever dind is on. */}}
+{{- if and .Values.duploAgent.enabled .Values.duploAgent.dind.enabled }}
 
-WARNING: the egress allowlist and duploAgent.dind are both on. The egress allowlist bounds
-the agent's shell commands, not docker: containers, image pulls and builds run in the dind daemon,
-outside the sandbox, and can reach any host. Treat docker as outside the allowlist.
+NOTE: duploAgent.dind is on. If network egress control is turned on (here, or from
+Agent Policies → Network Egress), it bounds the agent's shell commands, not docker: containers,
+image pulls and builds run in the dind daemon, outside the sandbox, and can reach any host.
 {{- end }}

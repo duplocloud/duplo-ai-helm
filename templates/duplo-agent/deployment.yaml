@@ -204,31 +204,16 @@ spec:
             {{- with .Values.duploAgent.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-            {{- /* An extraEnv CCA_SANDBOX_NETWORK renders above and the last entry of a name wins, so
-                   when extraEnv states it the chart renders neither its "1" nor its "0". */}}
-            {{- $egressInExtraEnv := false }}
-            {{- range .Values.duploAgent.extraEnv }}
-            {{- if eq (toString .name) "CCA_SANDBOX_NETWORK" }}
-            {{- $egressInExtraEnv = true }}
-            {{- end }}
-            {{- end }}
-            {{- if .Values.duploAgent.networkEgress.enabled }}
-            {{- /* These five are the deployment's own policy, and the FLOOR beneath every
-                   admin-authored scope: an allowlist can be enforced before anyone opens the
-                   settings page, and break-glass does not depend on the backend being reachable.
-                   An authored policy can only narrow this — allow lists intersect, deny lists
-                   union, and allowDefaults/deriveHosts are one-way (off, never on).
-                   CCA_SANDBOX_NETWORK itself is NOT authorable: the agent lets the broadest
-                   layer that states it decide, which is always this env, so an admin cannot
-                   switch the boundary off from the settings page (it would remove it rather
-                   than narrow it) and cannot switch it on either, since enabling it needs an
-                   agent image carrying socat and the native filesystem sandbox — a
-                   precondition a UI toggle cannot satisfy, and the agent pins
-                   failIfUnavailable, so every turn would fail. */}}
-            {{- if not $egressInExtraEnv }}
-            - name: CCA_SANDBOX_NETWORK
-              value: "1"
-            {{- end }}
+            {{- /* Egress control is opt-in (DUPLOAI-5259) and its one switch is the admin's Global
+                   toggle on Agent Policies → Network Egress, which the backend seeds from
+                   bootstrap.networkEgress.enabled and sends on every message; the agent follows it
+                   both ways on the next message, no restart. CCA_SANDBOX_NETWORK is the agent's
+                   local-testing fallback and is deliberately not set here. The rest of the
+                   deployment's policy — the floor beneath every admin-authored scope — always
+                   renders, so it is in force the moment an admin turns enforcement on.
+                   An authored "on" works only because the image ships socat and the container always
+                   gets SYS_ADMIN/NET_ADMIN and an Unconfined seccomp profile (securityContext
+                   above); keep those unconditional. */}}
             {{- with .Values.duploAgent.networkEgress.allowedDomains }}
             - name: CCA_SANDBOX_ALLOWED_DOMAINS
               value: {{ join "," . | quote }}
@@ -241,13 +226,6 @@ spec:
               value: {{ ternary "1" "0" .Values.duploAgent.networkEgress.allowDefaults | quote }}
             - name: CCA_SANDBOX_DERIVE_HOSTS
               value: {{ ternary "1" "0" .Values.duploAgent.networkEgress.deriveHosts | quote }}
-            {{- else }}
-            {{- /* The agent reads an unset CCA_SANDBOX_NETWORK as on, so off has to be stated. */}}
-            {{- if not $egressInExtraEnv }}
-            - name: CCA_SANDBOX_NETWORK
-              value: "0"
-            {{- end }}
-            {{- end }}
             {{- if .Values.duploAgent.dind.enabled }}
             - name: DOCKER_HOST
               value: "unix:///var/run/dind/docker.sock"
