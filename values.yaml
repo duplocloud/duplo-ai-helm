@@ -780,8 +780,7 @@ duploAgent:
       type: Unconfined
   networkEgress:
     # Whether egress is enforced is the admin's Global toggle, seeded from
-    # bootstrap.networkEgress.enabled. `enabled` here is a deprecated alias for that seed
-    # (one release); leave it unset.
+    # bootstrap.networkEgress.enabled. There is no `enabled` here.
     allowedDomains: []
     deniedDomains: []
     allowDefaults: false

@@ -121,8 +121,7 @@ after that the toggle decides and the value is ignored. The chart no longer sets
 `CCA_SANDBOX_NETWORK` on the agent. An install that inherited the old `true` default stops
 enforcing the egress allowlist on this upgrade. To keep it on, either set
 `bootstrap.networkEgress.enabled: true` before upgrading, or turn the Global toggle on after
-upgrading (no redeploy needed). `duploAgent.networkEgress.enabled` is a deprecated alias for
-`bootstrap.networkEgress.enabled`, honoured for one release.
+upgrading (no redeploy needed). `duploAgent.networkEgress.enabled` is gone and ignored if set.
 
 **MongoDB moves to 8.0.34 on the same volume.** The Bitnami subchart stays the default provider and only its server
 image changes, from `7.0.14-debian-12-r3-p1` to `8.0.34-debian-12-p1`. An upgrade replaces the one MongoDB pod, and
@@ -735,7 +734,6 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
 | `bootstrap.networkEgress.enabled` | `false` | Initial value of the Global **Enforce network egress** toggle (DUPLOAI-5259; see [Network egress allowlist](#network-egress-allowlist)). The backend writes it (`Bootstrap__NetworkEgress__Enabled`) into its settings at startup only when no value is stored; after that the toggle on Admin → Agent Policies → Network Egress decides, both ways, on the next message — no redeploy — and this value is ignored |
-| `duploAgent.networkEgress.enabled` | unset | **Deprecated** alias for `bootstrap.networkEgress.enabled`, honoured for one release. The chart no longer sets the agent's `CCA_SANDBOX_NETWORK`, which is a local-testing fallback |
 | `duploAgent.networkEgress.allowedDomains` | `[]` | Extra hosts to allow, on top of the floor and the ticket's derived hosts. A domain covers its subdomains; CIDR ranges are not supported |
 | `duploAgent.networkEgress.deniedDomains` | `[]` | Hosts to deny outright. Denials win over allows |
 | `duploAgent.networkEgress.allowDefaults` | `false` | Break-glass: add the agent's popular-domain suggestions (cloud control planes, source forges, package indexes) to every ticket. Leave off and add what a deployment needs through the settings page's "Add Popular Domains" or `allowedDomains` |

@@ -984,8 +984,8 @@ render backend-egress-on "$BACKEND_DEPLOYMENT" --set bootstrap.networkEgress.ena
 assert_has "egress: bootstrap.networkEgress.enabled seeds on" backend-egress-on '            - name: Bootstrap__NetworkEgress__Enabled
               value: "true"'
 render backend-egress-legacy "$BACKEND_DEPLOYMENT" --set duploAgent.networkEgress.enabled=true
-assert_has "egress: the deprecated duploAgent.networkEgress.enabled still seeds on" backend-egress-legacy '            - name: Bootstrap__NetworkEgress__Enabled
-              value: "true"'
+assert_has "egress: the removed duploAgent.networkEgress.enabled is ignored" backend-egress-legacy '            - name: Bootstrap__NetworkEgress__Enabled
+              value: "false"'
 render egress-seed-on "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set bootstrap.networkEgress.enabled=true
 assert_lacks "egress: seeding on still leaves the agent env unset" egress-seed-on 'CCA_SANDBOX_NETWORK'
 # The admin can switch egress on from the UI without a redeploy, so the operator's own policy must
