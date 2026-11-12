@@ -167,6 +167,11 @@ spec:
             - name: GracefulDrain__MaxWaitSeconds
               value: {{ include "duplo-ai-helpdesk.drainBudget" (dict "component" .Values.backend "kind" "maxwait") | quote }}
             {{- end }}
+            {{- /* Seeds the Global networkEgress.enabled setting at startup when none is stored
+                   (DUPLOAI-5259); after that the admin's toggle decides. duploAgent.networkEgress.enabled
+                   is the deprecated spelling, honoured for one release. */}}
+            - name: Bootstrap__NetworkEgress__Enabled
+              value: {{ or (dig "networkEgress" "enabled" false (.Values.bootstrap | default dict)) (dig "networkEgress" "enabled" false (.Values.duploAgent | default dict)) | toString | quote }}
             {{- if .Values.installer.enabled }}
             - name: Extensions__InstallerUrl
               value: {{ include "duplo-ai-helpdesk.installer.url" . | quote }}

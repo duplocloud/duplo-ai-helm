@@ -949,11 +949,9 @@ render_fails "callback: an integrated install needs duploMasterUrl" \
 
 # dind serves docker on a unix socket in a shared emptyDir rather than on 127.0.0.1, because the
 # egress sandbox gives each Bash command an empty network namespace with no route to the pod's
-# loopback. A socket is reached through the filesystem, so dind and networkEgress render together.
-DIND_EGRESS=(--set duploAgent.enabled=true --set duploAgent.dind.enabled=true --set duploAgent.networkEgress.enabled=true)
+# loopback. A socket is reached through the filesystem, so dind works whether egress is enforced or not.
+DIND_EGRESS=(--set duploAgent.enabled=true --set duploAgent.dind.enabled=true --set bootstrap.networkEgress.enabled=true)
 render dind-egress "$AGENT_DEPLOYMENT" "${DIND_EGRESS[@]}"
-assert_has "dind: renders alongside networkEgress" dind-egress '            - name: CCA_SANDBOX_NETWORK
-              value: "1"'
 assert_count "dind: the agent and dind both get the socket as DOCKER_HOST" \
   'value: "unix:///var/run/dind/docker.sock"' 2 dind-egress
 assert_contains "dind: dockerd listens only on the socket, group-owned by the agent's gid" \
@@ -967,30 +965,32 @@ render dind-no-persistence "$AGENT_DEPLOYMENT" "${DIND_EGRESS[@]}" --set duploAg
 assert_count "dind: the agent mounts the socket even without persistence" "mountPath: /var/run/dind" 2 dind-no-persistence
 
 render agent-default "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true
-assert_has "egress: off by default, the admin toggle switches it (DUPLOAI-5259)" agent-default '            - name: CCA_SANDBOX_NETWORK
-              value: "0"'
+# One switch (DUPLOAI-5259): the Global toggle, seeded by the backend. The agent's own env is a
+# local-testing fallback the chart never sets.
+assert_lacks "egress: the chart does not set the agent's local fallback" agent-default 'CCA_SANDBOX_NETWORK'
 assert_contains "dind: on by default, on the socket" "exec dockerd --host=unix:///var/run/dind/docker.sock" agent-default
 assert_has "egress: allowDefaults is off by default" agent-default '            - name: CCA_SANDBOX_ALLOW_DEFAULTS
               value: "0"'
 
 render dind-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.dind.enabled=false
 assert_lacks "dind off: no socket volume or DOCKER_HOST" dind-off 'dind-socket|DOCKER_HOST'
-assert_has "egress: still the starting value with dind off" dind-off '            - name: CCA_SANDBOX_NETWORK
-              value: "0"'
 
-# networkEgress.enabled is the starting value; false renders "0" explicitly.
-render egress-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.networkEgress.enabled=false
-assert_has "egress off: renders CCA_SANDBOX_NETWORK=0" egress-off '            - name: CCA_SANDBOX_NETWORK
-              value: "0"'
-assert_count "egress off: CCA_SANDBOX_NETWORK is set once" "name: CCA_SANDBOX_NETWORK" 1 egress-off
-render egress-off-extraenv "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.networkEgress.enabled=false \
-  --set "duploAgent.extraEnv[0].name=CCA_SANDBOX_NETWORK" --set-string "duploAgent.extraEnv[0].value=1"
-assert_count "egress off: an extraEnv CCA_SANDBOX_NETWORK is left as the only entry" "name: CCA_SANDBOX_NETWORK" 1 egress-off-extraenv
-assert_has "egress off: the chart does not override extraEnv with 0" egress-off-extraenv '            - name: CCA_SANDBOX_NETWORK
-              value: "1"'
-# The admin can switch egress on from the UI with this chart's value off, so the operator's own
-# policy must be in force regardless of networkEgress.enabled.
-render egress-off-floor "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.networkEgress.enabled=false \
+# The backend seeds the Global networkEgress.enabled setting from this value at startup when none
+# is stored; after that the admin's toggle is the only switch.
+render backend-egress-default "$BACKEND_DEPLOYMENT"
+assert_has "egress: the backend seed is off by default" backend-egress-default '            - name: Bootstrap__NetworkEgress__Enabled
+              value: "false"'
+render backend-egress-on "$BACKEND_DEPLOYMENT" --set bootstrap.networkEgress.enabled=true
+assert_has "egress: bootstrap.networkEgress.enabled seeds on" backend-egress-on '            - name: Bootstrap__NetworkEgress__Enabled
+              value: "true"'
+render backend-egress-legacy "$BACKEND_DEPLOYMENT" --set duploAgent.networkEgress.enabled=true
+assert_has "egress: the deprecated duploAgent.networkEgress.enabled still seeds on" backend-egress-legacy '            - name: Bootstrap__NetworkEgress__Enabled
+              value: "true"'
+render egress-seed-on "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set bootstrap.networkEgress.enabled=true
+assert_lacks "egress: seeding on still leaves the agent env unset" egress-seed-on 'CCA_SANDBOX_NETWORK'
+# The admin can switch egress on from the UI without a redeploy, so the operator's own policy must
+# be in force whatever the seed says.
+render egress-off-floor "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set bootstrap.networkEgress.enabled=false \
   --set "duploAgent.networkEgress.allowedDomains={grafana.example.com}" \
   --set "duploAgent.networkEgress.deniedDomains={evil.example.com}"
 assert_has "egress off: the operator allow list still renders" egress-off-floor '            - name: CCA_SANDBOX_ALLOWED_DOMAINS
@@ -1001,11 +1001,6 @@ assert_has "egress off: the operator deny list still renders" egress-off-floor '
 # Unconfined seccomp profile whatever the kubelet default is (RuntimeDefault blocks pivot_root).
 assert_has "egress off: the agent container still pins an Unconfined seccomp profile" egress-off-floor '            seccompProfile:
               type: Unconfined'
-render egress-on-extraenv-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.networkEgress.enabled=true \
-  --set "duploAgent.extraEnv[0].name=CCA_SANDBOX_NETWORK" --set-string "duploAgent.extraEnv[0].value=0"
-assert_count "egress on: an extraEnv CCA_SANDBOX_NETWORK is left as the only entry" "name: CCA_SANDBOX_NETWORK" 1 egress-on-extraenv-off
-assert_has "egress on: the chart does not override an extraEnv 0 with 1" egress-on-extraenv-off '            - name: CCA_SANDBOX_NETWORK
-              value: "0"'
 
 echo
 echo "mongodb providers"

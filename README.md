@@ -114,12 +114,15 @@ For detailed release process documentation, see [RELEASE_PROCESS.md](docs/RELEAS
 
 ### Upgrade notes
 
-**Network egress control is off by default (DUPLOAI-5259).** `duploAgent.networkEgress.enabled`
-now defaults to `false`, and it is only the starting value: an admin's Global toggle on Agent
-Policies → Network Egress decides once saved. An install that inherited the old `true` default
-stops enforcing the egress allowlist on this upgrade. To keep it on, either set
-`duploAgent.networkEgress.enabled: true` in your values, or save the Global toggle on after
-upgrading (no redeploy needed).
+**Network egress control is off by default and has one switch (DUPLOAI-5259).** Enforcement is
+the admin's Global toggle on Agent Policies → Network Egress. On startup the backend writes that
+setting from `bootstrap.networkEgress.enabled` (default `false`) only when none is stored yet;
+after that the toggle decides and the value is ignored. The chart no longer sets
+`CCA_SANDBOX_NETWORK` on the agent. An install that inherited the old `true` default stops
+enforcing the egress allowlist on this upgrade. To keep it on, either set
+`bootstrap.networkEgress.enabled: true` before upgrading, or turn the Global toggle on after
+upgrading (no redeploy needed). `duploAgent.networkEgress.enabled` is a deprecated alias for
+`bootstrap.networkEgress.enabled`, honoured for one release.
 
 **MongoDB moves to 8.0.34 on the same volume.** The Bitnami subchart stays the default provider and only its server
 image changes, from `7.0.14-debian-12-r3-p1` to `8.0.34-debian-12-p1`. An upgrade replaces the one MongoDB pod, and
@@ -727,11 +730,12 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `teamsBackend.envFromSecret.data.MS_APP_ID` | `""` | Microsoft App ID from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Tenant ID (customer's Entra tenant) |
-| `duploAgent.dind.enabled` | `true` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run`. Works with `duploAgent.networkEgress.enabled=true`, but the allowlist does not bound docker (see [Network egress allowlist](#network-egress-allowlist)) |
+| `duploAgent.dind.enabled` | `true` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run`. Works with egress enforcement on, but the allowlist does not bound docker (see [Network egress allowlist](#network-egress-allowlist)) |
 | `duploAgent.dind.image.tag` | `29.9.2-dind` | DinD daemon image tag |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
-| `duploAgent.networkEgress.enabled` | `false` | **Starting value** for egress control (DUPLOAI-5259; see [Network egress allowlist](#network-egress-allowlist)). Renders `CCA_SANDBOX_NETWORK` `1`/`0`. Once an admin saves the Global toggle on Admin → Agent Policies → Network Egress, the toggle decides, both ways, on the next message — no redeploy. The other `networkEgress` values render either way, so they are in force when the toggle turns enforcement on |
+| `bootstrap.networkEgress.enabled` | `false` | Initial value of the Global **Enforce network egress** toggle (DUPLOAI-5259; see [Network egress allowlist](#network-egress-allowlist)). The backend writes it (`Bootstrap__NetworkEgress__Enabled`) into its settings at startup only when no value is stored; after that the toggle on Admin → Agent Policies → Network Egress decides, both ways, on the next message — no redeploy — and this value is ignored |
+| `duploAgent.networkEgress.enabled` | unset | **Deprecated** alias for `bootstrap.networkEgress.enabled`, honoured for one release. The chart no longer sets the agent's `CCA_SANDBOX_NETWORK`, which is a local-testing fallback |
 | `duploAgent.networkEgress.allowedDomains` | `[]` | Extra hosts to allow, on top of the floor and the ticket's derived hosts. A domain covers its subdomains; CIDR ranges are not supported |
 | `duploAgent.networkEgress.deniedDomains` | `[]` | Hosts to deny outright. Denials win over allows |
 | `duploAgent.networkEgress.allowDefaults` | `false` | Break-glass: add the agent's popular-domain suggestions (cloud control planes, source forges, package indexes) to every ticket. Leave off and add what a deployment needs through the settings page's "Add Popular Domains" or `allowedDomains` |
@@ -809,33 +813,35 @@ Requirements and caveats:
   mounts the same `efs` volume at the same paths as the agent container.
 - **One daemon for every ticket.** Every ticket's Bash drives the same dockerd, so
   `docker run -v /data/tickets:/x` reads other tickets' files, and `docker ps`/`exec` reach their
-  containers. This holds whatever `duploAgent.networkEgress.enabled` is. Turn dind on only where
+  containers. This holds whether or not egress is enforced. Turn dind on only where
   tickets may read each other's files.
 
 ### Network egress allowlist
 
-`duploAgent.networkEgress.enabled=true` bounds where the agent's shell commands may connect, using
+Egress control, once an admin turns it on, bounds where the agent's shell commands may connect, using
 Claude Code's own sandbox, which on the Bash path also takes over the filesystem and tenant boundary
 from the agent's bwrap wrapper. It is the deterministic complement to the agent's
 auto-mode classifier: that one reasons about what a command *means*, this one about where it can
 actually reach, so an exfiltration phrased convincingly enough still has nowhere to send anything.
 
 The chart's five values are the deployment's own policy and the **floor** beneath every
-admin-authored scope: they render whatever `networkEgress.enabled` says, so they are in force the moment an admin turns
+admin-authored scope: they always render, so they are in force the moment an admin turns
 enforcement on. Authored allow lists add to this floor, an authored denial cannot remove a floor
 host, and `allowDefaults`/`deriveHosts` are the deployment's alone.
 
-**Whether the sandbox runs is the admin's Global toggle; this chart sets the starting value.**
-Egress control is opt-in: `networkEgress.enabled` defaults to `false`. Until an admin saves the
-Global toggle on Admin → Agent Policies → Network Egress, the agent follows this value; after that
-it follows the toggle, both ways, on the next message (the agent rebuilds the sandbox per message,
-so no restart). Only the Global scope can switch it: workspace settings are writable on a delegable
-grant, so a workspace value is refused. An install upgraded with `networkEgress.enabled: true` in
-its own values stays on until an admin saves the toggle.
+**Whether the sandbox runs is the admin's Global toggle; this chart only seeds it.** Egress control
+is opt-in. On startup the backend writes the Global toggle from `bootstrap.networkEgress.enabled`
+(default `false`) when no value is stored yet, and sends it to the agent on every message. The
+agent follows it, both ways, on the next message (it rebuilds the sandbox per message, so no
+restart). Changing `bootstrap.networkEgress.enabled` after the first startup has no effect; use the
+toggle on Admin → Agent Policies → Network Egress. Only the Global scope can switch it: workspace
+settings are writable on a delegable grant, so a workspace value is refused. The agent's
+`CCA_SANDBOX_NETWORK` is a local-testing fallback the chart does not set; do not set it through
+`duploAgent.extraEnv`.
 
 Switching on from the UI works without a redeploy only because the agent image always carries
 `socat` and the container always gets `SYS_ADMIN`/`NET_ADMIN` and an unconfined seccomp profile.
-**Keep those unconditional** — do not gate them on `networkEgress.enabled`: the agent pins
+**Keep those unconditional** — do not gate them on whether egress is enforced: the agent pins
 `failIfUnavailable`, so an admin turning egress on would fail every turn instead.
 
 Requirements and caveats:
