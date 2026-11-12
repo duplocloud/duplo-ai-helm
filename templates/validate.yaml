@@ -31,3 +31,11 @@ and ignore that string without an error. */}}
       "secrets.existingSecret is set, so externalClickhouse.connectionUrl and secrets.clickHouseConnectionString are not applied."
       "Use externalClickhouse.existingSecret") }}
 {{- end }}
+
+{{- /* The backend seeds the Global network-egress toggle from this at first startup and refuses to
+start on a value that is not a bool (DUPLOAI-5259), so a quoted "true" or a --set-string fails
+here, at render time, with a message naming the value. */}}
+{{- $egressSeed := dig "networkEgress" "enabled" false (.Values.bootstrap | default dict) }}
+{{- if not (kindIs "bool" $egressSeed) }}
+  {{- fail (printf "bootstrap.networkEgress.enabled must be true or false (unquoted); got %q. It seeds the Global network-egress toggle on first startup (DUPLOAI-5259)." (toString $egressSeed)) }}
+{{- end }}

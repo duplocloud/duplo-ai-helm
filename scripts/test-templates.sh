@@ -986,6 +986,13 @@ assert_has "egress: bootstrap.networkEgress.enabled seeds on" backend-egress-on 
 render backend-egress-legacy "$BACKEND_DEPLOYMENT" --set duploAgent.networkEgress.enabled=true
 assert_has "egress: the removed duploAgent.networkEgress.enabled is ignored" backend-egress-legacy '            - name: Bootstrap__NetworkEgress__Enabled
               value: "false"'
+# The backend refuses to start on a seed that is not a bool, so the chart fails the render first.
+render_fails "egress: a quoted bootstrap.networkEgress.enabled fails the render" \
+  "bootstrap.networkEgress.enabled must be true or false" "$BACKEND_DEPLOYMENT" \
+  --set-string bootstrap.networkEgress.enabled=true
+render_fails "egress: a non-bool bootstrap.networkEgress.enabled fails the render" \
+  "bootstrap.networkEgress.enabled must be true or false" "$BACKEND_DEPLOYMENT" \
+  --set bootstrap.networkEgress.enabled=yes
 render egress-seed-on "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set bootstrap.networkEgress.enabled=true
 assert_lacks "egress: seeding on still leaves the agent env unset" egress-seed-on 'CCA_SANDBOX_NETWORK'
 # The admin can switch egress on from the UI without a redeploy, so the operator's own policy must
