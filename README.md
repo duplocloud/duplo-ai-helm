@@ -121,7 +121,7 @@ after that the toggle decides and the value is ignored. The chart no longer sets
 `CCA_SANDBOX_NETWORK` on the agent. An install that inherited the old `true` default stops
 enforcing the egress allowlist on this upgrade. To keep it on, either set
 `bootstrap.networkEgress.enabled: true` before upgrading, or turn the Global toggle on after
-upgrading (no redeploy needed). `duploAgent.networkEgress.enabled` is gone and ignored if set.
+upgrading (no redeploy needed). `duploAgent.networkEgress.enabled` is gone: set to anything but `false`, the render fails and names `bootstrap.networkEgress.enabled`, so move the value there.
 
 **MongoDB moves to 8.0.34 on the same volume.** The Bitnami subchart stays the default provider and only its server
 image changes, from `7.0.14-debian-12-r3-p1` to `8.0.34-debian-12-p1`. An upgrade replaces the one MongoDB pod, and

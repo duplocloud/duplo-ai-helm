@@ -983,8 +983,17 @@ assert_has "egress: the backend seed is off by default" backend-egress-default '
 render backend-egress-on "$BACKEND_DEPLOYMENT" --set bootstrap.networkEgress.enabled=true
 assert_has "egress: bootstrap.networkEgress.enabled seeds on" backend-egress-on '            - name: Bootstrap__NetworkEgress__Enabled
               value: "true"'
-render backend-egress-legacy "$BACKEND_DEPLOYMENT" --set duploAgent.networkEgress.enabled=true
-assert_has "egress: the removed duploAgent.networkEgress.enabled is ignored" backend-egress-legacy '            - name: Bootstrap__NetworkEgress__Enabled
+# duploAgent.networkEgress.enabled was removed. An install that set it to turn egress on would
+# otherwise come up with egress off and nothing saying why, so it fails and names the new key.
+render_fails "egress: a removed duploAgent.networkEgress.enabled=true fails the render" \
+  "duploAgent.networkEgress.enabled has been removed" "$BACKEND_DEPLOYMENT" \
+  --set duploAgent.networkEgress.enabled=true
+render_fails "egress: a removed duploAgent.networkEgress.enabled fails on any agent-only render too" \
+  "set bootstrap.networkEgress.enabled instead" "$AGENT_DEPLOYMENT" \
+  --set duploAgent.enabled=true --set duploAgent.networkEgress.enabled=true
+# false asked for what is now the default, so a values file still carrying it keeps rendering.
+render backend-egress-legacy-off "$BACKEND_DEPLOYMENT" --set duploAgent.networkEgress.enabled=false
+assert_has "egress: a removed duploAgent.networkEgress.enabled=false still renders" backend-egress-legacy-off '            - name: Bootstrap__NetworkEgress__Enabled
               value: "false"'
 # The backend refuses to start on a seed that is not a bool, so the chart fails the render first.
 render_fails "egress: a quoted bootstrap.networkEgress.enabled fails the render" \
