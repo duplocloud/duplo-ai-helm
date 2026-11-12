@@ -114,6 +114,13 @@ For detailed release process documentation, see [RELEASE_PROCESS.md](docs/RELEAS
 
 ### Upgrade notes
 
+**Network egress control is off by default (DUPLOAI-5259).** `duploAgent.networkEgress.enabled`
+now defaults to `false`, and it is only the starting value: an admin's Global toggle on Agent
+Policies → Network Egress decides once saved. An install that inherited the old `true` default
+stops enforcing the egress allowlist on this upgrade. To keep it on, either set
+`duploAgent.networkEgress.enabled: true` in your values, or save the Global toggle on after
+upgrading (no redeploy needed).
+
 **MongoDB moves to 8.0.34 on the same volume.** The Bitnami subchart stays the default provider and only its server
 image changes, from `7.0.14-debian-12-r3-p1` to `8.0.34-debian-12-p1`. An upgrade replaces the one MongoDB pod, and
 the new server opens the existing data directory. Nothing is dumped or restored.
@@ -851,7 +858,8 @@ Requirements and caveats:
   agent image that sets `allowAllUnixSockets`; an older one fails every `docker` call with
   `permission denied while trying to connect to the Docker daemon socket`.
 - **Seccomp must permit `pivot_root`, and `duploAgent.podSecurityContext` is empty on purpose.**
-  Kubernetes defaults to an Unconfined seccomp profile, which allows it. Do **not** copy the
+  `duploAgent.securityContext` sets `seccompProfile: type: Unconfined` explicitly, so a kubelet
+  that defaults seccomp to `RuntimeDefault` does not break the Global toggle. Do **not** copy the
   backend's `seccompProfile: type: RuntimeDefault` onto the agent pod: that blocks `pivot_root`,
   and every sandboxed Bash command then fails before it runs with `bwrap: pivot_root: Operation
   not permitted`, which reads as a broken allowlist rather than a seccomp denial. `SYS_ADMIN` and
@@ -870,8 +878,8 @@ Requirements and caveats:
   bridges allowed traffic out over a unix socket) and a Claude CLI whose sandbox expresses the
   filesystem lists the agent now relies on — verified on 2.1.220, which is what the agent image
   pins.
-- **On by default.** An allowlist that is too narrow fails agent commands mid-run rather than at
-  configuration time. `deriveHosts` brings each scope's own control plane (cluster API endpoint,
+- **Off by default; opt in once the allowlist is ready.** An allowlist that is too narrow fails
+  agent commands mid-run rather than at configuration time. `deriveHosts` brings each scope's own control plane (cluster API endpoint,
   MCP server URLs, the callback host); add the rest — package indexes, source forges — through the
   settings page's "Add Popular Domains" or `allowedDomains` before installing.
 - **Hostnames only.** A URL or `host:port` is reduced to its hostname. An IP address matches

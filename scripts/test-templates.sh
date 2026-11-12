@@ -990,13 +990,17 @@ assert_has "egress off: the chart does not override extraEnv with 0" egress-off-
               value: "1"'
 # The admin can switch egress on from the UI with this chart's value off, so the operator's own
 # policy must be in force regardless of networkEgress.enabled.
-render egress-off-floor "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true \
+render egress-off-floor "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.networkEgress.enabled=false \
   --set "duploAgent.networkEgress.allowedDomains={grafana.example.com}" \
   --set "duploAgent.networkEgress.deniedDomains={evil.example.com}"
 assert_has "egress off: the operator allow list still renders" egress-off-floor '            - name: CCA_SANDBOX_ALLOWED_DOMAINS
               value: "grafana.example.com"'
 assert_has "egress off: the operator deny list still renders" egress-off-floor '            - name: CCA_SANDBOX_DENIED_DOMAINS
               value: "evil.example.com"'
+# The Global toggle can switch egress on without a redeploy, so the agent container must carry an
+# Unconfined seccomp profile whatever the kubelet default is (RuntimeDefault blocks pivot_root).
+assert_has "egress off: the agent container still pins an Unconfined seccomp profile" egress-off-floor '            seccompProfile:
+              type: Unconfined'
 render egress-on-extraenv-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true --set duploAgent.networkEgress.enabled=true \
   --set "duploAgent.extraEnv[0].name=CCA_SANDBOX_NETWORK" --set-string "duploAgent.extraEnv[0].value=0"
 assert_count "egress on: an extraEnv CCA_SANDBOX_NETWORK is left as the only entry" "name: CCA_SANDBOX_NETWORK" 1 egress-on-extraenv-off

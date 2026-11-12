@@ -766,6 +766,10 @@ duploAgent:
       add:
       - SYS_ADMIN
       - NET_ADMIN
+    # Explicit so a kubelet defaulting seccomp to RuntimeDefault cannot block pivot_root, which
+    # the egress sandbox needs once the Global toggle switches it on (no redeploy in between).
+    seccompProfile:
+      type: Unconfined
   networkEgress:
     # Starting value only (DUPLOAI-5259): once an admin saves the Global toggle on
     # Agent Policies -> Network Egress, the toggle decides. Off by default.
