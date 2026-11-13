@@ -789,7 +789,7 @@ duploAgent:
     enabled: true
     image:
       repository: docker
-      tag: 29.9.2-dind
+      tag: 29.9.3-dind
       pullPolicy: IfNotPresent
     resources:
       requests:
