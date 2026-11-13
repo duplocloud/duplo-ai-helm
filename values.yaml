@@ -18,13 +18,8 @@ build:
   ref: ''
   sha: ''
   tag: ''
-# Values the backend writes into its settings store once, at startup, when nothing is stored yet.
-# After that the admin UI owns them and these values are ignored.
 bootstrap:
   networkEgress:
-    # Initial value of the Global "Enforce network egress" toggle on Admin -> Agent Policies ->
-    # Network Egress (DUPLOAI-5259). Off by default: an allowlist that is too narrow fails
-    # commands mid-run, so enforcement is an explicit admin opt-in.
     enabled: false
 gracefulDrain:
   enabled: false
@@ -32,7 +27,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: rc-0.2.25-9f9a069
+    tag: rc-0.2.25-eb1cc14
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -136,7 +131,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: rc-0.2.25-84f4146
+    tag: rc-0.2.25-b595db5
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -249,8 +244,10 @@ mongodb:
     rollingUpdate:
       maxUnavailable: 1
   initdbScripts:
-    pin-fcv-7.0.js: |
-      db.adminCommand({ setFeatureCompatibilityVersion: "7.0", confirm: true });
+    pin-fcv-7.0.js: 'db.adminCommand({ setFeatureCompatibilityVersion: "7.0", confirm:
+      true });
+
+      '
   auth:
     rootUser: authuser
     rootPassword: ''
@@ -681,7 +678,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: rc-0.2.25-2cf67b7
+    tag: rc-0.2.25-988ea9d
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 1800
@@ -774,13 +771,9 @@ duploAgent:
       add:
       - SYS_ADMIN
       - NET_ADMIN
-    # Explicit so a kubelet defaulting seccomp to RuntimeDefault cannot block pivot_root, which
-    # the egress sandbox needs once the Global toggle switches it on (no redeploy in between).
     seccompProfile:
       type: Unconfined
   networkEgress:
-    # Whether egress is enforced is the admin's Global toggle, seeded from
-    # bootstrap.networkEgress.enabled. There is no `enabled` here.
     allowedDomains: []
     deniedDomains: []
     allowDefaults: false
