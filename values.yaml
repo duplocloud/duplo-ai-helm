@@ -131,7 +131,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: rc-0.2.25-b595db5
+    tag: rc-0.2.25-36b1e13
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -387,7 +387,7 @@ xterm:
     port: 80
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: rc-0.2.25-feb7527
+    tag: rc-0.2.25-6d559b0
     pullPolicy: IfNotPresent
   resources: {}
   nodeSelector: {}
@@ -678,7 +678,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: rc-0.2.25-988ea9d
+    tag: rc-0.2.25-b167767
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 1800
