@@ -788,8 +788,8 @@ duploAgent:
   dind:
     enabled: true
     image:
-      repository: docker
-      tag: 29.9.3-dind
+      repository: quay.io/duplocloud/docker
+      tag: 29.9.3-dind-p1
       pullPolicy: IfNotPresent
     resources:
       requests:
