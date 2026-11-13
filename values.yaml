@@ -678,7 +678,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: rc-0.2.25-988ea9d
+    tag: branch-DUPLOAI-5378-release-0.2.25-cherrypick-0b15e3d
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 1800
