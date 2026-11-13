@@ -730,7 +730,8 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Tenant ID (customer's Entra tenant) |
 | `duploAgent.dind.enabled` | `true` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run`. Works with egress enforcement on, but the allowlist does not bound docker (see [Network egress allowlist](#network-egress-allowlist)) |
-| `duploAgent.dind.image.tag` | `29.9.2-dind` | DinD daemon image tag |
+| `duploAgent.dind.image.repository` | `quay.io/duplocloud/docker` | DinD daemon image repository (multi-arch, built from `docker.io/library/docker`) |
+| `duploAgent.dind.image.tag` | `29.9.3-dind-p1` | DinD daemon image tag |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
 | `bootstrap.networkEgress.enabled` | `false` | Initial value of the Global **Enforce network egress** toggle (DUPLOAI-5259; see [Network egress allowlist](#network-egress-allowlist)). The backend writes it (`Bootstrap__NetworkEgress__Enabled`) into its settings at startup only when no value is stored; after that the toggle on Admin → Agent Policies → Network Egress decides, both ways, on the next message — no redeploy — and this value is ignored. Must be an unquoted `true`/`false`: anything else fails the render, since the backend would refuse to start on it |
