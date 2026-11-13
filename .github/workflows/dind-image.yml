@@ -1,0 +1,129 @@
+# Builds the Duplo agent's dind sidecar image from .github/dind-image/Dockerfile. Each architecture builds on its own
+# runner, so smoke.sh starts a native dockerd, after the image is scanned with Grype and Trivy from a registry on the
+# runner, by digest.
+# A dispatch from main with publish set, or adding the publish-images label to a PR, pushes those same OCI layouts to
+# Quay, so the tested digests are published.
+name: Patched dind image
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - '.github/dind-image/**'
+      - '.github/mongodb-images/install-crane.sh'
+      - '.github/workflows/dind-image.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Push the tested image to quay.io/duplocloud/docker. Never moves a tag that already exists.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  REPO: quay.io/duplocloud/docker
+  TAG: 29.9.3-dind-p1
+  GRYPE: anchore/grype:v0.121.3@sha256:13113eeceab017260370cf540e1d25442c59665fd07d1b09b66d63bb0c282887
+  TRIVY: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.arch }})
+    if: github.event.action != 'labeled' || github.event.label.name == 'publish-images'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - if: inputs.publish && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::A publish dispatch runs only from main, and this run is on $GITHUB_REF. Nothing was pushed." \
+            "To publish from a PR branch, add the publish-images label to the PR."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Install crane
+        run: .github/mongodb-images/install-crane.sh
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          docker run -d -p 127.0.0.1:5000:5000 registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
+          layout=layouts/dind-$ARCH
+          docker buildx build --platform "linux/$ARCH" --provenance=false --output "type=oci,dest=$layout,tar=false" \
+            .github/dind-image
+          digest=$(jq -r '.manifests[0].digest' "$layout/index.json")
+          crane push "$layout" "localhost:5000/dind@$digest" >/dev/null
+          docker pull -q "localhost:5000/dind@$digest"
+          echo "REF=localhost:5000/dind@$digest" >>"$GITHUB_ENV"
+          printf '| Platform | Manifest digest |\n| --- | --- |\n| linux/%s | %s |\n' "$ARCH" "\`$digest\`" >>"$GITHUB_STEP_SUMMARY"
+
+      # Each scanner rates some findings differently, so either one reporting a Critical fails the build.
+      - name: Scan
+        run: |
+          set -euo pipefail
+          zlib=$(docker run --rm --entrypoint apk "$REF" list -I zlib)
+          docker run --rm --network host -e GRYPE_REGISTRY_INSECURE_USE_HTTP=true -v "$RUNNER_TEMP/grype:/root/.cache/grype" \
+            "$GRYPE" "registry:$REF" -o json >"$RUNNER_TEMP/grype.json"
+          docker run --rm --network host -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+            "$TRIVY" image --quiet --scanners vuln --format json --image-src remote "$REF" >"$RUNNER_TEMP/trivy.json"
+          grype=$(jq -r '.matches[] | select(.vulnerability.severity == "Critical")
+            | "\(.vulnerability.id) \(.artifact.name) \(.artifact.version) \(.artifact.locations[0].path)"' "$RUNNER_TEMP/grype.json")
+          trivy=$(jq -r '.Results[]? | .Target as $t | .Vulnerabilities[]? | select(.Severity == "CRITICAL")
+            | "\(.VulnerabilityID) \(.PkgName) \(.InstalledVersion) \($t)"' "$RUNNER_TEMP/trivy.json")
+          printf '| Platform | zlib | Grype Critical | Trivy Critical |\n| --- | --- | --- | --- |\n| linux/%s | %s | %s | %s |\n' \
+            "$ARCH" "$zlib" "$(grep -c . <<<"$grype" || true)" "$(grep -c . <<<"$trivy" || true)" >>"$GITHUB_STEP_SUMMARY"
+          [ -z "$grype$trivy" ] || { printf '%s\n' "$grype" "$trivy" | sed '/^$/d; s/^/::error::Critical: /'; exit 1; }
+
+      - name: Smoke
+        run: .github/dind-image/smoke.sh "$REF"
+
+      - if: (inputs.publish && github.ref == 'refs/heads/main') || github.event.label.name == 'publish-images'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: layouts-${{ matrix.arch }}
+          path: layouts/
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: (inputs.publish && github.ref == 'refs/heads/main') || github.event.label.name == 'publish-images'
+    runs-on: ubuntu-24.04
+    concurrency: dind-image-publish
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: layouts-*
+          merge-multiple: true
+          path: layouts
+
+      - name: Install crane
+        run: .github/mongodb-images/install-crane.sh
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: quay.io
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_PASSWORD }}
+
+      - name: Push and tag
+        run: .github/dind-image/publish.sh layouts
