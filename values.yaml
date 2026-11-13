@@ -387,7 +387,7 @@ xterm:
     port: 80
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: rc-0.2.25-feb7527
+    tag: branch-DUPLOAI-5378-release-0.2.25-cherrypick-ff155f6
     pullPolicy: IfNotPresent
   resources: {}
   nodeSelector: {}
