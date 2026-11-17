@@ -1053,6 +1053,8 @@ collector:
 bedrockSubscription:
   enabled: true
   models:
+  - anthropic.claude-sonnet-5-5
+  - anthropic.claude-opus-5-5
   - anthropic.claude-sonnet-5
   - anthropic.claude-opus-5
   - anthropic.claude-sonnet-4-6
