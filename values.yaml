@@ -396,11 +396,11 @@ xterm:
   proxy:
     image:
       repository: quay.io/duplocloud/duplo-ai-sso-proxy
-      tag: v1.0.0
+      tag: v1.0.1
       pullPolicy: IfNotPresent
     nginxImage:
       repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
-      tag: v1.0.0
+      tag: v1.0.1
       pullPolicy: IfNotPresent
     port: 8080
     backendUrl: http://localhost:6060
