@@ -41,6 +41,9 @@ spec:
             items:
               - key: bootstrap.yaml
                 path: bootstrap.yaml
+        {{- with .Values.collector.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- if and .Values.collector.initContainer.enabled (include "duplo-ai-helpdesk.mongoInCluster" .) }}
       initContainers:
         - name: wait-for-mongodb
@@ -112,6 +115,9 @@ spec:
             - name: bootstrap-config
               readOnly: true
               mountPath: /mnt/bootstrap-config/
+            {{- with .Values.collector.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.collector.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:

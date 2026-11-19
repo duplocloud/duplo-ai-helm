@@ -1021,6 +1021,19 @@ collector:
     resources: {}
   replicaCount: 1
   controlPlaneUrl: https://controlplane.prod-apps.duplocloud.net/
+  # Bootstrap `collector.auth`, rendered as written (see the collector's bootstrap config reference).
+  # Off by default: no block is rendered, and the collector sends one cloud credential, as before.
+  # The chart does not wire a license for you. Supply the token yourself as a file from a mounted Secret
+  # (`extraVolumes`/`extraVolumeMounts`) and point `tokenFile` at it. A `token` env placeholder also works, but
+  # then set that variable in `extraEnv` with `valueFrom.secretKeyRef`, never a plain `value`.
+  auth:
+    enabled: false
+    credentials: []
+    # - type: license
+    #   tokenFile: /var/run/secrets/duplo/license/token   # read on every exchange; rotation needs no restart
+    #   # token: "{{env.COLLECTOR_LICENSE_TOKEN}}"    # read once at startup; rotation needs a restart
+    # - type: cloud
+    #   mode: auto
   product:
     name: AiHelpdeskV2
     instance: ''
@@ -1043,6 +1056,8 @@ collector:
       cpu: 500m
       memory: 512Mi
   extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}

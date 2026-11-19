@@ -1458,6 +1458,102 @@ else
   fail "collector deployment reads HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE from the chart-managed shared Secret"
 fi
 
+echo "collector credentials"
+
+# cred_cm / cred_dep <name> [extra helm args...] — the collector bootstrap ConfigMap / Deployment
+cred_cm() { local name="$1"; shift; render "$name" templates/collector/configmap.yaml "${COLLECTOR_ARGS[@]}" "$@"; }
+cred_dep() { local name="$1"; shift; render "$name" templates/collector/deployment.yaml "${COLLECTOR_ARGS[@]}" "$@"; }
+# assert_has / assert_lacks <label> <name> <fixed string> — the rendered file does / does not contain it
+assert_has() { if grep -Fq -- "$3" "$RENDER_DIR/$2.yaml"; then pass "$1"; else fail "$1" "missing: $3"; fi; }
+assert_lacks() { if grep -Fq -- "$3" "$RENDER_DIR/$2.yaml"; then fail "$1" "unexpected: $3"; else pass "$1"; fi; }
+# assert_render_fails <label> <expected message fragment> [extra helm args...]
+assert_render_fails() {
+  local label="$1" fragment="$2" output
+  shift 2
+  if output="$(helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "${COLLECTOR_ARGS[@]}" "$@" 2>&1)"; then
+    fail "$label" "render succeeded, expected a failure"
+  elif printf '%s' "$output" | grep -Fq -- "$fragment"; then
+    pass "$label"
+  else
+    fail "$label" "failure did not mention: $fragment"
+  fi
+}
+
+# Credentials are declared the way the bootstrap config does, so they go in through a values file.
+CRED_VALUES="$RENDER_DIR/credentials-values.yaml"
+cat > "$CRED_VALUES" <<'YAML'
+collector:
+  auth:
+    enabled: true
+    credentials:
+      - type: license
+        token: "{{env.COLLECTOR_LICENSE_TOKEN}}"
+      - type: cloud
+        mode: auto
+YAML
+FILE_VALUES="$RENDER_DIR/credentials-file-values.yaml"
+cat > "$FILE_VALUES" <<'YAML'
+collector:
+  auth:
+    enabled: true
+    credentials:
+      - type: license
+        tokenFile: /var/run/secrets/duplo/license/token
+  extraVolumes:
+    - name: license-token
+      secret:
+        secretName: my-license
+  extraVolumeMounts:
+    - name: license-token
+      mountPath: /var/run/secrets/duplo/license
+      readOnly: true
+YAML
+
+cred_cm cred-default
+assert_lacks "collector.auth is off by default: the bootstrap has no credentials block" cred-default 'credentials:'
+cred_dep cred-default-dep
+assert_lacks "by default the collector deployment mounts no extra volume" cred-default-dep 'license-token'
+
+cred_cm cred-off -f "$CRED_VALUES" --set collector.auth.enabled=false
+assert_lacks "credentials listed but enabled=false renders no block" cred-off 'credentials:'
+
+cred_cm cred-env -f "$CRED_VALUES"
+# toYaml single-quotes the value and sorts keys; both are plain YAML the collector reads the same way.
+assert_has "credentials render as declared: the license entry" cred-env "token: '{{env.COLLECTOR_LICENSE_TOKEN}}'"
+
+assert_has "credentials render as declared: the cloud entry" cred-env 'mode: auto'
+cred_dep cred-env-dep -f "$CRED_VALUES" --set 'collector.extraEnv[0].name=COLLECTOR_LICENSE_TOKEN' --set 'collector.extraEnv[0].value=x'
+assert_has "the token env var is supplied through extraEnv" cred-env-dep 'name: COLLECTOR_LICENSE_TOKEN'
+
+cred_cm cred-file -f "$FILE_VALUES"
+assert_has "a tokenFile credential renders as declared" cred-file 'tokenFile: /var/run/secrets/duplo/license/token'
+assert_lacks "a file-only list renders no cloud entry" cred-file 'type: cloud'
+cred_dep cred-file-dep -f "$FILE_VALUES"
+assert_has "extraVolumes reaches the collector pod" cred-file-dep 'secretName: my-license'
+assert_has "extraVolumeMounts reaches the collector container" cred-file-dep 'mountPath: /var/run/secrets/duplo/license'
+
+assert_render_fails "auth enabled with no credentials is refused" \
+  'needs collector.auth.credentials' \
+  --set collector.auth.enabled=true
+
+assert_render_fails "a literal collector token is refused" \
+  'collector.auth.credentials[0].token is a literal value' \
+  --set collector.auth.enabled=true \
+  --set 'collector.auth.credentials[0].type=license' \
+  --set 'collector.auth.credentials[0].token=abc123'
+assert_render_fails "the literal token check names the offending entry index" \
+  'collector.auth.credentials[1].token' \
+  --set collector.auth.enabled=true \
+  --set 'collector.auth.credentials[0].type=cloud' \
+  --set 'collector.auth.credentials[1].type=license' \
+  --set 'collector.auth.credentials[1].token=abc123'
+# An env placeholder, a tokenFile and a cloud entry already render in the cases above; this
+# pins the guard itself against refusing them.
+cred_cm cred-env-guard -f "$CRED_VALUES"
+assert_has "the literal token check lets an env placeholder and a cloud entry through" cred-env-guard 'type: cloud'
+cred_cm cred-file-guard -f "$FILE_VALUES"
+assert_has "the literal token check lets a tokenFile through" cred-file-guard 'tokenFile:'
+
 echo "deny list and authority"
 
 render cfg-default templates/configmap.yaml

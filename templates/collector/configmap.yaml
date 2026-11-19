@@ -11,6 +11,11 @@ data:
   bootstrap.yaml: |
     collector:
       controlPlaneUrl: {{ .Values.collector.controlPlaneUrl | quote }}
+      {{- if .Values.collector.auth.enabled }}
+      auth:
+        credentials:
+          {{- toYaml .Values.collector.auth.credentials | nindent 10 }}
+      {{- end }}
     products:
       - product: {{ .Values.collector.product.name | quote }}
         instance: {{ .Values.collector.product.instance | quote }}
