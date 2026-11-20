@@ -104,7 +104,7 @@ templates/mongodb/*.yaml is emitted before templates/validate.yaml — a raw
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.validate" -}}
 {{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled -}}
-{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the multi-arch StatefulSet (Graviton/arm64)." -}}
+{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. The Bitnami sub-chart is the default (mongodb.enabled=true). To run the self-hosted StatefulSet instead, set mongodb.enabled=false and mongodb.selfHosted.enabled=true." -}}
 {{- end -}}
 {{- end }}
 
@@ -121,10 +121,147 @@ both the MongoDB Service and the root-password Secret it creates.
 Fully-qualified name of the self-hosted MongoDB StatefulSet, Service, and Secret.
 Deliberately distinct from the Bitnami sub-chart's name so the two providers can
 co-exist side by side during a mongodump/mongorestore migration and never collide
-on PVC, Service, StatefulSet, or Deployment names.
+on PVC, Service, StatefulSet, or Deployment names. At most 52 characters, as installer.name is: the StatefulSet
+controller labels each pod with the name plus an 11-character revision hash, and a label value stops at 63.
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.selfHostedFullname" -}}
-{{- printf "%s-mongodb-selfhosted" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- printf "%s-mongodb-selfhosted" (.Release.Name | trunc 33 | trimSuffix "-") }}
+{{- end }}
+
+{{/*
+The self-hosted root password. mongodb.auth.rootPassword when set; otherwise the password the release already uses,
+read from the Bitnami Secret (mongodb.auth.existingSecret, else <release>-mongodb, key mongodb-root-password) or from
+the self-hosted Secret; otherwise a new random one. The result is written back to mongodb.auth.rootPassword, so the
+Secrets and the backend's connection string read the same value in one render. A Bitnami release that moves to the
+self-hosted provider keeps its password, so the restored data, the root user and the backend all agree.
+With secrets.existingSecret the backend's connection string comes from that Secret instead, so a generated password
+would never match it: when the render can see that Secret and finds no password, it fails. helm template and lint
+see no cluster, so they still render a generated one.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.rootPassword" -}}
+{{- $auth := .Values.mongodb.auth -}}
+{{- if not $auth.rootPassword -}}
+{{- $bitnami := $auth.existingSecret | default (include "duplo-ai-helpdesk.mongodb.fullname" .) -}}
+{{- $pw := (lookup "v1" "Secret" .Release.Namespace $bitnami) | dig "data" "mongodb-root-password" "" | b64dec -}}
+{{- if not $pw -}}
+{{- $pw = (lookup "v1" "Secret" .Release.Namespace (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .)) | dig "data" "MONGO_INITDB_ROOT_PASSWORD" "" | b64dec -}}
+{{- end -}}
+{{- if and (not $pw) .Values.secrets.existingSecret (lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret) -}}
+{{- fail (printf "secrets.existingSecret (%s) holds the backend's MongoDB__ConnectionString, and no MongoDB root password was found for the self-hosted server to match it. If that connection string names an external MongoDB, set mongodb.selfHosted.enabled=false. If it names the in-cluster server, set mongodb.auth.rootPassword to the password in it." .Values.secrets.existingSecret) -}}
+{{- end -}}
+{{- $_ := set $auth "rootPassword" ($pw | default (randAlphaNum 32)) -}}
+{{- end -}}
+{{- $auth.rootPassword -}}
+{{- end }}
+
+{{/*
+"true" when this upgrade dumps a running Bitnami MongoDB for the move to the self-hosted provider: self-hosted is on,
+mongodb.selfHosted.migrateFromBitnami is on, and the release namespace still holds the Bitnami workload
+(<release>-mongodb: a Deployment in standalone mode, a StatefulSet as a replica set). The lookup is empty under
+`helm template` and a client-side dry run, so those render no migration. Helm deletes that workload in the same
+upgrade, so this is true for one upgrade only. What depends on the restore uses restorePending below.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.migrateFromBitnami" -}}
+{{- if and .Values.mongodb.selfHosted.enabled .Values.mongodb.selfHosted.migrateFromBitnami -}}
+{{- $name := include "duplo-ai-helpdesk.mongodb.fullname" . -}}
+{{- if or (lookup "apps/v1" "Deployment" .Release.Namespace $name) (lookup "apps/v1" "StatefulSet" .Release.Namespace $name) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The annotation the self-hosted StatefulSet carries while the dump waits to be restored.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.restorePendingAnnotation" -}}
+duplocloud.net/mongodb-restore-pending
+{{- end }}
+
+{{/*
+"true" from the upgrade that dumps the Bitnami MongoDB until the self-hosted pod has restored the dump. The bootstrap
+restores it before mongod serves, so a ready pod means the restore is done. Until then the StatefulSet carries the
+restorePendingAnnotation, so an upgrade run during the restore, after Helm has deleted the Bitnami workload, keeps the
+dump mounted instead of starting the server on an empty database.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.restorePending" -}}
+{{- if include "duplo-ai-helpdesk.mongodb.migrateFromBitnami" . -}}
+true
+{{- else if and .Values.mongodb.selfHosted.enabled .Values.mongodb.selfHosted.migrateFromBitnami -}}
+{{- $sts := lookup "apps/v1" "StatefulSet" .Release.Namespace (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
+{{- if and $sts (eq (dig "metadata" "annotations" (include "duplo-ai-helpdesk.mongodb.restorePendingAnnotation" .) "" $sts) "true") (not (dig "status" "readyReplicas" 0 $sts)) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The PersistentVolumeClaim the mongodump CronJob writes to. The migration dump goes there too.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.dumpClaim" -}}
+{{- .Values.mongodbBackup.storage.existingClaim | default (printf "%s-mongodump" (include "duplo-ai-helpdesk.mongodb.fullname" .)) -}}
+{{- end }}
+
+{{/*
+The migration dump's path inside the dump volume (below mongodbBackup.storage.subPath when that is set).
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.migrationArchive" -}}
+helpdesk-migration/bitnami.archive.gz
+{{- end }}
+
+{{/*
+Self-hosted MongoDB images. By default (mongodb.selfHosted.hardened) the Docker Hardened
+Images tags (linux/amd64 only): a bare mongod server and its compat flavor (mongosh, database
+tools, bash) as the tools image for the bootstrap and backups. hardened=false selects the
+multi-arch upstream mirror, where one image is both server and tools. Each set names its own
+repository, falling back to mongodb.selfHosted.image.repository. The pull policy comes from
+mongodb.selfHosted.image in both modes, and a digest replaces its tag.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedImageSet" -}}
+{{- $sh := .Values.mongodb.selfHosted -}}
+{{- toYaml (ternary $sh.hardenedImage $sh.image (eq (toString $sh.hardened) "true")) -}}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedImage" -}}
+{{- $i := include "duplo-ai-helpdesk.mongodb.selfHostedImageSet" . | fromYaml -}}
+{{- $repo := $i.repository | default .Values.mongodb.selfHosted.image.repository -}}
+{{- if $i.digest -}}
+{{ printf "%s@%s" $repo $i.digest }}
+{{- else -}}
+{{ printf "%s:%s" $repo (toString $i.tag) }}
+{{- end -}}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedToolsImage" -}}
+{{- $i := include "duplo-ai-helpdesk.mongodb.selfHostedImageSet" . | fromYaml -}}
+{{- $repo := $i.repository | default .Values.mongodb.selfHosted.image.repository -}}
+{{- if $i.toolsDigest -}}
+{{ printf "%s@%s" $repo $i.toolsDigest }}
+{{- else if $i.toolsTag -}}
+{{ printf "%s:%s" $repo (toString $i.toolsTag) }}
+{{- else -}}
+{{ include "duplo-ai-helpdesk.mongodb.selfHostedImage" . }}
+{{- end -}}
+{{- end }}
+
+{{/*
+An affinity with kubernetes.io/arch In [amd64] added to every required node selector term
+(or as the only term), for pods on the hardened MongoDB images. Takes the user's affinity.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.amd64Affinity" -}}
+{{- $aff := deepCopy (default (dict) .) -}}
+{{- $na := deepCopy (default (dict) (get $aff "nodeAffinity")) -}}
+{{- $req := deepCopy (default (dict) (get $na "requiredDuringSchedulingIgnoredDuringExecution")) -}}
+{{- $arch := dict "key" "kubernetes.io/arch" "operator" "In" "values" (list "amd64") -}}
+{{- $terms := list -}}
+{{- range (default (list (dict)) (get $req "nodeSelectorTerms")) -}}
+{{- $t := deepCopy . -}}
+{{- $_ := set $t "matchExpressions" (append (default (list) (get $t "matchExpressions")) $arch) -}}
+{{- $terms = append $terms $t -}}
+{{- end -}}
+{{- $_ := set $req "nodeSelectorTerms" $terms -}}
+{{- $_ := set $na "requiredDuringSchedulingIgnoredDuringExecution" $req -}}
+{{- $_ := set $aff "nodeAffinity" $na -}}
+{{- toYaml $aff -}}
 {{- end }}
 
 {{/*
@@ -138,7 +275,7 @@ Falls back to secrets.mongoDbConnectionString when neither is on (external Mongo
 {{- if .Values.mongodb.enabled -}}
 {{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.fullname" .) -}}
 {{- else if .Values.mongodb.selfHosted.enabled -}}
-{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
+{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser (include "duplo-ai-helpdesk.mongodb.rootPassword" .) (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
 {{- else -}}
 {{- .Values.secrets.mongoDbConnectionString -}}
 {{- end -}}
@@ -153,6 +290,64 @@ whichever provider is enabled; empty when running against external MongoDB.
 {{- include "duplo-ai-helpdesk.mongodb.fullname" . -}}
 {{- else if .Values.mongodb.selfHosted.enabled -}}
 {{- include "duplo-ai-helpdesk.mongodb.selfHostedFullname" . -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Image reference from a values map with repository, tag and an optional digest; the digest wins when set.
+*/}}
+{{- define "duplo-ai-helpdesk.imageRef" -}}
+{{- if .digest -}}
+{{- printf "%s@%s" .repository .digest -}}
+{{- else -}}
+{{- printf "%s:%s" .repository (toString .tag) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Container securityContext for the busybox helper containers (the mongo waits, the Bedrock job's shell copy) and the
+Bedrock job itself: nonroot, read-only root, nothing to escalate to.
+*/}}
+{{- define "duplo-ai-helpdesk.helperSecurityContext" -}}
+runAsNonRoot: true
+runAsUser: 65532
+runAsGroup: 65532
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop:
+    - ALL
+seccompProfile:
+  type: RuntimeDefault
+{{- end }}
+
+{{/*
+The configured Bedrock subscription image when it is an official AWS CLI image, otherwise empty. Those images are
+Amazon Linux. The job's script runs on the Debian 13 busybox copied in from busyboxImage, which cannot load its libc
+there ("GLIBC_2.38 not found"), so the hook fails and takes the install or upgrade with it (DUPLOAI-4786). Charts
+before 0.2.25 defaulted to amazon/aws-cli:latest, and a release whose stored values carry every old default still
+pins it, so the chart treats such an image as unset rather than failing on it. The official image is amazon/aws-cli
+on Docker Hub and aws-cli/aws-cli on ECR Public; the match ignores the registry and case, so mirrors are caught too.
+*/}}
+{{- define "duplo-ai-helpdesk.bedrockSubscription.ignoredImage" -}}
+{{- $image := .Values.bedrockSubscription.image -}}
+{{- $repo := lower (toString $image.repository) -}}
+{{- if or (eq $repo "amazon/aws-cli") (hasSuffix "/amazon/aws-cli" $repo) (hasSuffix "/aws-cli/aws-cli" $repo) -}}
+{{- include "duplo-ai-helpdesk.imageRef" $image -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The image the Bedrock subscription job runs on: bedrockSubscription.image, or the chart default in place of an
+ignored AWS CLI image (see above). A template cannot read the chart's own values.yaml separately from the user's
+values, so the default is repeated here. Keep it in step with values.yaml; scripts/test-templates.sh fails if the two
+differ.
+*/}}
+{{- define "duplo-ai-helpdesk.bedrockSubscription.image" -}}
+{{- if include "duplo-ai-helpdesk.bedrockSubscription.ignoredImage" . -}}
+{{- include "duplo-ai-helpdesk.imageRef" (dict "repository" "quay.io/duplocloud/dhi-awscli" "tag" "2-debian13") -}}
+{{- else -}}
+{{- include "duplo-ai-helpdesk.imageRef" .Values.bedrockSubscription.image -}}
 {{- end -}}
 {{- end }}
 
@@ -302,6 +497,28 @@ duplo.io/build-tag: {{ .Values.build.tag | quote }}
 {{- end }}
 
 {{/*
+Fingerprint of the agent shared bearer token AS CONFIGURED, for the duplo-agent pod
+annotation. The agent resolves CCA_API_AUTH_TOKEN from secretKeyRef only at container
+start, so a rotation that changes the Secret without rolling the agent leaves every
+backend call 401ing until someone restarts it by hand.
+
+Deliberately NOT a hash of the whole Secret: the agent reads only CCA_API_AUTH_TOKEN and
+CCA_API_AUTH_TOKEN_PREVIOUS, so hashing <release>-secrets would restart the agent — and
+drop in-flight streaming turns and shell sessions — whenever OIDC, Mongo, ClickHouse or
+licensing changed.
+
+Deliberately NOT a hash of the RESOLVED token either. Resolution ends in randAlphaNum, so
+every `include` mints a different value; hashing that would hash a token other than the one
+stored, and the hash would change again on the next upgrade once the lookup found the
+persisted value — an extra restart of both Deployments for nothing. The configured values
+are enough: an auto-generated token never changes after the first install (resource-policy
+keep plus the lookup), and every rotation goes through these two values.
+*/}}
+{{- define "duplo-ai-helpdesk.agentApiAuthTokenChecksum" -}}
+{{- printf "%s:%s" (.Values.secrets.agentApiAuthToken | default "") (.Values.secrets.agentApiAuthTokenPrevious | default "") | sha256sum -}}
+{{- end }}
+
+{{/*
 Validate required values.
 jwtSharedSecret is no longer required when secrets.existingSecret is not set — secret.yaml
 auto-generates and persists it (same lookup-and-reuse pattern as encryptionMasterKey) so it
@@ -318,6 +535,14 @@ Fails if nfs-server is enabled alongside an explicit storageClass (conflicting c
        appVersion differ, and either would read as wrong to someone checking `helm list`. */}}
 {{- if .Values.secrets.langfuseClickHouseConnectionString }}
 {{- fail "secrets.langfuseClickHouseConnectionString has been removed. External Langfuse ClickHouse is not supported (Audit Logs' externalClickhouse.* is unaffected); Langfuse session search requires langfuse-stack.enabled=true. Remove the value (DUPLOAI-4514)." }}
+{{- end }}
+{{- /* duploAgent.networkEgress.enabled was removed (DUPLOAI-5259): the backend seeds the Global
+       toggle from bootstrap.networkEgress.enabled. An install that set it to true to turn egress on
+       would otherwise come up with egress off and nothing saying why, so fail and name the new key.
+       false asked for what is now the default, so it still renders. */}}
+{{- $legacyEgress := dig "networkEgress" "enabled" nil (.Values.duploAgent | default dict) }}
+{{- if and (not (kindIs "invalid" $legacyEgress)) (ne (toString $legacyEgress) "false") }}
+{{- fail (printf "duploAgent.networkEgress.enabled has been removed (got %q); set bootstrap.networkEgress.enabled instead. It seeds the Global network-egress toggle on first startup; after that the toggle on Agent Policies -> Network Egress decides (DUPLOAI-5259)." (toString $legacyEgress)) }}
 {{- end }}
 {{- /* Drain budgets must stay meaningfully positive: the deployments derive the app's
 shutdown ceiling as grace - preStop - margin(30/70), so an undersized grace period
@@ -369,6 +594,25 @@ Fail at render time instead. */}}
 {{- end }}
 {{- if and .Values.backend.persistence.enabled (not $nfsServer.enabled) (not .Values.backend.persistence.storageClass) (not .Values.backend.persistence.existingClaim) }}
 {{- fail "backend.persistence is enabled but no storage is configured. Either set nfs-server.enabled=true for in-cluster NFS, set backend.persistence.storageClass to an external StorageClass (e.g. efs-sc), or set backend.persistence.existingClaim to use a pre-existing PVC." }}
+{{- end }}
+{{- /* The chart always mints the shared token, so enforce no longer depends on a
+       second flag. The one remaining way to enforce without a token is an external
+       secret that does not carry the keys: the chart skips its own Secret entirely
+       in that case, the agent cannot resolve its secretKeyRef, and every agent pod
+       stays in CreateContainerConfigError. Fail the render instead -- but only once
+       the live Secret is visible and the keys are genuinely wrong, so an install that
+       adds them and re-runs gets through. A lookup miss (helm template with no
+       cluster, or RBAC that cannot read the Secret) yields an empty dict and the
+       guard stays quiet rather than blocking a deploy it cannot verify. */}}
+{{- $extSecret := dict }}
+{{- if and .Values.duploAgent.apiAuth.enforce .Values.secrets.existingSecret }}
+{{- $extSecret = lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret }}
+{{- end }}
+{{- /* Both keys, and the SAME value in both: one key alone, or two that differ, has the
+       agent enforcing a token the backend never sends, so every backend call 401s. */}}
+{{- $agentTok := dig "data" "CCA_API_AUTH_TOKEN" "" $extSecret }}
+{{- if and $extSecret (or (not $agentTok) (ne $agentTok (dig "data" "Agent__ApiAuthToken" "" $extSecret))) }}
+{{- fail (printf "duploAgent.apiAuth.enforce=true with secrets.existingSecret set: the chart does not manage that Secret, so it cannot mint the shared token. Add BOTH Agent__ApiAuthToken and CCA_API_AUTH_TOKEN (same value) to your external secret, restart the backend so it loads them (kubectl -n %s rollout restart deploy/%s-backend), then re-run. (Agent__ApiAuthTokenPrevious and CCA_API_AUTH_TOKEN_PREVIOUS are optional, and only needed while rotating.) Without them the agent cannot resolve its secretKeyRef and every agent pod stays in CreateContainerConfigError. To back enforcement out, set enforce=false and roll it out." .Release.Namespace (include "duplo-ai-helpdesk.fullname" .)) }}
 {{- end }}
 {{- if .Values.internalIngress.enabled }}
 {{- range .Values.internalIngress.paths }}
@@ -817,6 +1061,59 @@ app.kubernetes.io/component: langfuse-proxy
 {{- end }}
 
 {{/*
+Portal the Langfuse proxy validates tokens against and sends unauthenticated
+browsers to (the proxy's PORTAL_HOST, and the base of LOGIN_REDIRECT_URL).
+Required: without it the token check has no endpoint, and the login redirect
+would render as a relative /app/external-url-auth path on the Langfuse host
+itself, which the gate bounces straight back to -- a redirect loop. Trailing
+"/" trimmed so neither the redirect nor the proxy's CORS origin match gets
+doubled or mismatched slashes.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProxy.portalHost" -}}
+{{- $portal := .Values.langfuseProxy.portalHost | default .Values.config.authFrontendBaseUrl | trimSuffix "/" }}
+{{- if empty $portal }}
+{{- fail "langfuse-stack.enabled=true requires the portal URL for the Langfuse SSO proxy. Set config.authFrontendBaseUrl or langfuseProxy.portalHost." }}
+{{- end }}
+{{- $portal }}
+{{- end }}
+
+{{/*
+Origin permitted to embed Langfuse (the proxy's FRAME_ANCESTORS). Resolved here
+in Helm, not left to the image, so an empty value fails at render time instead
+of silently producing an invalid `frame-ancestors ;`. Defaults to the helpdesk
+portal, which is the only intended embedder.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProxy.frameAncestors" -}}
+{{- $origin := .Values.langfuseProxy.embedding.frameAncestors | default .Values.langfuseProxy.portalHost | default .Values.config.authFrontendBaseUrl }}
+{{- if empty $origin }}
+{{- fail "langfuseProxy.embedding.enabled=true requires an embedding origin. Set langfuseProxy.embedding.frameAncestors, or config.authFrontendBaseUrl / langfuseProxy.portalHost." }}
+{{- end }}
+{{- $origin }}
+{{- end }}
+
+{{/*
+Langfuse's own Content-Security-Policy WITHOUT its frame-ancestors directive
+(the proxy's BACKEND_CSP). When embedding is enabled the proxy hides Langfuse's
+CSP and X-Frame-Options and re-emits this policy plus `frame-ancestors
+<FRAME_ANCESTORS>`. A second, permissive CSP header alone would not work: the
+browser enforces the INTERSECTION of multiple CSP headers, so Langfuse's
+`frame-ancestors 'none'` would still win.
+
+Every other directive is Langfuse's verbatim, so embedding narrows its
+clickjacking protection to one trusted embedder without dropping its XSS
+protections.
+
+KEEP IN SYNC with the Langfuse dependency in Chart.yaml. Re-capture with
+  kubectl exec deploy/<release>-langfuse-proxy -- curl -sD - -o /dev/null http://<release>-langfuse-stack-web:3000/
+and drop `frame-ancestors` whenever it is bumped. A stale copy silently blocks
+newly-required script/connect sources, which surfaces as a subtly broken
+Langfuse UI rather than a clear error.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProxy.backendCsp" -}}
+default-src 'self' https://*.langfuse.com https://*.langfuse.dev https://*.posthog.com https://*.sentry.io; script-src 'self' 'unsafe-eval' 'unsafe-inline' https://*.langfuse.com https://*.langfuse.dev https://challenges.cloudflare.com https://*.sentry.io https://static.cloudflareinsights.com https://*.stripe.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; img-src 'self' https: blob: data: http://localhost:* https://prod-uk-services-workspac-workspacefilespublicbuck-vs4gjqpqjkh6.s3.amazonaws.com https://prod-uk-services-attachm-attachmentsbucket28b3ccf-uwfssb4vt2us.s3.eu-west-2.amazonaws.com https://i0.wp.com; font-src 'self'; frame-src 'self' https://challenges.cloudflare.com https://*.stripe.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self' https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; connect-src 'self' https://*.langfuse.com https://*.langfuse.dev https://*.ingest.us.sentry.io https://*.sentry.io https://chat.uk.plain.com https://*.amazonaws.com https://*.blob.core.windows.net https://storage.googleapis.com https://prod-uk-services-attachm-attachmentsuploadbucket2-1l2e4906o2asm.s3.eu-west-2.amazonaws.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com https://graph.microsoft.com; media-src 'self' https: http://localhost:*
+{{- end }}
+
+{{/*
 Collector selector labels
 */}}
 {{- define "duplo-ai-helpdesk.collector.selectorLabels" -}}
@@ -983,6 +1280,56 @@ the per-deployment secret.
 {{- $fromCollector := .Values.collector.product.auth.audience | default "" | toString | trim -}}
 {{- if eq $fromCollector $legacy }}{{ $fromCollector = "" }}{{ end -}}
 {{- .Values.secrets.duploCloudPairingAudience | default $fromCollector -}}
+{{- end }}
+
+{{/*
+Name of the chart-managed shared Secret: the home for every value the chart GENERATES (or derives) and that a
+workload must still receive when secrets.existingSecret is set. The chart does not render its own Secret in that
+case and never writes into the operator's, so a generated value kept there would have to be added by hand on
+upgrade (DUPLOAI-4760). This Secret always renders and carries helm.sh/resource-policy: keep.
+
+To add a value: (1) add a key to templates/chart-managed-shared-secrets.yaml using the managedSecretValue helper,
+(2) point the consumer's secretKeyRef at managedSecretName. Nothing else; do not use envFrom for it.
+Operator-supplied values still belong in secrets.existingSecret, not here.
+*/}}
+{{- define "duplo-ai-helpdesk.managedSecretName" -}}
+{{- printf "%s-chart-managed-shared-secrets" (include "duplo-ai-helpdesk.fullname" .) }}
+{{- end }}
+
+{{/*
+Value for one key of the chart-managed shared Secret. Arguments (dict): root (the chart context), key, explicit
+(operator-chosen value or ""), fresh (what to generate when nothing exists yet) and legacy (optional list of other
+Secret names that may already hold the key from an earlier release).
+Precedence: explicit, then the value already stored in the managed Secret, then any legacy Secret, then fresh. An
+upgrade therefore never rotates a value that is in use. lookup returns nothing under helm template, so there the
+fresh value is always used.
+*/}}
+{{- define "duplo-ai-helpdesk.managedSecretValue" -}}
+{{- if .explicit -}}
+{{- .explicit -}}
+{{- else -}}
+{{- $found := "" -}}
+{{- $key := .key -}}
+{{- $root := .root -}}
+{{- range (prepend (.legacy | default (list)) (include "duplo-ai-helpdesk.managedSecretName" .root)) -}}
+{{- if not $found -}}
+{{- $found = (lookup "v1" "Secret" $root.Release.Namespace .) | dig "data" $key "" | b64dec -}}
+{{- end -}}
+{{- end -}}
+{{- $found | default .fresh -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The pairing audience: an explicit value, else one a previous release stored (secrets.existingSecret first, where an
+operator applied the manual workaround and which the workloads were reading, then <fullname>-secrets where dev
+releases put it), else a fresh
+duplo-helpdesk-pairing:<namespace>:<32 chars>.
+*/}}
+{{- define "duplo-ai-helpdesk.pairingAudience" -}}
+{{- $legacy := list (printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .)) -}}
+{{- if .Values.secrets.existingSecret }}{{ $legacy = prepend $legacy .Values.secrets.existingSecret }}{{ end -}}
+{{- include "duplo-ai-helpdesk.managedSecretValue" (dict "root" . "key" "DuploCloud__PairingAudience" "explicit" (include "duplo-ai-helpdesk.pairingAudienceExplicit" .) "fresh" (printf "duplo-helpdesk-pairing:%s:%s" .Release.Namespace (randAlphaNum 32)) "legacy" $legacy) -}}
 {{- end }}
 
 {{/*

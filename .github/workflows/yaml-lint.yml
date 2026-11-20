@@ -1,0 +1,28 @@
+name: 'YAML Lint'
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  yaml-lint:
+    name: 'YAML Lint'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # yamllint pulls in PyYAML, which check-embedded-config.py also needs.
+      - name: Install yamllint
+        run: pip install yamllint==1.38.0
+
+      - name: yamllint
+        run: yamllint --strict --format github .
+
+      - name: Embedded config values
+        run: python scripts/check-embedded-config.py values.yaml

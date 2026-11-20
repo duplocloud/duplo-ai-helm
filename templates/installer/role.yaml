@@ -1,0 +1,54 @@
+{{- if and .Values.installer.enabled .Values.installer.rbac.create }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "duplo-ai-helpdesk.installer.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: installer
+{{- /* No Secret verb, yet this still reaches every Secret in the namespace and the upgrader's whole grant. A Job it
+       creates, or a pod template it patches into a Deployment, can mount any Secret or run as any ServiceAccount here,
+       the upgrader's included. The JWT secret and the license token reach the installer through a Secret volume. */}}
+{{- /* The backend, its Service and mongodb are found by label, which is a list, since the chart's fullname moves under
+       nameOverride and truncation. A watch on pods and deployments starts a pass when the backend's pod or image
+       changes. */}}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get"]
+  {{- /* By name. A watch authorizes against resourceNames only when it carries a metadata.name field selector. */}}
+  {{- $selection := include "duplo-ai-helpdesk.installer.selectionConfigMapName" . }}
+  {{- $status := include "duplo-ai-helpdesk.installer.statusConfigMapName" . }}
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ $selection | quote }}, {{ $status | quote }}]
+    verbs: ["get", "patch", "watch"]
+  {{- /* The upgrader's enrollment ConfigMap. A denied get ends only a pass that has no selection, so the image that
+         reads it ships with this grant. */}}
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["helpdesk-enrollment"]
+    verbs: ["get"]
+  {{- /* A token for its own ServiceAccount proves the install's identity where the pod has no AWS identity. Where the
+         upgrader's helm upgrade creates this Role, the upgrader's own Role has to cover this grant, since the API
+         server refuses a Role granting more than its creator holds. */}}
+  {{- if .Values.installer.rbac.serviceAccountToken }}
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: [{{ include "duplo-ai-helpdesk.installer.serviceAccountName" . | quote }}]
+    verbs: ["create"]
+  {{- end }}
+{{- end }}
