@@ -1,6 +1,11 @@
 nameOverride: ''
 fullnameOverride: ''
 imagePullSecrets: []
+busyboxImage:
+  repository: quay.io/duplocloud/dhi-busybox
+  tag: 1-debian13
+  digest: ''
+  pullPolicy: IfNotPresent
 global:
   nodeSelector: {}
 nodeSelector: {}
@@ -13,13 +18,16 @@ build:
   ref: ''
   sha: ''
   tag: ''
+bootstrap:
+  networkEgress:
+    enabled: false
 gracefulDrain:
   enabled: false
   fallbackGracePeriodSeconds: 120
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: 0.2.24.3
+    tag: 0.2.25
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -63,6 +71,12 @@ backend:
     initialDelaySeconds: 15
     periodSeconds: 10
     failureThreshold: 3
+  startupProbe:
+    httpGet:
+      path: /healthz
+      port: 60021
+    periodSeconds: 10
+    failureThreshold: 30
   hpa:
     enabled: false
     minReplicas: 1
@@ -91,6 +105,14 @@ backend:
   tolerations: []
   affinity: {}
   extraEnv: []
+  waitForMongo:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        cpu: 100m
+        memory: 32Mi
   persistence:
     enabled: true
     existingClaim: ''
@@ -109,7 +131,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 0.2.24.3
+    tag: 0.2.25
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -175,6 +197,7 @@ secrets:
   existingSecret: ''
   mongoDbConnectionString: ''
   clickHouseConnectionString: ''
+  langfuseClickHouseConnectionString: ''
   jwtSharedSecret: ''
   duploCloudPairingAudience: ''
   encryptionMasterKey: ''
@@ -196,6 +219,8 @@ secrets:
   licensingToken: ''
   azureClientId: ''
   azureApiKey: ''
+  agentApiAuthToken: ''
+  agentApiAuthTokenPrevious: ''
 analytics:
   deniedColumns:
   - Payload
@@ -213,7 +238,16 @@ mongodb:
   image:
     registry: quay.io
     repository: duplocloud/mongodb
-    tag: 7.0.14-debian-12-r3-p1
+    tag: 8.0.34-debian-12-p1
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  initdbScripts:
+    pin-fcv-7.0.js: 'db.adminCommand({ setFeatureCompatibilityVersion: "7.0", confirm:
+      true });
+
+      '
   auth:
     rootUser: authuser
     rootPassword: ''
@@ -225,10 +259,22 @@ mongodb:
     resourcePolicy: keep
   selfHosted:
     enabled: false
+    hardened: true
+    migrateFromBitnami: true
     image:
       repository: quay.io/duplocloud/mongodb
       tag: 7.0.14-p1
+      toolsTag: ''
+      digest: ''
+      toolsDigest: ''
       pullPolicy: IfNotPresent
+    hardenedImage:
+      repository: quay.io/duplocloud/dhi-mongodb
+      tag: 8.0-debian13-e75a052ad017
+      toolsTag: 8.0-debian13-compat-8b19fefa7e92
+      digest: sha256:e75a052ad0179726ff0e7cb340edc4cb1929006075a18cb740f020813af7fa78
+      toolsDigest: sha256:8b19fefa7e92fd1540a777bcb765b0da67eae80800e7405a4a8c03ebfb9816cc
+    extraArgs: []
     resources:
       requests:
         cpu: 500m
@@ -246,7 +292,7 @@ mongodbBackup:
   image:
     registry: quay.io
     repository: duplocloud/mongodb
-    tag: 7.0.14-p1
+    tag: 8.0.34-p1
     pullPolicy: IfNotPresent
   schedule: 0 0 * * *
   failedJobsHistoryLimit: 1
@@ -341,7 +387,7 @@ xterm:
     port: 80
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: 0.2.24.3
+    tag: 0.2.25
     pullPolicy: IfNotPresent
   resources: {}
   nodeSelector: {}
@@ -350,11 +396,11 @@ xterm:
   proxy:
     image:
       repository: quay.io/duplocloud/duplo-ai-sso-proxy
-      tag: v1.0.0
+      tag: v1.0.1
       pullPolicy: IfNotPresent
     nginxImage:
       repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
-      tag: v1.0.0
+      tag: v1.0.1
       pullPolicy: IfNotPresent
     port: 8080
     backendUrl: http://localhost:6060
@@ -500,13 +546,15 @@ langfuseProxy:
   replicaCount: 1
   image:
     repository: quay.io/duplocloud/duplo-ai-sso-proxy
-    tag: duploai-2641-42479232453c3cfa9a21742abbf0836311bba9fe
+    tag: duplo-ai-sso-helpdesk-bd129c34d932302d39f12745b02fe99f4cb94c41
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
     port: 80
     targetPort: 80
   portalHost: ''
+  loginRedirectUrl: ''
+  workspaceId: ''
   backendUrl: ''
   exposePublicApi: false
   sharedAccount:
@@ -630,7 +678,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: 0.2.24.3
+    tag: 0.2.25
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 1800
@@ -723,13 +771,19 @@ duploAgent:
       add:
       - SYS_ADMIN
       - NET_ADMIN
+    seccompProfile:
+      type: Unconfined
+  networkEgress:
+    allowedDomains: []
+    deniedDomains: []
+    allowDefaults: false
+    deriveHosts: true
   dind:
-    enabled: false
+    enabled: true
     image:
-      repository: docker
-      tag: 29.9.2-dind
+      repository: quay.io/duplocloud/docker
+      tag: 29.9.3-dind-p1
       pullPolicy: IfNotPresent
-    port: 2375
     resources:
       requests:
         cpu: 50m
@@ -740,6 +794,9 @@ duploAgent:
     storage:
       sizeLimit: 20Gi
     extraArgs: []
+  apiAuth:
+    enforce: false
+  callbackBaseUrl: ''
   extraEnv: []
   nodeSelector: {}
   tolerations: []
@@ -748,7 +805,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: 0.2.24.3
+    tag: 0.2.25
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -799,7 +856,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: 0.2.24.3
+    tag: 0.2.25
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -861,7 +918,7 @@ helpdeskMcp:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: 0.2.24.3
+    tag: 0.2.25
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -955,32 +1012,18 @@ collector:
   enabled: false
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: 0.2.24.3
+    tag: 0.2.25
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
-    image:
-      repository: mongo
-      tag: 8.3.13
-      pullPolicy: IfNotPresent
     maxAttempts: 30
     retryDelaySeconds: 10
     resources: {}
   replicaCount: 1
   controlPlaneUrl: https://controlplane.prod-apps.duplocloud.net/
-  # Bootstrap `collector.auth`, rendered as written (see the collector's bootstrap config reference).
-  # Off by default: no block is rendered, and the collector sends one cloud credential, as before.
-  # The chart does not wire a license for you. Supply the token yourself as a file from a mounted Secret
-  # (`extraVolumes`/`extraVolumeMounts`) and point `tokenFile` at it. A `token` env placeholder also works, but
-  # then set that variable in `extraEnv` with `valueFrom.secretKeyRef`, never a plain `value`.
   auth:
     enabled: false
     credentials: []
-    # - type: license
-    #   tokenFile: /var/run/secrets/duplo/license/token   # read on every exchange; rotation needs no restart
-    #   # token: "{{env.COLLECTOR_LICENSE_TOKEN}}"    # read once at startup; rotation needs a restart
-    # - type: cloud
-    #   mode: auto
   product:
     name: AiHelpdeskV2
     instance: ''
@@ -1015,6 +1058,8 @@ collector:
 bedrockSubscription:
   enabled: true
   models:
+  - anthropic.claude-sonnet-5-5
+  - anthropic.claude-opus-5-5
   - anthropic.claude-sonnet-5
   - anthropic.claude-opus-5
   - anthropic.claude-sonnet-4-6
@@ -1026,8 +1071,9 @@ bedrockSubscription:
   - anthropic.claude-sonnet-4-20250514-v1:0
   - anthropic.claude-3-5-sonnet-20240620-v1:0
   image:
-    repository: amazon/aws-cli
-    tag: latest
+    repository: quay.io/duplocloud/dhi-awscli
+    tag: 2-debian13
+    digest: ''
     pullPolicy: IfNotPresent
   serviceAccount:
     create: true
@@ -1048,3 +1094,64 @@ bedrockSubscription:
   ttlSecondsAfterFinished: 3600
   nodeSelector: {}
   tolerations: []
+installer:
+  enabled: true
+  image:
+    repository: quay.io/duplocloud/helpdesk-installer
+    tag: main-77bb43ca
+    pullPolicy: IfNotPresent
+  port: 8080
+  licenseServerUrl: https://console.duplocloud.com
+  urlRouteUrl: https://results.prod-apps.duplocloud.net/urls
+  channelsBaseUrl: https://channels.prod-apps.duplocloud.net
+  channelsBucket: duplo-helpdesk-channels
+  rbac:
+    create: true
+    serviceAccountToken: false
+  serviceAccount:
+    create: true
+    name: ''
+    irsaRoleArn: ''
+    annotations: {}
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+      ephemeral-storage: 512Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+      ephemeral-storage: 1Gi
+  livenessProbe:
+    exec:
+      command:
+      - /app/installer
+      - -probe
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    exec:
+      command:
+      - /app/installer
+      - -probe
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  extraEnv: []
+  podAnnotations: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+      - ALL
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
