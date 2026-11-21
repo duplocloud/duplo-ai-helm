@@ -75,7 +75,6 @@ helm search repo oci://quay.io/duplocloud/helpdesk --versions
    - Create git tag (`v1.2.3`)
    - Build and publish chart to OCI registry
    - Create GitHub release with notes
-   - Send Slack notification
 
 4. **Verify Release**
    - Check GitHub Releases page for new release
