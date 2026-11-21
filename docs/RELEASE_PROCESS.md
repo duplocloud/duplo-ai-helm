@@ -1,5 +1,7 @@
 # Helm Chart Release Process
 
+> This document is for the chart's maintainers at DuploCloud. To install the chart, see the [README](../README.md).
+
 ## Overview
 
 This repository uses two separate pipelines for chart publishing:

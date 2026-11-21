@@ -1,16 +1,32 @@
-# duplo-ai-helpdesk Helm Chart
+# DuploCloud Helpdesk Helm Chart
+
+The Helm chart for [DuploCloud](https://duplocloud.com) **Helpdesk**, published to
+`oci://quay.io/duplocloud/helpdesk`.
+
+- [Overview](#overview)
+- [Install](#deploy)
+- [Argo CD and other GitOps tools](#argo-cd-and-other-gitops-tools)
+- [Versioning and Releases](#versioning-and-releases)
+- [Cloud-Specific Configuration](#cloud-specific-configuration)
+- [Key Values Reference](#key-values-reference)
+- [Support and security](#support-and-security)
 
 ## Overview
 
-This chart deploys the **duplo-ai-helpdesk** application stack:
+This chart deploys the DuploCloud Helpdesk application stack:
 
 - **Backend** — ASP.NET Core API server
-- **Frontend** — nginx-served React SPA
+- **Frontend** — nginx-served SPA
+- **Agent** (`duploAgent`) — the AI agent runtime that works tickets, with an optional Docker-in-Docker sidecar. Its
+  environment variables use the `CCA_` prefix
+- **MCP servers** — `helpdeskMcp` and `coreMcp`, Model Context Protocol servers for Helpdesk and the DuploCloud platform
 - **MongoDB** - Bitnami subchart on MongoDB 8.0.34 (amd64 only) by default. A self-hosted StatefulSet on the hardened MongoDB 8.0 image is opt-in (see [Self-hosted MongoDB](#self-hosted-mongodb))
 - **ClickHouse** — Bitnami subchart; single-node, indexed store shared by the self-service Audit Logs search screen and (when enabled) Langfuse's trace storage — one instance, not one per feature
 - **Langfuse** — optional LLM observability platform, fronted by an SSO auth proxy; uses the shared ClickHouse above rather than bundling its own
-- **XTerm terminal** — optional web-based terminal integration
-- **Teams Backend** — optional Microsoft Teams bot integration
+- **xterm terminal** — optional web-based terminal integration
+- **Slack and Teams backends** — optional Slack and Microsoft Teams bot integrations
+- **Collector** — optional analytics collector
+- **Qdrant** — optional vector database
 
 The chart is **cloud-agnostic**. Cloud-specific configuration (ingress controller, file storage, object storage, IAM) is provided via values overrides documented below.
 
@@ -25,32 +41,34 @@ The chart is **cloud-agnostic**. Cloud-specific configuration (ingress controlle
 
 ---
 
-## Install Chart Dependencies
-
-```bash
-helm dependency update ./helm/duplo-ai-helpdesk
-```
-
----
-
 ## Deploy
 
+Install the published chart from the OCI registry:
+
 ```bash
-helm upgrade --install <RELEASE_NAME> ./helm/duplo-ai-helpdesk \
-  --namespace <NAMESPACE> \
+helm upgrade --install <RELEASE_NAME> oci://quay.io/duplocloud/helpdesk \
+  --version <VERSION> \
+  --namespace <NAMESPACE> --create-namespace \
   --values ./values-myenv.yaml \
   --wait \
-  --timeout 5m
+  --timeout 2h10m
 ```
 
-Add `--kubeconfig <PATH>` if not using the default kubeconfig.
+Add `--kubeconfig <PATH>` if not using the default kubeconfig. The long `--timeout` is explained in the graceful-drain
+note below.
 
-> ⚠️ **Deploy with `helm install` / `helm upgrade` (or Flux's HelmRelease) — not ArgoCD or any
-> `helm template | kubectl apply` pipeline — when `langfuse-stack.enabled=true`.** Those render
-> without a cluster, so Helm's `lookup` cannot see the existing `langfuse-secrets` and every sync
-> mints fresh secrets; rotating `encryptionKey` makes stored Langfuse data permanently unreadable.
-> The deploying identity also needs `get` on `secrets` in the release namespace. Full explanation
-> under [Uninstall](#uninstall) next to the secret-retention note.
+To install from a clone of this repository instead, fetch the subchart dependencies first:
+
+```bash
+helm dependency update .
+helm upgrade --install <RELEASE_NAME> . --namespace <NAMESPACE> --values ./values-myenv.yaml
+```
+
+> ⚠️ **Deploy with `helm install` / `helm upgrade` (or Flux's HelmRelease) when `langfuse-stack.enabled=true`.**
+> Argo CD and `helm template | kubectl apply` pipelines render without a cluster, so Helm's `lookup` cannot see the
+> existing `langfuse-secrets` and every sync mints fresh secrets; rotating `encryptionKey` makes stored Langfuse data
+> permanently unreadable. The deploying identity also needs `get` on `secrets` in the release namespace. See
+> [Argo CD and other GitOps tools](#argo-cd-and-other-gitops-tools).
 >
 > **Upgrading an install that pins pods with the top-level `nodeSelector`**: set
 > `global.nodeSelector` to the same value first, or the render fails, since MongoDB (on by default),
@@ -71,28 +89,15 @@ Add `--kubeconfig <PATH>` if not using the default kubeconfig.
 > than dropping the value silently. `backend.terminationGracePeriodSeconds` is new in this
 > release, so nothing to carry over there.
 
-> **With `gracefulDrain.enabled=true`**, old pods may legitimately drain for up to
-> `terminationGracePeriodSeconds` (default 30 min) during a rollout. Raise `--timeout`
-> above that (e.g. `--timeout 35m`) — at `5m`, `--wait`/`--atomic` would declare a
-> mid-drain rollout failed and roll it back. The chart sets the Deployments'
-> `progressDeadlineSeconds` to grace + 600s for the same reason.
-
-> **Upgrade note — `duploAgent.terminationGracePeriodSeconds`.** It is now consumed *only*
-> when `gracefulDrain.enabled=true`. With the flag off (the default) the agent pod renders
-> `gracefulDrain.fallbackGracePeriodSeconds` (`120`, its pre-feature value) instead. An
-> install that had raised the agent knob must move that number to
-> `gracefulDrain.fallbackGracePeriodSeconds`; the render fails with that instruction rather
-> than dropping the value silently. `backend.terminationGracePeriodSeconds` is new in this
-> release, so nothing to carry over there.
-
 ---
 
 ## Versioning and Releases
 
 This chart uses two versioning schemes:
 
-- **Release versions**: Semantic versions (e.g., `1.2.3`) published manually via the release pipeline
-- **Dev versions**: Auto-published on every commit (e.g., `0.0.0-main-a1b2c3d`)
+- **Release versions**: Semantic versions (e.g., `1.2.3`), published by the release workflow. Use these.
+- **Dev versions**: Published on every commit as `{chart-version}-{branch}` (e.g., `0.2.25-main`). They track the branch
+  tip, change without notice, and are not supported for production.
 
 ### Installing Latest Release
 
@@ -107,14 +112,14 @@ helm install my-release oci://quay.io/duplocloud/helpdesk
 helm install my-release oci://quay.io/duplocloud/helpdesk --version 1.2.3
 
 # Dev version
-helm install my-dev oci://quay.io/duplocloud/helpdesk --version 0.0.0-feature-auth-a1b2c3d
+helm install my-dev oci://quay.io/duplocloud/helpdesk --version 0.2.25-main
 ```
 
 For detailed release process documentation, see [RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md).
 
 ### Upgrade notes
 
-**Network egress control is off by default and has one switch (DUPLOAI-5259).** Enforcement is
+**Network egress control is off by default and has one switch.** Enforcement is
 the admin's Global toggle on Agent Policies → Network Egress. On startup the backend writes that
 setting from `bootstrap.networkEgress.enabled` (default `false`) only when none is stored yet;
 after that the toggle decides and the value is ignored. The chart no longer sets
@@ -142,7 +147,7 @@ the new server opens the existing data directory. Nothing is dumped or restored.
   the Bitnami volume holds (nothing, or the data kept from before the move to self-hosted) while the self-hosted volume
   is kept.
 
-**Langfuse Sessions search follows `langfuse-stack.enabled` (DUPLOAI-4514).** Earlier charts also
+**Langfuse Sessions search follows `langfuse-stack.enabled`.** Earlier charts also
 switched it on when `clickhouse.enabled`, `secrets.existingSecret` or
 `secrets.langfuseClickHouseConnectionString` was set, even with no Langfuse deployed, which made
 the Sessions page return 500. After upgrading:
@@ -153,7 +158,7 @@ the Sessions page return 500. After upgrading:
   own `secrets.existingSecret` is still passed to the backend but no longer turns search on. Nothing
   at render time can warn about that case, so check your Secret if you relied on it.
 
-**The official AWS CLI image for the Bedrock job is ignored (DUPLOAI-4786).** Since 0.2.25 the
+**The official AWS CLI image for the Bedrock job is ignored.** Since 0.2.25 the
 Bedrock subscription hook runs on the shell-less hardened AWS CLI, with a Debian 13 busybox copied in
 to run its script. That busybox cannot start in the official AWS CLI images, which are Amazon Linux,
 so an upgrade whose values still set `bedrockSubscription.image` to the old default `amazon/aws-cli:latest`
@@ -170,7 +175,7 @@ Flux-managed install check the values ConfigMap yourself. To remove the stale va
 
 - Values file: delete the `bedrockSubscription.image` block.
 - Flux-managed install: delete the `bedrockSubscription.image` block from the HelmRelease's values
-  ConfigMap. The helpdesk upgrader keeps that block on every run.
+  ConfigMap. An automated upgrade process that writes values back can restore the block, so remove it at the source.
 - Values Helm has stored: upgrade once with `--reset-then-reuse-values --set bedrockSubscription.image=null`
   (Helm 3.14 or later), which removes the stored key. Do not pass that `--set` without a reuse flag: it
   also removes the chart default, and the render fails on `bedrockSubscription.image.pullPolicy`.
@@ -178,6 +183,30 @@ Flux-managed install check the values ConfigMap yourself. To remove the stale va
 `--reuse-values` cannot upgrade a 0.2.24 release to 0.2.25 at all. It renders the new chart with the old
 chart's defaults, so every setting added in 0.2.25 is missing and the render fails before any hook runs.
 Use `--reset-then-reuse-values` or pass your values with `-f`.
+
+---
+
+## Argo CD and other GitOps tools
+
+Argo CD renders charts with `helm template` and applies the result itself. That works for this chart, with one
+exception: values the chart generates and keeps across upgrades with Helm's `lookup` function. A client-side render
+cannot read the cluster, so `lookup` returns nothing and every sync generates new random values.
+
+Values generated this way include the application Secret (`<release>-helpdesk-secrets`), the chart-managed shared
+Secret, the Langfuse secrets (`langfuse-secrets`, when `langfuse-stack.enabled=true`), the xterm and Qdrant secrets,
+and the ClickHouse admin password. To deploy through Argo CD:
+
+- Create the application Secret yourself and point `secrets.existingSecret` at it, instead of letting the chart
+  generate one. Likewise use `qdrant.auth.existingSecret` if you enable Qdrant.
+- If you enable Langfuse, pre-create `langfuse-secrets` with stable values before the first sync. Rotating its
+  `encryptionKey` makes stored Langfuse data permanently unreadable.
+- Set explicit passwords (for example `clickhouse.auth.password` and `mongodb.auth.rootPassword`) rather than relying
+  on generated ones.
+- Check the result after the first two syncs: if any chart-managed Secret changes between syncs, pin its values.
+- The MongoDB move from the Bitnami subchart to the self-hosted StatefulSet needs a cluster lookup. Move the data by
+  hand, as [Self-hosted MongoDB](#self-hosted-mongodb) describes.
+
+Flux's HelmRelease uses the Helm SDK, which runs `lookup` against the cluster, so none of this applies there.
 
 ---
 
@@ -580,7 +609,7 @@ kubectl get pods -n <NAMESPACE> -l app.kubernetes.io/instance=<RELEASE_NAME>
 kubectl get pvc -n <NAMESPACE> -l app.kubernetes.io/instance=<RELEASE_NAME>
 
 # Health check the backend
-kubectl exec -n <NAMESPACE> deploy/<RELEASE_NAME>-helm-helpdesk-backend -- \
+kubectl exec -n <NAMESPACE> deploy/<RELEASE_NAME>-helpdesk-backend -- \
   curl -sf http://localhost:60021/healthz
 
 # Tail backend logs
@@ -597,11 +626,15 @@ kubectl logs -n <NAMESPACE> \
 helm uninstall <RELEASE_NAME> --namespace <NAMESPACE>
 
 # Secrets are kept by default (helm.sh/resource-policy: keep). Delete manually if needed:
-kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
+kubectl delete secret <RELEASE_NAME>-helpdesk-secrets -n <NAMESPACE>
 ```
 
-> ⚠️ **Do not deploy this chart through ArgoCD, `helm template | kubectl apply`, or any
-> other render-then-apply / server-side-diffing pipeline when `langfuse-stack.enabled=true`.**
+Resource names are `<RELEASE_NAME>-helpdesk-<component>`. If the release name already contains `helpdesk`, the
+prefix is just `<RELEASE_NAME>-` (for example `deploy/helpdesk-backend` for a release named `helpdesk`).
+
+> ⚠️ **Do not deploy this chart through a render-then-apply pipeline (Argo CD, `helm template | kubectl apply`, or
+> similar) when `langfuse-stack.enabled=true`, unless you pre-create the secrets as described in
+> [Argo CD and other GitOps tools](#argo-cd-and-other-gitops-tools).**
 >
 > The chart generates the Langfuse secrets (`langfuse-secrets`: salt, encryption key, NextAuth
 > secret, datastore passwords, the agent's API key pair, the shared account password) at render
@@ -681,7 +714,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `backend.terminationGracePeriodSeconds` / `duploAgent.terminationGracePeriodSeconds` | `1800` / `7200` | Drain grace per component (the agent's matches its 2 h turn limit, `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT`) — consumed only when `gracefulDrain.enabled`. With the flag off, an agent value that is neither the chart default nor `fallbackGracePeriodSeconds` fails the render (see the upgrade note under [Deploy](#deploy)) |
 | `backend.preStopSleepSeconds` / `duploAgent.preStopSleepSeconds` | `30` | preStop endpoint-propagation sleep (only when `gracefulDrain.enabled`) |
 | `backend.podDisruptionBudget.enabled` / `duploAgent.podDisruptionBudget.enabled` | `false` / `true` | PDBs (`maxUnavailable: 1`): a node drain evicts one pod at a time. The agent's is on by default (a no-op at one replica); the backend's is opt-in |
-| `duploAgent.rbac.create` | `false` | Role + RoleBinding (`patch` on `pods/status` in the namespace — RBAC cannot be narrowed to the pod's own annotations, but the status subresource keeps annotations and discards spec changes, so the Role cannot swap another pod's image) so the agent can annotate its own pod with how busy it is (`controller.kubernetes.io/pod-deletion-cost`; `karpenter.sh/do-not-disrupt` while a turn runs): a scale-down removes idle pods first and Karpenter leaves pods mid-turn alone. Without it the agent logs one warning and still drains on SIGTERM. Off by default because Kubernetes lets an installer grant only what it holds itself: the ai-release upgrader's Role lacks `patch` on `pods/status`, so turning this on there fails the upgrade and rolls it back. Turn it on where the installer holds that permission. It needs the agent's own service account: the render fails if the binding would go to `default`. The SA token is projected into the agent container only (never the dind sidecar) and the agent hides it from tenant commands; note that the agent's documented break-glass `CCA_DISABLE_BWRAP=true` removes that hiding, so pair it with `rbac.create=false`. A busy pod is held for up to `terminationGracePeriodSeconds` on every removal and keeps `do-not-disrupt` on its node for as long as its work runs: set the Karpenter NodePool `terminationGracePeriod`, and expect EKS managed node group updates (15-minute drain limit) to need a longer window or `force` while agents are mid-turn |
+| `duploAgent.rbac.create` | `false` | Role + RoleBinding (`patch` on `pods/status` in the namespace — RBAC cannot be narrowed to the pod's own annotations, but the status subresource keeps annotations and discards spec changes, so the Role cannot swap another pod's image) so the agent can annotate its own pod with how busy it is (`controller.kubernetes.io/pod-deletion-cost`; `karpenter.sh/do-not-disrupt` while a turn runs): a scale-down removes idle pods first and Karpenter leaves pods mid-turn alone. Without it the agent logs one warning and still drains on SIGTERM. Off by default because Kubernetes lets an installer grant only what it holds itself: if the identity running `helm upgrade` lacks `patch` on `pods/status`, turning this on fails the upgrade and rolls it back. Turn it on where the installer holds that permission. It needs the agent's own service account: the render fails if the binding would go to `default`. The SA token is projected into the agent container only (never the dind sidecar) and the agent hides it from tenant commands; note that the agent's documented break-glass `CCA_DISABLE_BWRAP=true` removes that hiding, so pair it with `rbac.create=false`. A busy pod is held for up to `terminationGracePeriodSeconds` on every removal and keeps `do-not-disrupt` on its node for as long as its work runs: set the Karpenter NodePool `terminationGracePeriod`, and expect EKS managed node group updates (15-minute drain limit) to need a longer window or `force` while agents are mid-turn |
 | `backend.topologySpreadConstraints` / `duploAgent.topologySpreadConstraints` | `[]` | Optional pod spread (raw k8s syntax); recommended with gracefulDrain + `replicaCount >= 2` |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
 | `config.googleCloudProject` | `""` | GCP project ID for Vertex AI calls. Required when `config.cloudProvider=GCP` |
@@ -715,33 +748,33 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `langfuse-stack.langfuse.additionalEnv[].LANGFUSE_INIT_PROJECT_ID` | `default` | The project Langfuse seeds itself with on first start (it generates a cuid when unset). **Single source of truth** — the backend's `Langfuse__ClickHouse__ProjectId` is derived from this value, so the Sessions dashboard always queries the project Langfuse actually created. Change it and the backend follows automatically; the two cannot drift. A mismatch would not error, it would filter on a project holding no traces and render the dashboard empty |
 | `langfuse-stack.langfuse.nextauth.url` | `""` | Canonical Langfuse URL. **Must** equal `https://<langfuseProxy.hostname>` — a mismatch breaks the OAuth callback and causes a login loop (enforced at render time) |
 | `langfuseProxy.hostname` | `""` | Public hostname users reach Langfuse on, via the SSO proxy. Required when `langfuse-stack.enabled=true` |
-| `langfuseProxy.portalHost` | `""` (falls back to `config.authFrontendBaseUrl`) | The site that issues the user's login token. The proxy validates every token against `<portalHost>/admin/GetUserRoleInfo`, and also uses it as the default CSP `frame-ancestors` (who may embed Langfuse in an iframe). **Must be set explicitly on an INTEGRATED install that logs in through the DuploCloud portal** (`config.aiStudioIsMasterDisabled: false`): set it to the portal URL, e.g. `https://qa-aws.duplocloud.net`. Left empty there, the proxy checks the token against the Helpdesk URL, which did not issue it, and every Langfuse login fails with `403 No Permission to view this page`. Leave it empty for STANDALONE, or INTEGRATED with Helpdesk's own login URL (`aiStudioIsMasterDisabled: true`): the fallback is correct there. See [Langfuse login on an INTEGRATED install](#langfuse-login-on-an-integrated-install) |
+| `langfuseProxy.portalHost` | `""` (falls back to `config.authFrontendBaseUrl`) | The site that issues the user's login token. The proxy validates every token against `<portalHost>/admin/GetUserRoleInfo`, and also uses it as the default CSP `frame-ancestors` (who may embed Langfuse in an iframe). **Must be set explicitly on an INTEGRATED install that logs in through the DuploCloud portal** (`config.aiStudioIsMasterDisabled: false`): set it to the portal URL, e.g. `https://portal.example.com`. Left empty there, the proxy checks the token against the Helpdesk URL, which did not issue it, and every Langfuse login fails with `403 No Permission to view this page`. Leave it empty for STANDALONE, or INTEGRATED with Helpdesk's own login URL (`aiStudioIsMasterDisabled: true`): the fallback is correct there. See [Langfuse login on an INTEGRATED install](#langfuse-login-on-an-integrated-install) |
 | `langfuseProxy.exposePublicApi` | `false` | Expose Langfuse's `/api/public/*` (SDK ingestion **and** the key-authenticated read API) unauthenticated on the public hostname. Off by default: `duplo-agent` reaches langfuse-web's ClusterIP Service directly and needs nothing here. Enable only for a deliberate external integration |
 | `langfuseProxy.image.tag` | `duplo-ai-sso-helpdesk-bd129c34d932302d39f12745b02fe99f4cb94c41` | SSO proxy image tag. `v0.0.16` fails to embed Langfuse in an iframe (Google's OAuth challenge triggers `NS_ERROR_XFO_VIOLATION` when rendered in a frame) |
 | `langfuseProxy.loginRedirectUrl` | `""` | Where unauthenticated browsers are sent for a token, including the trailing return-address parameter. Defaults to `<portalHost or config.authFrontendBaseUrl>/app/external-url-auth?redirectUrl=`: the portal form-POSTs the token it already holds, so there is no Google round-trip. The proxy hostname must be allow-listed there as an AI setting labelled `sso-proxy` |
 | `langfuseProxy.workspaceId` | `""` | Set for a standalone Langfuse that belongs to one workspace: the portal then also checks that workspace's `sso-proxy` settings. Leave empty for the Langfuse bundled with the helpdesk (global settings only) |
 | `langfuseProxy.backendUrl` | `""` | Override the upstream Langfuse URL (defaults to the bundled `<release>-langfuse-stack-web:3000`) |
-| `langfuseProxy.sharedAccount.email` | `sso-shared@duplocloud.net` | Shared Langfuse account all authorised users are signed into. Langfuse cannot accept a proxy-asserted identity, so activity inside Langfuse is **not** attributable to individual users |
+| `langfuseProxy.sharedAccount.email` | `sso-shared@duplocloud.net` | Shared Langfuse account all authorised users are signed into. The default is a placeholder identity, not a mailbox. Langfuse cannot accept a proxy-asserted identity, so activity inside Langfuse is **not** attributable to individual users |
 | `teamsBackend.enabled` | `false` | Enable Microsoft Teams Backend deployment |
-| `teamsBackend.hostname` | `""` | Teams Backend hostname for ingress routing (e.g., `mx-teams.duplocloud.net`) |
+| `teamsBackend.hostname` | `""` | Teams Backend hostname for ingress routing (e.g., `teams.example.com`) |
 | `teamsBackend.image.tag` | `""` | Teams Backend container image tag |
-| `teamsBackend.env.teamsPublicBaseUrl` | `""` | Public base URL of the Teams bot (e.g., `https://mx-teams.duplocloud.net`) |
+| `teamsBackend.env.teamsPublicBaseUrl` | `""` | Public base URL of the Teams bot (e.g., `https://teams.example.com`) |
 | `teamsBackend.envFromSecret.create` | `false` | Create Secret for Teams bot credentials |
 | `teamsBackend.envFromSecret.data.MS_APP_ID` | `""` | Microsoft App ID from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
-| `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Tenant ID (customer's Entra tenant) |
+| `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Entra tenant ID |
 | `duploAgent.dind.enabled` | `true` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run`. Works with egress enforcement on, but the allowlist does not bound docker (see [Network egress allowlist](#network-egress-allowlist)) |
 | `duploAgent.dind.image.repository` | `quay.io/duplocloud/docker` | DinD daemon image repository (multi-arch, built from `docker.io/library/docker`) |
 | `duploAgent.dind.image.tag` | `29.9.3-dind-p1` | DinD daemon image tag |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
-| `bootstrap.networkEgress.enabled` | `false` | Initial value of the Global **Enforce network egress** toggle (DUPLOAI-5259; see [Network egress allowlist](#network-egress-allowlist)). The backend writes it (`Bootstrap__NetworkEgress__Enabled`) into its settings at startup only when no value is stored; after that the toggle on Admin → Agent Policies → Network Egress decides, both ways, on the next message — no redeploy — and this value is ignored. Must be an unquoted `true`/`false`: anything else fails the render, since the backend would refuse to start on it |
+| `bootstrap.networkEgress.enabled` | `false` | Initial value of the Global **Enforce network egress** toggle (see [Network egress allowlist](#network-egress-allowlist)). The backend writes it (`Bootstrap__NetworkEgress__Enabled`) into its settings at startup only when no value is stored; after that the toggle on Admin → Agent Policies → Network Egress decides, both ways, on the next message — no redeploy — and this value is ignored. Must be an unquoted `true`/`false`: anything else fails the render, since the backend would refuse to start on it |
 | `duploAgent.networkEgress.allowedDomains` | `[]` | Extra hosts to allow, on top of the floor and the ticket's derived hosts. A domain covers its subdomains; CIDR ranges are not supported |
 | `duploAgent.networkEgress.deniedDomains` | `[]` | Hosts to deny outright. Denials win over allows |
 | `duploAgent.networkEgress.allowDefaults` | `false` | Break-glass: add the agent's popular-domain suggestions (cloud control planes, source forges, package indexes) to every ticket. Leave off and add what a deployment needs through the settings page's "Add Popular Domains" or `allowedDomains` |
 | `duploAgent.networkEgress.deriveHosts` | `true` | Also allow hosts a ticket's own configuration binds it to (cluster API endpoint, MCP server URLs, the callback host) |
 | `collector.enabled` | `false` | Enable analytics collector deployment + bootstrap ConfigMap |
-| `collector.controlPlaneUrl` | `https://controlplane.prod-apps.duplocloud.net/` | Control plane base URL used by collector. Also rendered, without trailing slash, as the backend's `DuploCloud__Authority` |
+| `collector.controlPlaneUrl` | `https://controlplane.prod-apps.duplocloud.net/` | DuploCloud control plane base URL used by the collector (the default is DuploCloud's hosted control plane). Also rendered, without trailing slash, as the backend's `DuploCloud__Authority` |
 | `collector.auth.enabled` | `false` | Render the bootstrap `collector.auth` block from `collector.auth.credentials`. Off by default: no block is rendered and the collector sends one cloud credential, as before. Needed once the control plane stops accepting cloud-only exchanges |
 | `collector.auth.credentials` | `[]` | List of credentials in the bootstrap config format, rendered as written (for example `type: license` with `token: "{{env.COLLECTOR_LICENSE_TOKEN}}"` or `tokenFile: /path`, and `type: cloud` with `mode: auto`). Required, non-empty, when `collector.auth.enabled`. The chart does not supply the token: mount it from a Secret with `collector.extraVolumes` and `collector.extraVolumeMounts` and set `tokenFile`. If you use an env placeholder instead, set the variable in `collector.extraEnv` with `valueFrom.secretKeyRef`, never a plain `value` |
 | `collector.extraVolumes` / `collector.extraVolumeMounts` | `[]` | Extra volumes and mounts for the collector container, for example a license token file from a Secret |
@@ -821,8 +854,8 @@ Langfuse SSO proxy has to be told which site issued the token, so set `langfuseP
 
 ```yaml
 langfuseProxy:
-  hostname: langfuse-helpdesk.qa-apps.duplocloud.net
-  portalHost: https://qa-aws.duplocloud.net   # the DuploCloud portal that issues the login token
+  hostname: langfuse.example.com
+  portalHost: https://portal.example.com   # the DuploCloud portal that issues the login token
 ```
 
 The proxy calls `<portalHost>/admin/GetUserRoleInfo` with the user's token to check their role; by default only
@@ -838,14 +871,14 @@ Leave `portalHost` empty on STANDALONE, and on INTEGRATED installs that keep Hel
 |---|---|---|
 | STANDALONE | `true` | leave empty |
 | INTEGRATED, Helpdesk's own login URL | `true` | leave empty |
-| INTEGRATED, login through the DuploCloud portal | `false` | **the portal URL**, e.g. `https://qa-aws.duplocloud.net` |
+| INTEGRATED, login through the DuploCloud portal | `false` | **the portal URL**, e.g. `https://portal.example.com` |
 
 ### Running docker commands from the agent
 
 The agent pod can run a Docker-in-Docker sidecar (`duploAgent.dind.enabled=true`). It is on by
 default. When it is on, dockerd listens on a unix socket in an `emptyDir` shared with the agent
 container, and the chart injects `DOCKER_HOST=unix:///var/run/dind/docker.sock` and `CCA_ENABLE_DOCKER=true` into the agent
-container, and the agent can run `docker run <image> …` for customer third-party tooling without
+container, and the agent can run `docker run <image> …` for third-party tooling without
 installing it in the main image.
 
 Requirements and caveats:
@@ -1001,7 +1034,7 @@ A release that runs the Bitnami sub-chart moves on the `helm upgrade` that sets 
    root user, restores the dump (excluding `admin`, `config` and `local`) and only then lets mongod serve, so the
    backend never connects to an empty database. The dump is renamed `*.restored-<time>.gz` afterwards.
 3. The root password carries over from the Bitnami Secret, and `<release>-mongodb` keeps the `mongodb-root-password`
-   key, which the ai-release upgrader reads before every run. A `<release>-mongodb` Service points at the self-hosted
+   key, which tooling that manages the release may read. A `<release>-mongodb` Service points at the self-hosted
    pod too, so a connection string kept in `secrets.existingSecret` still resolves.
 4. The Bitnami data volume stays (`mongodb.persistence.resourcePolicy: keep`), so a rollback is the reverse flip.
    Delete it by hand once the new server is verified.
@@ -1033,7 +1066,7 @@ What to plan for around the move:
   upgrading a large database, and watch the init container's restarts.
 - **arm64-only nodes.** The hardened image is amd64 only. On a cluster with no amd64 nodes the StatefulSet and the dump
   Job stay Pending, and the upgrade fails on Helm's timeout. Set `mongodb.selfHosted.hardened: false` first.
-- **ArgoCD and other client-side renders.** The move needs a cluster lookup, which a client-side render does not do, so
+- **Argo CD and other client-side renders.** The move needs a cluster lookup, which a client-side render does not do, so
   the self-hosted server starts empty next to the kept Bitnami volume. Move the data by hand instead, as the paragraph
   on client-side renders below describes.
 - **The backup volume.** The dump Job mounts the backup PVC, which is ReadWriteOnce by default
@@ -1080,7 +1113,7 @@ when `/data/db` is empty. Rotate by running `db.changeUserPassword()` on the
 server first, then `helm upgrade` with the new value.
 
 
-## Agent API Authentication (DUPLOAI-2419)
+## Agent API Authentication
 
 The agent runs a shell with live tenant credentials and previously had no app-level
 auth — only network scoping. A shared-secret bearer gate closes that: the agent's
@@ -1112,15 +1145,9 @@ reports success.
 | `duploAgent.image.tag` | `dev-0.1.2-eefc34d` | Reads `CCA_API_AUTH_TOKEN`, enforces the bearer header (`ApiAuthMiddleware`), and logs each inbound bearer by fingerprint |
 | `backend.image.tag` | `dev-1.0.6-7bbdf88e` | Reads `Agent__ApiAuthToken`, sends the header on outbound agent calls |
 
-The agent minimum is the image built from `claude-code-generic-ai-agent` PR #126
-(merge commit `eefc34d`); this chart's default `duploAgent.image.tag` is at or above it.
-
-The backend minimum carries `duplo-ai-helpdesk` PR #380 (merge commit `7d117863`), and is
-this chart's default `backend.image.tag`. Note that #380's own CI run failed before the
-image jobs, so no image is tagged with that merge commit — `dev-1.0.6-7bbdf88e` is the
-first published `dev` build that contains it. Note also that these images come from
-`quay.io/duplocloud/backend`; the older `quay.io/duplocloud/duplo-ai-helpdesk` repository
-stopped receiving `dev` builds and has nothing carrying #380.
+This chart's default `duploAgent.image.tag` and `backend.image.tag` are at or above these minimums. The backend
+images come from `quay.io/duplocloud/backend`; the older `quay.io/duplocloud/duplo-ai-helpdesk` repository is no
+longer published to.
 
 Confirm both before flipping `enforce`. `enforce: true` on an agent image without
 `ApiAuthMiddleware` gives you no protection and no error. On a backend image below the
@@ -1138,7 +1165,7 @@ present, so the stages are:
 
    Do **not** verify this step with a plain request. The agent does not enforce yet, so
    *any* request returns `200` — including the failure case where the backend image
-   predates PR #380 and sends no header at all. A `200` here proves nothing, and the
+   predates the minimum above and sends no header at all. A `200` here proves nothing, and the
    next step would then 401 every call. Verify the header is actually flowing:
 
    ```bash
@@ -1237,7 +1264,7 @@ provisioning Job.
 > ```
 >
 > If you set one, repeat every `global.nodeSelector` pair in it. Values files that carry every
-> chart value (written back by the upgrader, for example) have `nodeSelector: {}` on every
+> chart value (written back by an automated upgrade, for example) have `nodeSelector: {}` on every
 > component; delete those so they inherit.
 
 **The render fails instead of mis-placing a pod.** When the release is pinned (`global.nodeSelector`
@@ -1323,3 +1350,12 @@ mongodbBackup:
   nodeSelector:
     kubernetes.io/arch: amd64
 ```
+
+---
+
+## Support and security
+
+- Questions and bugs: open a GitHub issue.
+- Security vulnerabilities: do not open a public issue. See [SECURITY.md](SECURITY.md).
+- Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md).
+- Third-party charts bundled with this chart: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

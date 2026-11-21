@@ -119,7 +119,7 @@ assert_images "image=null falls back to the pinned sub-chart image" "$MONGODB_IM
 render subchart-backup charts/mongodb/templates/backup/cronjob.yaml "${BITNAMI[@]}" --set mongodb.backup.enabled=true
 assert_images "the sub-chart's own mongodump CronJob runs the pinned image" "$MONGODB_IMAGE_PINNED" subchart-backup
 
-# mongodb.selfHosted (added later, PR #28) gives the backup container its own provider
+# mongodb.selfHosted (added later) gives the backup container its own provider
 # default. mongodbBackup.image must still win there, and `image: null` must fall back to
 # THAT provider's image rather than to mongodb.image — otherwise enabling selfHosted
 # would silently re-pin the backup to whatever the Bitnami coords happen to be.
@@ -768,7 +768,7 @@ assert_contains "Bedrock job keeps the completion message" 'echo "Bedrock subscr
 
 # Charts before 0.2.25 defaulted bedrockSubscription.image to amazon/aws-cli:latest, and a release whose stored values
 # carry every old default still pins it. That image is Amazon Linux, where the copied Debian 13 busybox cannot load its
-# libc, so the hook failed every upgrade (DUPLOAI-4786). The chart now ignores an Amazon Linux AWS CLI image.
+# libc, so the hook failed every upgrade. The chart now ignores an Amazon Linux AWS CLI image.
 render bedrock-legacy "$BEDROCK_JOB" \
   --set bedrockSubscription.image.repository=amazon/aws-cli --set bedrockSubscription.image.tag=latest
 assert_images "a leftover amazon/aws-cli:latest runs on the hardened AWS CLI instead" \
@@ -965,7 +965,7 @@ render dind-no-persistence "$AGENT_DEPLOYMENT" "${DIND_EGRESS[@]}" --set duploAg
 assert_count "dind: the agent mounts the socket even without persistence" "mountPath: /var/run/dind" 2 dind-no-persistence
 
 render agent-default "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true
-# One switch (DUPLOAI-5259): the Global toggle, seeded by the backend. The agent's own env is a
+# One switch: the Global toggle, seeded by the backend. The agent's own env is a
 # local-testing fallback the chart never sets.
 assert_lacks "egress: the chart does not set the agent's local fallback" agent-default 'CCA_SANDBOX_NETWORK'
 assert_contains "dind: on by default, on the socket" "exec dockerd --host=unix:///var/run/dind/docker.sock" agent-default
@@ -1094,7 +1094,7 @@ helm template "$long_release" "$CHART_DIR" "${BASE_ARGS[@]}" "${DHI[@]}" --show-
 assert_contains "a 43-character release name keeps the self-hosted StatefulSet name to 52 characters" \
   "  name: a-release-name-of-thirty-three-ch-mongodb-selfhosted" mongo-long-release
 echo
-echo "tenant nodeSelector inheritance (DUPLOAI-4477)"
+echo "tenant nodeSelector inheritance"
 
 # Sub-charts cannot read the parent's top-level nodeSelector, only global. global.nodeSelector
 # must reach every workload -- the sub-charts (ClickHouse, MongoDB, Langfuse web/worker and its
@@ -1283,7 +1283,7 @@ render_all null-global --set global.nodeSelector=null
 pass "a null global.nodeSelector renders"
 
 echo
-echo "Langfuse session search gate (DUPLOAI-4514)"
+echo "Langfuse session search gate"
 
 # Only Langfuse creates the traces/observations tables session search reads. With the bundled
 # ClickHouse on for Audit Trail but no Langfuse, the backend used to get Enabled=true plus a
@@ -1335,7 +1335,7 @@ fi
 render lf-removed-empty templates/configmap.yaml --set-string secrets.langfuseClickHouseConnectionString=
 pass "an empty secrets.langfuseClickHouseConnectionString still renders"
 
-# ---- Pairing audience, deny list and authority (DUPLOAI-4018) ----
+# ---- Pairing audience, deny list and authority ----
 # lookup returns nothing under `helm template`, so the generated random part is never asserted:
 # only its shape (prefix, namespace, 32 chars) is.
 echo
@@ -1405,7 +1405,7 @@ helm template test "$CHART_DIR" "${BASE_ARGS[@]}" --show-only templates/chart-ma
 assert_match "secrets.existingSecret still generates the audience in the chart-managed shared Secret" \
   '^duplo-helpdesk-pairing:[a-z0-9-]+:[A-Za-z0-9]{32}$' "$(secret_audience aud-existing)"
 
-# The key must not be required in (or rendered into) the operator's own Secret any more (DUPLOAI-4760).
+# The key must not be required in (or rendered into) the operator's own Secret any more.
 if helm template test "$CHART_DIR" "${BASE_ARGS[@]}" >/dev/null 2>&1; then
   pass "existingSecret without a DuploCloud__PairingAudience key renders"
 else

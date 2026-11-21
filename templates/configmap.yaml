@@ -33,7 +33,7 @@ data:
   {{- /* Gated on langfuse-stack.enabled alone: only Langfuse itself creates the traces/observations
          tables session search reads. clickhouse.enabled (needed by Audit Trail too) or a set
          existingSecret says nothing about whether those tables exist -- with ClickHouse up but no
-         Langfuse, the query hit UNKNOWN_TABLE and the page returned 500 (DUPLOAI-4514). */}}
+         Langfuse, the query hit UNKNOWN_TABLE and the page returned 500. */}}
   Langfuse__ClickHouse__Enabled: {{ (index .Values "langfuse-stack").enabled | quote }}
   {{- /* Derived from LANGFUSE_INIT_PROJECT_ID so the backend cannot drift from the project Langfuse
          actually seeds -- a mismatch renders the dashboard empty rather than erroring. Omitted when

@@ -101,7 +101,7 @@ spec:
                    The agentCallback goes somewhere else: once apiAuth.enforce hands the agent
                    the secret, it goes straight to this release's backend Service, and to
                    AGENT_CALLBACK_BASE_URL until then (the agent half picks this host only when
-                   it holds the secret — claude-code-generic-ai-agent#126). So before enforce is
+                   it holds the secret). So before enforce is
                    on, do not look for the callback at the backend Service; it is not there yet.
                    Through the portal the request meets the frontdoor's auth adapter,
                    which trades any bearer that is not a JWT at OAuth and 401s when OAuth does not
@@ -157,7 +157,7 @@ spec:
                 fieldRef:
                   fieldPath: metadata.namespace
             {{- if .Values.gracefulDrain.enabled }}
-            # Drain-budget arithmetic (DUPLOAI-225): bound uvicorn's graceful shutdown to
+            # Drain-budget arithmetic: bound uvicorn's graceful shutdown to
             # (terminationGracePeriodSeconds - preStopSleepSeconds - 30s margin) so chart
             # value changes can't silently exceed the pod's real drain budget.
             - name: CCA_GRACEFUL_SHUTDOWN_TIMEOUT
@@ -231,7 +231,7 @@ spec:
             {{- with .Values.duploAgent.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-            {{- /* Egress control is opt-in (DUPLOAI-5259) and its one switch is the admin's Global
+            {{- /* Egress control is opt-in and its one switch is the admin's Global
                    toggle on Agent Policies → Network Egress, which the backend seeds from
                    bootstrap.networkEgress.enabled and sends on every message; the agent follows it
                    both ways on the next message, no restart. CCA_SANDBOX_NETWORK is the agent's

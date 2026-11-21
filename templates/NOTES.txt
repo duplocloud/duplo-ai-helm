@@ -85,8 +85,8 @@ runs on a Debian 13 busybox shell that cannot start in that image, so the chart 
 your values to clear this warning; the README's upgrade notes show how for values Helm has stored.
 {{- end }}
 {{- end }}
-{{- /* Egress can be switched on from Agent Policies → Network Egress whatever this chart says
-       (DUPLOAI-5259), so the docker caveat applies whenever dind is on. */}}
+{{- /* Egress can be switched on from Agent Policies → Network Egress whatever this chart says,
+      so the docker caveat applies whenever dind is on. */}}
 {{- if and .Values.duploAgent.enabled .Values.duploAgent.dind.enabled }}
 
 NOTE: duploAgent.dind is on. If network egress control is turned on (here, or from

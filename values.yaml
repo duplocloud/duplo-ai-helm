@@ -811,7 +811,7 @@ duploAgent:
     # Role + RoleBinding so the agent can annotate its own pod with how busy it is
     # (controller.kubernetes.io/pod-deletion-cost, karpenter.sh/do-not-disrupt). See templates/duplo-agent/rbac.yaml.
     # Off by default: an installer may only grant what it holds, and one without patch on pods/status
-    # (the ai-release upgrader's Role) fails the upgrade and rolls back. The drain protects in-flight
+    # (for example the DuploCloud upgrader's Role) fails the upgrade and rolls back. The drain protects in-flight
     # work without it; only the scale-down and Karpenter hints are lost.
     create: false
   podAnnotations: {}

@@ -33,7 +33,7 @@ and ignore that string without an error. */}}
 {{- end }}
 
 {{- /* The backend seeds the Global network-egress toggle from this at first startup and refuses to
-start on a value that is not a bool (DUPLOAI-5259), so a quoted "true" or a --set-string fails
+start on a value that is not a bool, so a quoted "true" or a --set-string fails
 here, at render time, with a message naming the value. */}}
 {{- $egressSeed := dig "networkEgress" "enabled" false (.Values.bootstrap | default dict) }}
 {{- if not (kindIs "bool" $egressSeed) }}

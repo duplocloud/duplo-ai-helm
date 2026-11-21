@@ -29,6 +29,10 @@
 /docs/
 /scripts/
 
+# Repository-only community files. THIRD_PARTY_NOTICES.md stays packaged with the bundled charts it describes.
+/CONTRIBUTING.md
+/SECURITY.md
+
 # README.md stays packaged so `helm show readme` and the registry's chart page keep working, and docs/ above is the bulk
 # of the Markdown anyway. A negated rule (!README.md) is not an option - helm treats '!' as "ignore everything that does
 # not match", which drops Chart.yaml and fails the package with "Chart.yaml file is missing".
