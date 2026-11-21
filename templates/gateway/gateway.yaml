@@ -3,7 +3,8 @@
   Build the annotation map by merging in order:
     1. user-supplied gateway.annotations
     2. tls.certMap  → networking.gke.io/certmap
-    3. tls.sslPolicy → networking.gke.io/ssl-policy
+  tls.sslPolicy is applied by the GCPGatewayPolicy in gateway-policy.yaml; GKE
+  ignores an ssl-policy annotation on a Gateway.
 */ -}}
 {{- $annotations := dict }}
 {{- range $k, $v := .Values.gateway.annotations }}
@@ -11,9 +12,6 @@
 {{- end }}
 {{- if .Values.gateway.tls.certMap }}
 {{- $_ := set $annotations "networking.gke.io/certmap" .Values.gateway.tls.certMap }}
-{{- end }}
-{{- if .Values.gateway.tls.sslPolicy }}
-{{- $_ := set $annotations "networking.gke.io/ssl-policy" .Values.gateway.tls.sslPolicy }}
 {{- end }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
@@ -45,24 +43,29 @@ spec:
       allowedRoutes:
         namespaces:
           from: Same
-    # TLS mode determined by which option is set:
-    #   certMap:       annotation only, no tls block (GCP Certificate Manager)
-    #   preSharedCerts: tls.options with networking.gke.io/pre-shared-certs
-    #   secretName:    tls.certificateRefs (Kubernetes TLS Secret)
+    # TLS mode determined by which option is set (first one set wins):
+    #   certMap:          annotation only, no tls block (Certificate Manager map, global classes)
+    #   certManagerCerts: tls.options with networking.gke.io/cert-manager-certs
+    #                     (regional Certificate Manager certificates, regional/internal classes)
+    #   preSharedCerts:   tls.options with networking.gke.io/pre-shared-certs
+    #   secretName:       tls.certificateRefs (Kubernetes TLS Secret)
     - name: https
       port: 443
       protocol: HTTPS
       {{- if not .Values.gateway.tls.certMap }}
       tls:
         mode: Terminate
-        {{- if .Values.gateway.tls.preSharedCerts }}
+        {{- if .Values.gateway.tls.certManagerCerts }}
+        options:
+          networking.gke.io/cert-manager-certs: {{ .Values.gateway.tls.certManagerCerts | quote }}
+        {{- else if .Values.gateway.tls.preSharedCerts }}
         options:
           networking.gke.io/pre-shared-certs: {{ .Values.gateway.tls.preSharedCerts | quote }}
         {{- else }}
         certificateRefs:
           - group: ""
             kind: Secret
-            name: {{ required "gateway.tls.secretName is required when neither gateway.tls.certMap nor gateway.tls.preSharedCerts is set." .Values.gateway.tls.secretName | quote }}
+            name: {{ required "gateway.tls.secretName is required when gateway.tls.certMap, gateway.tls.certManagerCerts and gateway.tls.preSharedCerts are all unset." .Values.gateway.tls.secretName | quote }}
         {{- end }}
       {{- end }}
       allowedRoutes:

@@ -1,4 +1,6 @@
 {{- if .Values.collector.enabled }}
+{{- include "duplo-ai-helpdesk.collector.validateRbac" . -}}
+{{- include "duplo-ai-helpdesk.collector.validateKubernetesSources" . -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -18,7 +20,7 @@ data:
       {{- end }}
     products:
       - product: {{ .Values.collector.product.name | quote }}
-        instance: {{ .Values.collector.product.instance | quote }}
+        instance: {{ "{{env.COLLECTOR_PRODUCT_INSTANCE}}" | quote }}
         baseUrl: {{ "{{env.HELPDESK_BASE_URL}}" | quote }}
         auth:
           mode: {{ .Values.collector.product.auth.mode | quote }}
@@ -27,10 +29,15 @@ data:
           {{- range .Values.collector.product.features }}
           - {{ . | quote }}
           {{- end }}
+        {{- if .Values.collector.product.sources.enabled }}
+        sources:
+          {{- toYaml .Values.collector.product.sources.definitions | nindent 10 }}
+        {{- else }}
         hints:
           storage:
             mode: mongo
             params:
               database: {{ "{{env.HELPDESK_TARGET_MONGO_DATABASE}}" | quote }}
               connectionString: {{ "{{env.HELPDESK_MONGO_CONNECTION_STRING}}" | quote }}
+        {{- end }}
 {{- end }}

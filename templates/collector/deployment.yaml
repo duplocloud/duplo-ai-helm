@@ -1,4 +1,5 @@
 {{- if .Values.collector.enabled }}
+{{- $licenseDir := "/var/run/secrets/duplo/license" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,6 +18,7 @@ spec:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        checksum/chart-managed-shared-secrets: {{ include (print $.Template.BasePath "/chart-managed-shared-secrets.yaml") . | sha256sum }}
         checksum/collector-bootstrap: {{ include (print $.Template.BasePath "/collector/configmap.yaml") . | sha256sum }}
         {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
         {{- with .Values.collector.podAnnotations }}
@@ -40,30 +42,38 @@ spec:
             items:
               - key: bootstrap.yaml
                 path: bootstrap.yaml
+        {{- /* Only the license key of the Secret the backend reads, as a directory (never a subPath: the kubelet does
+               not refresh those) so a token the upgrader writes later, or rotates, reaches the collector without a
+               restart. Optional: a Secret without the key still starts the pod, and the collector then refuses to
+               start until the key appears (a tokenFile it cannot read fails bootstrap). */}}
+        - name: license
+          secret:
+            secretName: {{ include "duplo-ai-helpdesk.secretName" . }}
+            optional: true
+            items:
+              - key: Licensing__Token
+                path: Licensing__Token
         {{- with .Values.collector.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+      {{- if and .Values.collector.initContainer.enabled (include "duplo-ai-helpdesk.mongoInCluster" .) }}
       initContainers:
-        {{- if .Values.collector.initContainer.enabled }}
         - name: wait-for-mongodb
-          image: "{{ .Values.collector.initContainer.image.repository }}:{{ .Values.collector.initContainer.image.tag }}"
-          imagePullPolicy: {{ .Values.collector.initContainer.image.pullPolicy }}
-          env:
-            - name: HELPDESK_MONGO_CONNECTION_STRING
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "duplo-ai-helpdesk.secretName" . }}
-                  key: MongoDB__ConnectionString
+          image: {{ include "duplo-ai-helpdesk.imageRef" .Values.busyboxImage | quote }}
+          imagePullPolicy: {{ .Values.busyboxImage.pullPolicy }}
+          securityContext:
+            {{- include "duplo-ai-helpdesk.helperSecurityContext" . | nindent 12 }}
+          # busybox's nc has no -z; -e runs `true` once connected, so the exit code is the connect result. An external
+          # MongoDB gets no wait: the driver retries and Kubernetes restarts the pod.
           command:
             - sh
             - -c
             - |
-              set -e
               attempt=1
               max_attempts={{ .Values.collector.initContainer.maxAttempts }}
               while [ $attempt -le $max_attempts ]; do
                 echo "Checking MongoDB readiness (attempt $attempt/$max_attempts)..."
-                if mongosh "$HELPDESK_MONGO_CONNECTION_STRING" --eval "db.adminCommand('ping')" --quiet 2>/dev/null; then
+                if nc -w 5 {{ include "duplo-ai-helpdesk.mongoServiceHost" . }} 27017 -e true; then
                   echo "MongoDB is ready!"
                   exit 0
                 fi
@@ -76,7 +86,7 @@ spec:
               exit 1
           resources:
             {{- toYaml .Values.collector.initContainer.resources | nindent 12 }}
-        {{- end }}
+      {{- end }}
       containers:
         - name: collector
           securityContext:
@@ -102,8 +112,19 @@ spec:
             - name: HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "duplo-ai-helpdesk.secretName" . }}
+                  name: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
                   key: DuploCloud__PairingAudience
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: COLLECTOR_PRODUCT_INSTANCE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
+                  key: DuploCloud__CollectorInstance
+            - name: COLLECTOR_LICENSE_TOKEN_FILE
+              value: {{ printf "%s/Licensing__Token" $licenseDir | quote }}
             - name: COLLECTOR_BOOTSTRAP_CONFIG_PATH
               value: /mnt/bootstrap-config/bootstrap.yaml
             - name: DOCKER_IMAGE
@@ -117,6 +138,9 @@ spec:
             - name: bootstrap-config
               readOnly: true
               mountPath: /mnt/bootstrap-config/
+            - name: license
+              readOnly: true
+              mountPath: {{ $licenseDir }}
             {{- with .Values.collector.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

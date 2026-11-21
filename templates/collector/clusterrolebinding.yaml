@@ -1,0 +1,17 @@
+{{- if and .Values.collector.enabled .Values.collector.rbac.cluster.enabled .Values.collector.rbac.cluster.rules }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-collector-{{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: analytics-collector
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-collector-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "duplo-ai-helpdesk.collector.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

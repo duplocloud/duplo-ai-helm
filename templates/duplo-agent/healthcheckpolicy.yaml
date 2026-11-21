@@ -12,7 +12,7 @@ spec:
     config:
       type: HTTP
       httpHealthCheck:
-        port: {{ .Values.duploAgent.service.port }}
+        port: {{ .Values.duploAgent.service.targetPort }}
         requestPath: /health
     checkIntervalSec: 10
     timeoutSec: 5

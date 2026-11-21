@@ -1,0 +1,86 @@
+{{- if include "duplo-ai-helpdesk.upgraderBootstrap.enabled" . }}
+{{- $vals := include "duplo-ai-helpdesk.upgraderBootstrap.values" . | fromJson }}
+{{- /* get and default, not dig, since dig fails on a null map and upgrader.bootstrap.values can null one. */}}
+{{- $rbac := get $vals "rbac" | default dict }}
+{{- $exts := get $rbac "namespaceScopeExtensions" | default dict }}
+{{- $manage := include "duplo-ai-helpdesk.upgraderBootstrap.manageVerbs" . }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "duplo-ai-helpdesk.upgraderBootstrap.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: upgrader-bootstrap
+  annotations:
+    "helm.sh/hook": {{ include "duplo-ai-helpdesk.upgraderBootstrap.hook" . }}
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+{{- /* Kubernetes refuses to create a Role, or bind one, carrying a verb its creator lacks, so this holds every rule of
+       the upgrader's namespaced Role as the hook's values render it, extraRules included. Helm's release storage is
+       the secrets grant. The gateway, monitoring and flux rules render only where the cluster serves the group, as in
+       the upgrader's Role, so an installing identity on a cluster without those CRDs can still create this one. */}}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps", "persistentvolumeclaims", "secrets", "serviceaccounts", "services"]
+    verbs: {{ $manage }}
+  - apiGroups: [""]
+    resources: ["events", "pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: {{ $manage }}
+  - apiGroups: ["batch"]
+    resources: ["cronjobs", "jobs"]
+    verbs: {{ $manage }}
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: {{ $manage }}
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies"]
+    verbs: {{ $manage }}
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: {{ $manage }}
+  {{- if include "duplo-ai-helpdesk.upgraderBootstrap.servesGroup" (dict "root" . "group" "gateway.networking.k8s.io") }}
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["gateways", "httproutes"]
+    verbs: {{ $manage }}
+  {{- end }}
+  {{- if include "duplo-ai-helpdesk.upgraderBootstrap.servesGroup" (dict "root" . "group" "monitoring.coreos.com") }}
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: ["prometheusrules", "servicemonitors"]
+    verbs: {{ $manage }}
+  {{- end }}
+  {{- if include "duplo-ai-helpdesk.upgraderBootstrap.servesGroup" (dict "root" . "group" "helm.toolkit.fluxcd.io") }}
+  - apiGroups: ["helm.toolkit.fluxcd.io"]
+    resources: ["helmreleases"]
+    verbs: ["get", "list", "watch"]
+  {{- end }}
+  {{- /* Namespace-wide, since create cannot be limited by name and the upgrader's Role is created here. */}}
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: {{ $manage }}
+  {{- if $exts.serviceAccountToken }}
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    verbs: ["create"]
+  {{- end }}
+  {{- if $exts.gkeHealthCheckPolicy }}
+  - apiGroups: ["networking.gke.io"]
+    resources: ["healthcheckpolicies"]
+    verbs: {{ $manage }}
+  {{- end }}
+  {{- with get $rbac "extraRules" }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+{{- end }}

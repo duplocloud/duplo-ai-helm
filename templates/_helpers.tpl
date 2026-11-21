@@ -104,7 +104,7 @@ templates/mongodb/*.yaml is emitted before templates/validate.yaml — a raw
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.validate" -}}
 {{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled -}}
-{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the multi-arch StatefulSet (Graviton/arm64)." -}}
+{{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. The self-hosted StatefulSet is the default (mongodb.selfHosted.enabled=true); to stay on the Bitnami sub-chart, set mongodb.enabled=true and mongodb.selfHosted.enabled=false." -}}
 {{- end -}}
 {{- end }}
 
@@ -121,10 +121,197 @@ both the MongoDB Service and the root-password Secret it creates.
 Fully-qualified name of the self-hosted MongoDB StatefulSet, Service, and Secret.
 Deliberately distinct from the Bitnami sub-chart's name so the two providers can
 co-exist side by side during a mongodump/mongorestore migration and never collide
-on PVC, Service, StatefulSet, or Deployment names.
+on PVC, Service, StatefulSet, or Deployment names. At most 52 characters, as installer.name is: the StatefulSet
+controller labels each pod with the name plus an 11-character revision hash, and a label value stops at 63.
 */}}
 {{- define "duplo-ai-helpdesk.mongodb.selfHostedFullname" -}}
-{{- printf "%s-mongodb-selfhosted" .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- printf "%s-mongodb-selfhosted" (.Release.Name | trunc 33 | trimSuffix "-") }}
+{{- end }}
+
+{{/*
+The MongoDB root password, raw (mongoConnectionString URL-encodes it). For the self-hosted provider:
+mongodb.auth.rootPassword when set; otherwise the password the release already uses,
+read from the Bitnami Secret (mongodb.auth.existingSecret, else <release>-mongodb, key mongodb-root-password) or from
+the self-hosted Secret; otherwise a new random one. The result is written back to mongodb.auth.rootPassword, so the
+Secrets and the backend's connection string read the same value in one render. A Bitnami release that moves to the
+self-hosted provider keeps its password, so the restored data, the root user and the backend all agree.
+With secrets.existingSecret the backend's connection string comes from that Secret instead, so a generated password
+would never match it: when the render can see that Secret and finds no password, it fails. helm template and lint
+see no cluster, so they still render a generated one.
+The Bitnami sub-chart reads mongodb.auth.existingSecret itself and ignores rootPassword, so for that provider the
+Secret wins over rootPassword, and no password is ever generated: the sub-chart would not know it, so finding none fails the render. When the render
+cannot read the Secret (helm template, client-side --dry-run, Argo CD) rootPassword is used if set, else it fails.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.rootPassword" -}}
+{{- $auth := .Values.mongodb.auth -}}
+{{- $bitnamiProvider := .Values.mongodb.enabled -}}
+{{- if or (not $auth.rootPassword) (and $bitnamiProvider $auth.existingSecret) -}}
+{{- $bitnami := $auth.existingSecret | default (include "duplo-ai-helpdesk.mongodb.fullname" .) -}}
+{{- $pw := (lookup "v1" "Secret" .Release.Namespace $bitnami) | dig "data" "mongodb-root-password" "" | b64dec -}}
+{{- if and (not $pw) $bitnamiProvider $auth.existingSecret (not $auth.rootPassword) -}}
+{{- fail (printf "mongodb.auth.existingSecret: Secret %q in namespace %q was not found or has no \"mongodb-root-password\" key. Create it before installing; the chart reads it with lookup, so helm template, client-side --dry-run and Argo CD cannot render it: use --dry-run=server, or also set mongodb.auth.rootPassword to the same password." $auth.existingSecret .Release.Namespace) -}}
+{{- end -}}
+{{- $pw = $pw | default $auth.rootPassword -}}
+{{- if and (not $pw) (not $bitnamiProvider) -}}
+{{- $pw = (lookup "v1" "Secret" .Release.Namespace (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .)) | dig "data" "MONGO_INITDB_ROOT_PASSWORD" "" | b64dec -}}
+{{- end -}}
+{{- if and (not $pw) (not $bitnamiProvider) .Values.secrets.existingSecret (lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret) -}}
+{{- fail (printf "secrets.existingSecret (%s) holds the backend's MongoDB__ConnectionString, and no MongoDB root password was found for the self-hosted server to match it. If that connection string names an external MongoDB, set mongodb.selfHosted.enabled=false. If it names the in-cluster server, set mongodb.auth.rootPassword to the password in it." .Values.secrets.existingSecret) -}}
+{{- end -}}
+{{- if and (not $pw) $bitnamiProvider -}}
+{{- fail "mongodb.auth.rootPassword is required with the Bitnami MongoDB sub-chart (mongodb.enabled=true): no password was found in mongodb.auth.existingSecret or the sub-chart's <release>-mongodb Secret, and the sub-chart generates its own, which the backend's connection string cannot know. Set mongodb.auth.rootPassword, or mongodb.auth.existingSecret." -}}
+{{- end -}}
+{{- if and (not $pw) (not $bitnamiProvider) -}}
+{{- $pw = randAlphaNum 32 -}}
+{{- end -}}
+{{- $_ := set $auth "rootPassword" $pw -}}
+{{- end -}}
+{{- $auth.rootPassword -}}
+{{- end }}
+
+{{/*
+"true" when this upgrade dumps a running Bitnami MongoDB for the move to the self-hosted provider: self-hosted is on,
+mongodb.selfHosted.migrateFromBitnami is on, and the release namespace still holds the Bitnami workload
+(<release>-mongodb: a Deployment in standalone mode, a StatefulSet as a replica set). The lookup is empty under
+`helm template` and a client-side dry run, so those render no migration. Helm deletes that workload in the same
+upgrade, so this is true for one upgrade only. The dump lands on the self-hosted data volume, so the bootstrap finds it
+on whichever start comes next, whatever a later render holds.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.migrateFromBitnami" -}}
+{{- if and .Values.mongodb.selfHosted.enabled .Values.mongodb.selfHosted.migrateFromBitnami -}}
+{{- $name := include "duplo-ai-helpdesk.mongodb.fullname" . -}}
+{{- if or (lookup "apps/v1" "Deployment" .Release.Namespace $name) (lookup "apps/v1" "StatefulSet" .Release.Namespace $name) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The annotation the self-hosted StatefulSet carries while the dump waits to be restored.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.restorePendingAnnotation" -}}
+duplocloud.net/mongodb-restore-pending
+{{- end }}
+
+{{/*
+"true" while the self-hosted StatefulSet carries restorePendingAnnotation and has no ready replica, and no Bitnami
+workload is left to dump. A chart that wrote the dump onto the backup volume set that annotation, and its pod reads
+the dump from there, so the StatefulSet keeps that mount until the bootstrap has restored it. A ready pod means the
+restore is done, and the next upgrade drops the mount. A Bitnami workload means a new dump onto the data volume,
+which supersedes the old one.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.restorePending" -}}
+{{- $sh := .Values.mongodb.selfHosted -}}
+{{- if and $sh.enabled $sh.migrateFromBitnami (not (include "duplo-ai-helpdesk.mongodb.migrateFromBitnami" .)) -}}
+{{- $sts := lookup "apps/v1" "StatefulSet" .Release.Namespace (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
+{{- if and $sts (eq (dig "metadata" "annotations" (include "duplo-ai-helpdesk.mongodb.restorePendingAnnotation" .) "" $sts) "true") (not (dig "status" "readyReplicas" 0 $sts)) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The PersistentVolumeClaim the mongodump CronJob writes to, and where a restorePending pod reads its dump.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.dumpClaim" -}}
+{{- .Values.mongodbBackup.storage.existingClaim | default (printf "%s-mongodump" (include "duplo-ai-helpdesk.mongodb.fullname" .)) -}}
+{{- end }}
+
+{{/*
+The self-hosted StatefulSet's data claim, as its volumeClaimTemplates entry "data" names it for pod 0.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedDataClaim" -}}
+{{- printf "data-%s-0" (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
+{{- end }}
+
+{{/*
+The migration dump's path below the self-hosted data volume's root, or below the dump volume (and
+mongodbBackup.storage.subPath) for a restorePending pod.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.migrationArchive" -}}
+helpdesk-migration/bitnami.archive.gz
+{{- end }}
+
+{{/*
+nodeSelector, tolerations and affinity for the self-hosted mongod pod, as pod spec YAML. The migration dump Job uses
+them too. It is the first pod on the data claim, which on a WaitForFirstConsumer storage class pins the volume to the
+dump pod's zone, so mongod has to be able to schedule wherever the dump ran.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedScheduling" -}}
+{{- $sh := .Values.mongodb.selfHosted }}
+{{- with include "duplo-ai-helpdesk.nodeSelector" (list . $sh.nodeSelector) | fromYaml }}
+nodeSelector:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with concat (default (list) $sh.tolerations) (default (list) .Values.tolerations) }}
+tolerations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- if $sh.hardened }}
+affinity:
+  {{- include "duplo-ai-helpdesk.mongodb.amd64Affinity" $sh.affinity | nindent 2 }}
+{{- else }}
+{{- with $sh.affinity }}
+affinity:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Self-hosted MongoDB images. By default (mongodb.selfHosted.hardened) the Docker Hardened
+Images tags (linux/amd64 only): a bare mongod server and its compat flavor (mongosh, database
+tools, bash) as the tools image for the bootstrap and backups. hardened=false selects the
+multi-arch upstream mirror, where one image is both server and tools. Each set names its own
+repository, falling back to mongodb.selfHosted.image.repository. The pull policy comes from
+mongodb.selfHosted.image in both modes, and a digest replaces its tag.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedImageSet" -}}
+{{- $sh := .Values.mongodb.selfHosted -}}
+{{- toYaml (ternary $sh.hardenedImage $sh.image (eq (toString $sh.hardened) "true")) -}}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedImage" -}}
+{{- $i := include "duplo-ai-helpdesk.mongodb.selfHostedImageSet" . | fromYaml -}}
+{{- $repo := $i.repository | default .Values.mongodb.selfHosted.image.repository -}}
+{{- if $i.digest -}}
+{{ printf "%s@%s" $repo $i.digest }}
+{{- else -}}
+{{ printf "%s:%s" $repo (toString $i.tag) }}
+{{- end -}}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.mongodb.selfHostedToolsImage" -}}
+{{- $i := include "duplo-ai-helpdesk.mongodb.selfHostedImageSet" . | fromYaml -}}
+{{- $repo := $i.repository | default .Values.mongodb.selfHosted.image.repository -}}
+{{- if $i.toolsDigest -}}
+{{ printf "%s@%s" $repo $i.toolsDigest }}
+{{- else if $i.toolsTag -}}
+{{ printf "%s:%s" $repo (toString $i.toolsTag) }}
+{{- else -}}
+{{ include "duplo-ai-helpdesk.mongodb.selfHostedImage" . }}
+{{- end -}}
+{{- end }}
+
+{{/*
+An affinity with kubernetes.io/arch In [amd64] added to every required node selector term
+(or as the only term), for pods on the hardened MongoDB images. Takes the user's affinity.
+*/}}
+{{- define "duplo-ai-helpdesk.mongodb.amd64Affinity" -}}
+{{- $aff := deepCopy (default (dict) .) -}}
+{{- $na := deepCopy (default (dict) (get $aff "nodeAffinity")) -}}
+{{- $req := deepCopy (default (dict) (get $na "requiredDuringSchedulingIgnoredDuringExecution")) -}}
+{{- $arch := dict "key" "kubernetes.io/arch" "operator" "In" "values" (list "amd64") -}}
+{{- $terms := list -}}
+{{- range (default (list (dict)) (get $req "nodeSelectorTerms")) -}}
+{{- $t := deepCopy . -}}
+{{- $_ := set $t "matchExpressions" (append (default (list) (get $t "matchExpressions")) $arch) -}}
+{{- $terms = append $terms $t -}}
+{{- end -}}
+{{- $_ := set $req "nodeSelectorTerms" $terms -}}
+{{- $_ := set $na "requiredDuringSchedulingIgnoredDuringExecution" $req -}}
+{{- $_ := set $aff "nodeAffinity" $na -}}
+{{- toYaml $aff -}}
 {{- end }}
 
 {{/*
@@ -133,12 +320,14 @@ provider is enabled:
   - mongodb.enabled=true            → <release>-mongodb              (Bitnami sub-chart)
   - mongodb.selfHosted.enabled=true → <release>-mongodb-selfhosted   (self-hosted StatefulSet)
 Falls back to secrets.mongoDbConnectionString when neither is on (external MongoDB).
+The password is URL-encoded so "@", ":" or "/" in it cannot break the URI (a space as %20, which MongoDB
+decodes; urlquery's "+" it would not).
 */}}
 {{- define "duplo-ai-helpdesk.mongoConnectionString" -}}
 {{- if .Values.mongodb.enabled -}}
-{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.fullname" .) -}}
+{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser (include "duplo-ai-helpdesk.mongodb.rootPassword" . | urlquery | replace "+" "%20") (include "duplo-ai-helpdesk.mongodb.fullname" .) -}}
 {{- else if .Values.mongodb.selfHosted.enabled -}}
-{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser .Values.mongodb.auth.rootPassword (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
+{{- printf "mongodb://%s:%s@%s:27017/?retryWrites=false" .Values.mongodb.auth.rootUser (include "duplo-ai-helpdesk.mongodb.rootPassword" . | urlquery | replace "+" "%20") (include "duplo-ai-helpdesk.mongodb.selfHostedFullname" .) -}}
 {{- else -}}
 {{- .Values.secrets.mongoDbConnectionString -}}
 {{- end -}}
@@ -154,6 +343,34 @@ whichever provider is enabled; empty when running against external MongoDB.
 {{- else if .Values.mongodb.selfHosted.enabled -}}
 {{- include "duplo-ai-helpdesk.mongodb.selfHostedFullname" . -}}
 {{- end -}}
+{{- end }}
+
+{{/*
+Image reference from a values map with repository, tag and an optional digest; the digest wins when set.
+*/}}
+{{- define "duplo-ai-helpdesk.imageRef" -}}
+{{- if .digest -}}
+{{- printf "%s@%s" .repository .digest -}}
+{{- else -}}
+{{- printf "%s:%s" .repository (toString .tag) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Container securityContext for the busybox helper containers (the mongo waits, the Bedrock job's shell copy) and the
+Bedrock job itself: nonroot, read-only root, nothing to escalate to.
+*/}}
+{{- define "duplo-ai-helpdesk.helperSecurityContext" -}}
+runAsNonRoot: true
+runAsUser: 65532
+runAsGroup: 65532
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop:
+    - ALL
+seccompProfile:
+  type: RuntimeDefault
 {{- end }}
 
 {{/*
@@ -302,6 +519,28 @@ duplo.io/build-tag: {{ .Values.build.tag | quote }}
 {{- end }}
 
 {{/*
+Fingerprint of the agent shared bearer token AS CONFIGURED, for the duplo-agent pod
+annotation. The agent resolves CCA_API_AUTH_TOKEN from secretKeyRef only at container
+start, so a rotation that changes the Secret without rolling the agent leaves every
+backend call 401ing until someone restarts it by hand.
+
+Deliberately NOT a hash of the whole Secret: the agent reads only CCA_API_AUTH_TOKEN and
+CCA_API_AUTH_TOKEN_PREVIOUS, so hashing <release>-secrets would restart the agent — and
+drop in-flight streaming turns and shell sessions — whenever OIDC, Mongo, ClickHouse or
+licensing changed.
+
+Deliberately NOT a hash of the RESOLVED token either. Resolution ends in randAlphaNum, so
+every `include` mints a different value; hashing that would hash a token other than the one
+stored, and the hash would change again on the next upgrade once the lookup found the
+persisted value — an extra restart of both Deployments for nothing. The configured values
+are enough: an auto-generated token never changes after the first install (resource-policy
+keep plus the lookup), and every rotation goes through these two values.
+*/}}
+{{- define "duplo-ai-helpdesk.agentApiAuthTokenChecksum" -}}
+{{- printf "%s:%s" (.Values.secrets.agentApiAuthToken | default "") (.Values.secrets.agentApiAuthTokenPrevious | default "") | sha256sum -}}
+{{- end }}
+
+{{/*
 Validate required values.
 jwtSharedSecret is no longer required when secrets.existingSecret is not set — secret.yaml
 auto-generates and persists it (same lookup-and-reuse pattern as encryptionMasterKey) so it
@@ -318,6 +557,19 @@ Fails if nfs-server is enabled alongside an explicit storageClass (conflicting c
        appVersion differ, and either would read as wrong to someone checking `helm list`. */}}
 {{- if .Values.secrets.langfuseClickHouseConnectionString }}
 {{- fail "secrets.langfuseClickHouseConnectionString has been removed. External Langfuse ClickHouse is not supported (Audit Logs' externalClickhouse.* is unaffected); Langfuse session search requires langfuse-stack.enabled=true. Remove the value (DUPLOAI-4514)." }}
+{{- end }}
+{{- /* duploAgent.networkEgress.enabled was removed (DUPLOAI-5259): the backend seeds the Global
+       toggle from bootstrap.networkEgress.enabled. An install that set it to true to turn egress on
+       would otherwise come up with egress off and nothing saying why, so fail and name the new key.
+       false asked for what is now the default, so it still renders. */}}
+{{- $legacyEgress := dig "networkEgress" "enabled" nil (.Values.duploAgent | default dict) }}
+{{- if and (not (kindIs "invalid" $legacyEgress)) (ne (toString $legacyEgress) "false") }}
+{{- fail (printf "duploAgent.networkEgress.enabled has been removed (got %q); set bootstrap.networkEgress.enabled instead. It seeds the Global network-egress toggle on first startup; after that the toggle on Agent Policies -> Network Egress decides (DUPLOAI-5259)." (toString $legacyEgress)) }}
+{{- end }}
+{{- /* xterm.proxy.port was removed: xterm.service.targetPort now sets the xterm container port,
+       Service target and GKE health check. Fail so a value left set is not silently ignored. */}}
+{{- if dig "proxy" "port" nil (.Values.xterm | default dict) }}
+{{- fail "xterm.proxy.port has been removed; set xterm.service.targetPort instead." }}
 {{- end }}
 {{- /* Drain budgets must stay meaningfully positive: the deployments derive the app's
 shutdown ceiling as grace - preStop - margin(30/70), so an undersized grace period
@@ -367,8 +619,48 @@ Fail at render time instead. */}}
 {{- if and $nfsServer.enabled .Values.backend.persistence.storageClass }}
 {{- fail "nfs-server.enabled=true conflicts with backend.persistence.storageClass being set. Use an external StorageClass OR the in-cluster NFS server, not both. Set nfs-server.enabled=false to use the external StorageClass." }}
 {{- end }}
-{{- if and .Values.backend.persistence.enabled (not $nfsServer.enabled) (not .Values.backend.persistence.storageClass) (not .Values.backend.persistence.existingClaim) }}
-{{- fail "backend.persistence is enabled but no storage is configured. Either set nfs-server.enabled=true for in-cluster NFS, set backend.persistence.storageClass to an external StorageClass (e.g. efs-sc), or set backend.persistence.existingClaim to use a pre-existing PVC." }}
+{{- $fs := .Values.filestore }}
+{{- if and .Values.backend.persistence.enabled (not $nfsServer.enabled) (not $fs.enabled) (not .Values.backend.persistence.storageClass) (not .Values.backend.persistence.existingClaim) }}
+{{- fail "backend.persistence is enabled but no storage is configured. Either set nfs-server.enabled=true for in-cluster NFS, set filestore.enabled=true for GCP Filestore, set backend.persistence.storageClass to an external StorageClass (e.g. efs-sc), or set backend.persistence.existingClaim to use a pre-existing PVC." }}
+{{- end }}
+{{- if and $fs.enabled $nfsServer.enabled }}
+{{- fail "filestore.enabled=true and nfs-server.enabled=true are mutually exclusive. Enable only one shared-storage backend." }}
+{{- end }}
+{{- if and $fs.enabled .Values.backend.persistence.enabled }}
+{{- if or .Values.backend.persistence.storageClass .Values.backend.persistence.existingClaim }}
+{{- fail "filestore.enabled=true conflicts with backend.persistence.storageClass/existingClaim. Leave both empty; the chart manages the Filestore StorageClass or PV." }}
+{{- end }}
+{{- /* Fail fast when the Filestore CSI driver is missing. lookup returns nothing offline
+     (helm template / client dry-run), so only check when the API server is reachable. */}}
+{{- if and (lookup "v1" "Namespace" "" "kube-system") (not (lookup "storage.k8s.io/v1" "CSIDriver" "" "filestore.csi.storage.gke.io")) }}
+{{- fail "filestore.enabled=true but the filestore.csi.storage.gke.io CSIDriver is not installed. Enable the GKE addon: gcloud container clusters update <cluster> --update-addons=GcpFilestoreCsiDriver=ENABLED" }}
+{{- end }}
+{{- if $fs.existingInstance.ip }}
+{{- if not (and $fs.existingInstance.shareName $fs.existingInstance.instanceName $fs.existingInstance.location) }}
+{{- fail "filestore.existingInstance.ip is set; filestore.existingInstance.shareName, instanceName and location are also required." }}
+{{- end }}
+{{- else if and (not $fs.storageClass.create) (not $fs.storageClass.name) }}
+{{- fail "filestore.storageClass.create=false needs filestore.storageClass.name set to the pre-created StorageClass; otherwise the backend PVC asks for the derived <namespace>-<fullname>-filestore class, which nothing creates, and stays Pending. Set the name, set create=true, or set filestore.existingInstance.ip." }}
+{{- end }}
+{{- end }}
+{{- /* The chart always mints the shared token, so enforce no longer depends on a
+       second flag. The one remaining way to enforce without a token is an external
+       secret that does not carry the keys: the chart skips its own Secret entirely
+       in that case, the agent cannot resolve its secretKeyRef, and every agent pod
+       stays in CreateContainerConfigError. Fail the render instead -- but only once
+       the live Secret is visible and the keys are genuinely wrong, so an install that
+       adds them and re-runs gets through. A lookup miss (helm template with no
+       cluster, or RBAC that cannot read the Secret) yields an empty dict and the
+       guard stays quiet rather than blocking a deploy it cannot verify. */}}
+{{- $extSecret := dict }}
+{{- if and .Values.duploAgent.apiAuth.enforce .Values.secrets.existingSecret }}
+{{- $extSecret = lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret }}
+{{- end }}
+{{- /* Both keys, and the SAME value in both: one key alone, or two that differ, has the
+       agent enforcing a token the backend never sends, so every backend call 401s. */}}
+{{- $agentTok := dig "data" "CCA_API_AUTH_TOKEN" "" $extSecret }}
+{{- if and $extSecret (or (not $agentTok) (ne $agentTok (dig "data" "Agent__ApiAuthToken" "" $extSecret))) }}
+{{- fail (printf "duploAgent.apiAuth.enforce=true with secrets.existingSecret set: the chart does not manage that Secret, so it cannot mint the shared token. Add BOTH Agent__ApiAuthToken and CCA_API_AUTH_TOKEN (same value) to your external secret, restart the backend so it loads them (kubectl -n %s rollout restart deploy/%s-backend), then re-run. (Agent__ApiAuthTokenPrevious and CCA_API_AUTH_TOKEN_PREVIOUS are optional, and only needed while rotating.) Without them the agent cannot resolve its secretKeyRef and every agent pod stays in CreateContainerConfigError. To back enforcement out, set enforce=false and roll it out." .Release.Namespace (include "duplo-ai-helpdesk.fullname" .)) }}
 {{- end }}
 {{- if .Values.internalIngress.enabled }}
 {{- range .Values.internalIngress.paths }}
@@ -397,22 +689,22 @@ Fail at render time instead. */}}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if empty .Values.collector.product.instance }}
-{{- fail "collector.product.instance is required when collector.enabled=true. Set a unique operator-provided value per cloud environment and cloud identity." }}
-{{- end }}
-{{- if empty .Values.collector.serviceAccount.irsaRoleArn }}
-{{- fail "collector.serviceAccount.irsaRoleArn is required when collector.enabled=true. Set the target IAM role ARN used by collector cloud identity." }}
-{{- end }}
 {{- end }}
 {{- if .Values.gateway.enabled }}
 {{- if empty .Values.gateway.className }}
 {{- fail "gateway.className is required when gateway.enabled=true. Default is \"gke-l7-global-external-managed\" for GCP GKE. Enable the Gateway API controller with: gcloud container clusters update <CLUSTER> --gateway-api=standard --region=<REGION>" }}
 {{- end }}
-{{- if and (empty .Values.gateway.tls.certMap) (empty .Values.gateway.tls.preSharedCerts) (empty .Values.gateway.tls.secretName) }}
-{{- fail "The external Gateway is HTTPS-only and requires a TLS certificate source. Set exactly one of: gateway.tls.certMap (Certificate Manager), gateway.tls.preSharedCerts (Google-managed SSL cert), or gateway.tls.secretName (Kubernetes TLS Secret)." }}
+{{- if and (empty .Values.gateway.tls.certMap) (empty .Values.gateway.tls.certManagerCerts) (empty .Values.gateway.tls.preSharedCerts) (empty .Values.gateway.tls.secretName) }}
+{{- fail "The main Gateway is HTTPS-only and requires a TLS certificate source. Set one of: gateway.tls.certMap (Certificate Manager map, global classes), gateway.tls.certManagerCerts (regional Certificate Manager certificates, gke-l7-rilb and regional classes), gateway.tls.preSharedCerts (Google-managed SSL cert), or gateway.tls.secretName (Kubernetes TLS Secret)." }}
 {{- end }}
 {{- if empty .Values.config.authFrontendBaseUrl }}
 {{- fail "config.authFrontendBaseUrl is required when gateway.enabled=true. It is used as the primary HTTPRoute hostname." }}
+{{- end }}
+{{- if and .Values.gateway.tls.certMap (regexMatch "rilb|regional" .Values.gateway.className) }}
+{{- fail (printf "gateway.tls.certMap works only with global Gateway classes (gke-l7-global-external-managed); gateway.className is %q. Use gateway.tls.certManagerCerts (regional Certificate Manager certificates) or gateway.tls.secretName instead." .Values.gateway.className) }}
+{{- end }}
+{{- if and .Values.gateway.tls.certManagerCerts (not (regexMatch "rilb|regional" .Values.gateway.className)) }}
+{{- fail (printf "gateway.tls.certManagerCerts takes regional Certificate Manager certificates, which only regional Gateway classes (gke-l7-rilb, gke-l7-regional-external-managed) accept; gateway.className is %q. For a global class use gateway.tls.certMap." .Values.gateway.className) }}
 {{- end }}
 {{- end }}
 {{- $langfuse := index .Values "langfuse-stack" }}
@@ -817,6 +1109,59 @@ app.kubernetes.io/component: langfuse-proxy
 {{- end }}
 
 {{/*
+Portal the Langfuse proxy validates tokens against and sends unauthenticated
+browsers to (the proxy's PORTAL_HOST, and the base of LOGIN_REDIRECT_URL).
+Required: without it the token check has no endpoint, and the login redirect
+would render as a relative /app/external-url-auth path on the Langfuse host
+itself, which the gate bounces straight back to -- a redirect loop. Trailing
+"/" trimmed so neither the redirect nor the proxy's CORS origin match gets
+doubled or mismatched slashes.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProxy.portalHost" -}}
+{{- $portal := .Values.langfuseProxy.portalHost | default .Values.config.authFrontendBaseUrl | trimSuffix "/" }}
+{{- if empty $portal }}
+{{- fail "langfuse-stack.enabled=true requires the portal URL for the Langfuse SSO proxy. Set config.authFrontendBaseUrl or langfuseProxy.portalHost." }}
+{{- end }}
+{{- $portal }}
+{{- end }}
+
+{{/*
+Origin permitted to embed Langfuse (the proxy's FRAME_ANCESTORS). Resolved here
+in Helm, not left to the image, so an empty value fails at render time instead
+of silently producing an invalid `frame-ancestors ;`. Defaults to the helpdesk
+portal, which is the only intended embedder.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProxy.frameAncestors" -}}
+{{- $origin := .Values.langfuseProxy.embedding.frameAncestors | default .Values.langfuseProxy.portalHost | default .Values.config.authFrontendBaseUrl }}
+{{- if empty $origin }}
+{{- fail "langfuseProxy.embedding.enabled=true requires an embedding origin. Set langfuseProxy.embedding.frameAncestors, or config.authFrontendBaseUrl / langfuseProxy.portalHost." }}
+{{- end }}
+{{- $origin }}
+{{- end }}
+
+{{/*
+Langfuse's own Content-Security-Policy WITHOUT its frame-ancestors directive
+(the proxy's BACKEND_CSP). When embedding is enabled the proxy hides Langfuse's
+CSP and X-Frame-Options and re-emits this policy plus `frame-ancestors
+<FRAME_ANCESTORS>`. A second, permissive CSP header alone would not work: the
+browser enforces the INTERSECTION of multiple CSP headers, so Langfuse's
+`frame-ancestors 'none'` would still win.
+
+Every other directive is Langfuse's verbatim, so embedding narrows its
+clickjacking protection to one trusted embedder without dropping its XSS
+protections.
+
+KEEP IN SYNC with the Langfuse dependency in Chart.yaml. Re-capture with
+  kubectl exec deploy/<release>-langfuse-proxy -- curl -sD - -o /dev/null http://<release>-langfuse-stack-web:3000/
+and drop `frame-ancestors` whenever it is bumped. A stale copy silently blocks
+newly-required script/connect sources, which surfaces as a subtly broken
+Langfuse UI rather than a clear error.
+*/}}
+{{- define "duplo-ai-helpdesk.langfuseProxy.backendCsp" -}}
+default-src 'self' https://*.langfuse.com https://*.langfuse.dev https://*.posthog.com https://*.sentry.io; script-src 'self' 'unsafe-eval' 'unsafe-inline' https://*.langfuse.com https://*.langfuse.dev https://challenges.cloudflare.com https://*.sentry.io https://static.cloudflareinsights.com https://*.stripe.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; img-src 'self' https: blob: data: http://localhost:* https://prod-uk-services-workspac-workspacefilespublicbuck-vs4gjqpqjkh6.s3.amazonaws.com https://prod-uk-services-attachm-attachmentsbucket28b3ccf-uwfssb4vt2us.s3.eu-west-2.amazonaws.com https://i0.wp.com; font-src 'self'; frame-src 'self' https://challenges.cloudflare.com https://*.stripe.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self' https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com; connect-src 'self' https://*.langfuse.com https://*.langfuse.dev https://*.ingest.us.sentry.io https://*.sentry.io https://chat.uk.plain.com https://*.amazonaws.com https://*.blob.core.windows.net https://storage.googleapis.com https://prod-uk-services-attachm-attachmentsuploadbucket2-1l2e4906o2asm.s3.eu-west-2.amazonaws.com https://login.microsoftonline.com https://login.microsoft.com https://*.microsoftonline.com https://graph.microsoft.com; media-src 'self' https: http://localhost:*
+{{- end }}
+
+{{/*
 Collector selector labels
 */}}
 {{- define "duplo-ai-helpdesk.collector.selectorLabels" -}}
@@ -909,6 +1254,36 @@ Usage: include "duplo-ai-helpdesk.ingressRule" (dict "host" "hostname" "root" .)
       {{- end }}
 {{- end }}
 {{/*
+Cluster-scoped PV name for an existing Filestore instance (namespaced to avoid clashes across releases).
+*/}}
+{{- define "duplo-ai-helpdesk.filestore.pvName" -}}
+{{- printf "%s-%s-filestore" .Release.Namespace (include "duplo-ai-helpdesk.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Filestore StorageClass name. StorageClasses are cluster-scoped, so default to a release-derived
+name to avoid collisions between releases; filestore.storageClass.name overrides it (e.g. a shared class).
+*/}}
+{{- define "duplo-ai-helpdesk.filestore.storageClassName" -}}
+{{- .Values.filestore.storageClass.name | default (printf "%s-%s-filestore" .Release.Namespace (include "duplo-ai-helpdesk.fullname" .) | trunc 63 | trimSuffix "-") }}
+{{- end }}
+
+{{/*
+Pod securityContext with fsGroup 1001 added when Filestore is enabled, so the app user can write to
+the root-owned NFS share. fsGroupChangePolicy OnRootMismatch skips the recursive chown of the whole
+volume on every pod start once the root already matches. Values from the component's
+podSecurityContext win.
+Usage: include "duplo-ai-helpdesk.podSecurityContext" (dict "ctx" . "podSecurityContext" .Values.backend.podSecurityContext)
+*/}}
+{{- define "duplo-ai-helpdesk.podSecurityContext" -}}
+{{- $psc := deepCopy (.podSecurityContext | default dict) }}
+{{- if .ctx.Values.filestore.enabled }}
+{{- $psc = merge $psc (dict "fsGroup" 1001 "fsGroupChangePolicy" "OnRootMismatch") }}
+{{- end }}
+{{- toYaml $psc }}
+{{- end }}
+
+{{/*
 Rolling-update strategy shared by the two drain-aware Deployments (backend, duplo-agent).
 Context: dict with "root" ($) and "component" (.Values.backend / .Values.duploAgent).
 maxUnavailable:0 needs spare capacity for the surge pod — on a full node group the surge
@@ -986,8 +1361,164 @@ the per-deployment secret.
 {{- end }}
 
 {{/*
+Name of the chart-managed shared Secret: the home for every value the chart GENERATES (or derives) and that a
+workload must still receive when secrets.existingSecret is set. The chart does not render its own Secret in that
+case and never writes into the operator's, so a generated value kept there would have to be added by hand on
+upgrade (DUPLOAI-4760). This Secret always renders and carries helm.sh/resource-policy: keep.
+
+To add a value: (1) add a key to templates/chart-managed-shared-secrets.yaml using the managedSecretValue helper,
+(2) point the consumer's secretKeyRef at managedSecretName. Nothing else; do not use envFrom for it.
+Operator-supplied values still belong in secrets.existingSecret, not here.
+*/}}
+{{- define "duplo-ai-helpdesk.managedSecretName" -}}
+{{- printf "%s-chart-managed-shared-secrets" (include "duplo-ai-helpdesk.fullname" .) }}
+{{- end }}
+
+{{/*
+Value for one key of the chart-managed shared Secret. Arguments (dict): root (the chart context), key, explicit
+(operator-chosen value or ""), fresh (what to generate when nothing exists yet) and legacy (optional list of other
+Secret names that may already hold the key from an earlier release).
+Precedence: explicit, then the value already stored in the managed Secret, then any legacy Secret, then fresh. An
+upgrade therefore never rotates a value that is in use. lookup returns nothing under helm template, so there the
+fresh value is always used.
+*/}}
+{{- define "duplo-ai-helpdesk.managedSecretValue" -}}
+{{- if .explicit -}}
+{{- .explicit -}}
+{{- else -}}
+{{- $found := "" -}}
+{{- $key := .key -}}
+{{- $root := .root -}}
+{{- range (prepend (.legacy | default (list)) (include "duplo-ai-helpdesk.managedSecretName" .root)) -}}
+{{- if not $found -}}
+{{- $found = (lookup "v1" "Secret" $root.Release.Namespace .) | dig "data" $key "" | b64dec -}}
+{{- end -}}
+{{- end -}}
+{{- $found | default .fresh -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The pairing audience: an explicit value, else one a previous release stored (secrets.existingSecret first, where an
+operator applied the manual workaround and which the workloads were reading, then <fullname>-secrets where dev
+releases put it), else a fresh
+duplo-helpdesk-pairing:<namespace>:<32 chars>.
+*/}}
+{{- define "duplo-ai-helpdesk.pairingAudience" -}}
+{{- $legacy := list (printf "%s-secrets" (include "duplo-ai-helpdesk.fullname" .)) -}}
+{{- if .Values.secrets.existingSecret }}{{ $legacy = prepend $legacy .Values.secrets.existingSecret }}{{ end -}}
+{{- include "duplo-ai-helpdesk.managedSecretValue" (dict "root" . "key" "DuploCloud__PairingAudience" "explicit" (include "duplo-ai-helpdesk.pairingAudienceExplicit" .) "fresh" (printf "duplo-helpdesk-pairing:%s:%s" .Release.Namespace (randAlphaNum 32)) "legacy" $legacy) -}}
+{{- end }}
+
+{{/*
+The collector's product instance: an explicit collector.product.instance, else the value already stored in the
+chart-managed shared Secret, else a fresh <namespace>-<release>-<8 hex>. Generated once, then persisted (like the
+pairing audience). Not sensitive, but it lives in the same Secret so one lookup path serves every generated value.
+Changing it splits one deployment into two productInstances on the fleet dashboard, so never recompute it.
+Call it from chart-managed-shared-secrets.yaml only: a second call in one render would mint a second fresh value.
+*/}}
+{{- define "duplo-ai-helpdesk.collectorInstance" -}}
+{{- include "duplo-ai-helpdesk.managedSecretValue" (dict "root" . "key" "DuploCloud__CollectorInstance" "explicit" (.Values.collector.product.instance | default "" | toString | trim) "fresh" (printf "%s-%s-%s" .Release.Namespace .Release.Name (uuidv4 | replace "-" "" | trunc 8)) "legacy" (list)) -}}
+{{- end }}
+
+{{/*
 Authority for service-to-service token validation (JWKS at {Authority}/.well-known/jwks.json): the control plane base URL without trailing slashes.
 */}}
 {{- define "duplo-ai-helpdesk.duploCloudAuthority" -}}
 {{- regexReplaceAll "/+$" (.Values.collector.controlPlaneUrl | default "" | toString | trim) "" -}}
+{{- end }}
+
+{{/*
+Collector RBAC rules. Input: (list $rules $block). $block names the values block in errors. Every emitted rule is rebuilt from apiGroups,
+resources and optional resourceNames with the fixed read-only verbs; verbs are never taken from values.
+*/}}
+{{- define "duplo-ai-helpdesk.collector.rbacRules" -}}
+{{- $out := list -}}
+{{- $block := index . 1 -}}
+{{- range $i, $r := (index . 0) -}}
+{{- if not $r.apiGroups -}}
+{{- fail (printf "collector.rbac.%s.rules[%d]: apiGroups is required (use [\"\"] for the core group)" $block $i) -}}
+{{- end -}}
+{{- if not $r.resources -}}
+{{- fail (printf "collector.rbac.%s.rules[%d]: resources is required" $block $i) -}}
+{{- end -}}
+{{- with $r -}}
+{{- $rule := dict "apiGroups" .apiGroups "resources" .resources -}}
+{{- if .resourceNames -}}
+{{- $_ := set $rule "resourceNames" .resourceNames -}}
+{{- end -}}
+{{- $_ := set $rule "verbs" (list "get" "list" "watch") -}}
+{{- $out = append $out $rule -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $out -}}
+{{- end -}}
+
+{{/*
+Collector RBAC validation. Refuses a `verbs` key (the chart fixes the verbs), any other key besides
+apiGroups, resources and resourceNames (a misspelt key would otherwise be dropped silently, widening the
+grant), and resources the collector
+must never read: `secrets` (case-insensitive), and any resource containing `*` or `/`, because a wildcard
+covers secrets and subresources (pods/log, pods/exec, nodes/proxy, serviceaccounts/token) are not reads of
+the object. Only top-level resources are grantable. apiGroups are not restricted. Both blocks are checked,
+the cluster block even when cluster.enabled is false.
+*/}}
+{{- define "duplo-ai-helpdesk.collector.validateRbac" -}}
+{{- $blocks := dict "namespaced" .Values.collector.rbac.namespaced "cluster" .Values.collector.rbac.cluster -}}
+{{- range $block := list "namespaced" "cluster" -}}
+{{- range $i, $rule := (default (list) (get (get $blocks $block) "rules")) -}}
+{{- if hasKey $rule "verbs" -}}
+{{- fail (printf "collector.rbac.%s.rules[%d]: verbs are not configurable (the chart grants get, list, watch only)" $block $i) -}}
+{{- end -}}
+{{- range $k := (keys $rule | sortAlpha) -}}
+{{- if not (has $k (list "apiGroups" "resources" "resourceNames")) -}}
+{{- fail (printf "collector.rbac.%s.rules[%d]: unknown key '%s' (a rule takes apiGroups, resources and resourceNames)" $block $i $k) -}}
+{{- end -}}
+{{- end -}}
+{{- range $r := (default (list) $rule.resources) -}}
+{{- $lr := lower (toString $r) -}}
+{{- if or (eq $lr "secrets") (contains "*" $lr) (contains "/" $lr) -}}
+{{- fail (printf "collector.rbac.%s.rules[%d]: resource '%s' is never granted to the collector" $block $i (toString $r)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Kubernetes source validation. Runs only when collector.product.sources.enabled. Only `kind: kubernetes`
+(exact, lower-case: the collector rejects other spellings) is checked: exactly one namespace, and for
+in_cluster access that namespace must be the one the collector runs in.
+*/}}
+{{- define "duplo-ai-helpdesk.collector.validateKubernetesSources" -}}
+{{- if .Values.collector.product.sources.enabled -}}
+{{- $podNs := "{{env.POD_NAMESPACE}}" -}}
+{{- range $src := (default (list) .Values.collector.product.sources.definitions) -}}
+{{- if eq (toString (get $src "kind")) "kubernetes" -}}
+{{- $params := default (dict) (get $src "params") -}}
+{{- $nss := get $params "namespaces" -}}
+{{- if and (kindIs "slice" $nss) (gt (len $nss) 1) -}}
+{{- fail (printf "kubernetes source '%v': multiple namespaces are not currently supported" $src.name) -}}
+{{- end -}}
+{{- if or (not (kindIs "slice" $nss)) (ne (len $nss) 1) -}}
+{{- fail (printf "kubernetes source '%v': namespaces must have exactly one entry" $src.name) -}}
+{{- end -}}
+{{- $ns := toString (index $nss 0) -}}
+{{- if and (eq (toString (get $params "access")) "in_cluster") (ne $ns $podNs) (ne $ns $.Release.Namespace) -}}
+{{- fail (printf "kubernetes source '%v': namespace '%s' is not the release namespace '%s'; in_cluster sources can only read the namespace the collector runs in (use \"%s\")" $src.name $ns $.Release.Namespace $podNs) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Refuses a collector RBAC grant that would bind to the namespace's default ServiceAccount. Included wherever a
+Role or ClusterRole (and so its binding) renders. A collector with no rules may keep running as default.
+*/}}
+{{- define "duplo-ai-helpdesk.collector.validateRbacSubject" -}}
+{{- $rbac := .Values.collector.rbac -}}
+{{- if and (eq (include "duplo-ai-helpdesk.collector.serviceAccountName" .) "default") (or $rbac.namespaced.rules (and $rbac.cluster.enabled $rbac.cluster.rules)) -}}
+{{- fail "collector.serviceAccount.name is required when collector.serviceAccount.create=false and collector.rbac rules are set, so the collector's grant never reaches pods running as the namespace's default ServiceAccount" -}}
+{{- end -}}
 {{- end }}

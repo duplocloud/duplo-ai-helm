@@ -1,0 +1,59 @@
+{{- $fullName := include "duplo-ai-helpdesk.fullname" . }}
+{{- /* GKE takes one GCPGatewayPolicy per Gateway, so sslPolicy and allowGlobalAccess share it.
+       allowGlobalAccess is set on every gke-l7-rilb Gateway, to allow clients from any Google Cloud
+       region (or connected on-premises networks); other classes do not support it, so it is left out. */}}
+{{- if .Values.gateway.enabled }}
+{{- $sslPolicy := .Values.gateway.tls.sslPolicy }}
+{{- $isRilb := regexMatch "^gke-l7-rilb" .Values.gateway.className }}
+{{- if or $sslPolicy $isRilb }}
+# Gateway-level settings for the main Gateway.
+apiVersion: networking.gke.io/v1
+kind: GCPGatewayPolicy
+metadata:
+  name: {{ $fullName }}-gateway-policy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-external
+spec:
+  default:
+    {{- with $sslPolicy }}
+    sslPolicy: {{ . | quote }}
+    {{- end }}
+    {{- if $isRilb }}
+    allowGlobalAccess: true
+    {{- end }}
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: {{ $fullName }}
+{{- end }}
+{{- $internal := .Values.gateway.internal }}
+{{- $internalSslPolicy := and $internal.tls.enabled $internal.tls.sslPolicy }}
+{{- $internalIsRilb := regexMatch "^gke-l7-rilb" ($internal.className | default .Values.gateway.className) }}
+{{- if and $internal.enabled (or $internalSslPolicy $internalIsRilb) }}
+---
+# Gateway-level settings for the internal Gateway. Internal (gke-l7-rilb) load
+# balancers take a regional SSL policy in the Gateway's region.
+apiVersion: networking.gke.io/v1
+kind: GCPGatewayPolicy
+metadata:
+  name: {{ $fullName }}-internal-gateway-policy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-internal
+spec:
+  default:
+    {{- if $internalSslPolicy }}
+    sslPolicy: {{ $internal.tls.sslPolicy | quote }}
+    {{- end }}
+    {{- if $internalIsRilb }}
+    allowGlobalAccess: true
+    {{- end }}
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: {{ $fullName }}-internal
+{{- end }}
+{{- end }}

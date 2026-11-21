@@ -1,0 +1,17 @@
+{{- if include "duplo-ai-helpdesk.upgraderBootstrap.enabled" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "duplo-ai-helpdesk.upgraderBootstrap.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: upgrader-bootstrap
+  annotations:
+    "helm.sh/hook": {{ include "duplo-ai-helpdesk.upgraderBootstrap.hook" . }}
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+data:
+  values.yaml: |
+    {{- include "duplo-ai-helpdesk.upgraderBootstrap.values" . | nindent 4 }}
+{{- end }}

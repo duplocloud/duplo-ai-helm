@@ -23,6 +23,7 @@ spec:
       value: {{ .Values.gateway.internal.staticIpName | quote }}
   {{- end }}
   listeners:
+    # With TLS on, this listener only serves the HTTP → HTTPS redirect route.
     - name: http
       port: 80
       protocol: HTTP
@@ -30,15 +31,28 @@ spec:
         namespaces:
           from: Same
     {{- if .Values.gateway.internal.tls.enabled }}
-    # HTTPS listener using Google-managed SSL certificate (pre-shared-certs).
     # TLS is terminated at the internal load balancer; traffic inside the VPC is plaintext.
+    # Certificate source, first one set wins:
+    #   certManagerCerts: regional Certificate Manager certificate(s)
+    #   preSharedCerts:   Compute Engine SSL certificate(s)
+    #   secretName:       Kubernetes TLS Secret
     - name: https
       port: 443
       protocol: HTTPS
       tls:
         mode: Terminate
+        {{- if .Values.gateway.internal.tls.certManagerCerts }}
         options:
-          networking.gke.io/pre-shared-certs: {{ required "gateway.internal.tls.preSharedCerts is required when gateway.internal.tls.enabled=true." .Values.gateway.internal.tls.preSharedCerts | quote }}
+          networking.gke.io/cert-manager-certs: {{ .Values.gateway.internal.tls.certManagerCerts | quote }}
+        {{- else if .Values.gateway.internal.tls.preSharedCerts }}
+        options:
+          networking.gke.io/pre-shared-certs: {{ .Values.gateway.internal.tls.preSharedCerts | quote }}
+        {{- else }}
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: {{ required "gateway.internal.tls.enabled=true needs a certificate source: set gateway.internal.tls.certManagerCerts, gateway.internal.tls.preSharedCerts or gateway.internal.tls.secretName." .Values.gateway.internal.tls.secretName | quote }}
+        {{- end }}
       allowedRoutes:
         namespaces:
           from: Same
