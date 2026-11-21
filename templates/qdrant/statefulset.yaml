@@ -1,0 +1,135 @@
+{{- if .Values.qdrant.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-qdrant
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: qdrant
+spec:
+  serviceName: {{ include "duplo-ai-helpdesk.fullname" . }}-qdrant
+  replicas: {{ .Values.qdrant.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "duplo-ai-helpdesk.qdrant.selectorLabels" . | nindent 6 }}
+  {{- if .Values.qdrant.persistence.enabled }}
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  {{- end }}
+  template:
+    metadata:
+      annotations:
+        {{- if not .Values.qdrant.auth.existingSecret }}
+        # Rolls the pod when the API key changes. secretKeyRef env vars resolve once at
+        # container start, so without this a rotated key never reaches the running Qdrant.
+        checksum/secret: {{ include (print $.Template.BasePath "/qdrant/secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
+        {{- with .Values.qdrant.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "duplo-ai-helpdesk.qdrant.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.qdrant.podSecurityContext | nindent 8 }}
+      containers:
+        - name: qdrant
+          securityContext:
+            {{- toYaml .Values.qdrant.securityContext | nindent 12 }}
+          image: "{{ .Values.qdrant.image.repository }}:{{ .Values.qdrant.image.tag }}"
+          imagePullPolicy: {{ .Values.qdrant.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.qdrant.service.targetPort }}
+              protocol: TCP
+          env:
+            - name: QDRANT__SERVICE__API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.qdrant.secretName" . }}
+                  key: {{ include "duplo-ai-helpdesk.qdrant.secretKey" . }}
+            - name: QDRANT__SERVICE__JWT_RBAC
+              value: {{ .Values.qdrant.auth.jwtRbac | quote }}
+            {{- with .Values.qdrant.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          # The startup probe gates the other two: Kubernetes disables liveness and readiness
+          # until it succeeds, so a slow index load cannot get the pod killed. initialDelaySeconds
+          # is therefore only meaningful on the startup probe.
+          #
+          # timeoutSeconds is set explicitly on all three. The 1s default is too tight for a
+          # vector DB under memory pressure or mid-segment-optimization, and a liveness timeout
+          # restarts the pod during exactly the write it should not interrupt.
+          startupProbe:
+            httpGet:
+              # /readyz, not /healthz — /healthz answers as soon as the process is up, while
+              # /readyz waits for collections to load. Gating on /readyz keeps liveness disabled
+              # until the index is genuinely available.
+              path: /readyz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            # 10 minutes. A large index on a cold-attached volume can take minutes to load, and
+            # an overrun kills the container mid-load into a crash loop that never converges.
+            # This exceeds the README's `helm upgrade --wait --timeout 5m`: with a large index,
+            # deploy with --timeout 11m or more, or the upgrade reports failure while Qdrant is
+            # still loading normally.
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.qdrant.resources | nindent 12 }}
+          {{- if .Values.qdrant.persistence.enabled }}
+          volumeMounts:
+            - name: qdrant-storage
+              mountPath: /qdrant/storage
+          {{- end }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.qdrant.nodeSelector) | fromYaml }}
+      {{- with $nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.qdrant.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $tolerations := concat (default (list) .Values.qdrant.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if .Values.qdrant.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: qdrant-storage
+      spec:
+        accessModes:
+          {{- toYaml .Values.qdrant.persistence.accessModes | nindent 10 }}
+        {{- if .Values.qdrant.persistence.storageClass }}
+        storageClassName: {{ .Values.qdrant.persistence.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.qdrant.persistence.size }}
+  {{- end }}
+{{- end }}

@@ -576,9 +576,16 @@ Fail at render time instead. */}}
        left-at-the-chart-default are both no-ops here, so neither fails. */}}
 {{- $agentGraceDefault := int (include "duplo-ai-helpdesk.duploAgent.defaultGracePeriodSeconds" .) }}
 {{- $agentGrace := int .Values.duploAgent.terminationGracePeriodSeconds }}
-{{- if and .Values.duploAgent.enabled (ne $agentGrace $agentGraceDefault) (ne $agentGrace (int .Values.gracefulDrain.fallbackGracePeriodSeconds)) }}
+{{- /* 1800 = the previous chart's default, which values files carried over from it still hold. */}}
+{{- if and .Values.duploAgent.enabled (ne $agentGrace $agentGraceDefault) (ne $agentGrace 1800) (ne $agentGrace (int .Values.gracefulDrain.fallbackGracePeriodSeconds)) }}
 {{- fail (printf "duploAgent.terminationGracePeriodSeconds (%v) is set but IGNORED while gracefulDrain.enabled=false — the agent pod renders gracefulDrain.fallbackGracePeriodSeconds (%v) instead, so the override would be silently dropped. Move the value to gracefulDrain.fallbackGracePeriodSeconds, or set gracefulDrain.enabled=true (drain-capable images required — see values.yaml)." .Values.duploAgent.terminationGracePeriodSeconds .Values.gracefulDrain.fallbackGracePeriodSeconds) }}
 {{- end }}
+{{- end }}
+{{- /* The agent's Role grants patch on pods/status across the namespace. Bound to "default", it would
+       reach every pod that runs as "default" with its token mounted (frontend, xterm, the Slack and
+       Teams backends). */}}
+{{- if and .Values.duploAgent.enabled .Values.duploAgent.rbac.create (eq (include "duplo-ai-helpdesk.duploAgent.serviceAccountName" .) "default") }}
+{{- fail "duploAgent.rbac.create=true would bind patch on pods/status to the \"default\" service account, which other pods in the namespace run as. Set duploAgent.serviceAccount.create=true or a dedicated duploAgent.serviceAccount.name, or set duploAgent.rbac.create=false." }}
 {{- end }}
 {{- /* A PDB with maxUnavailable 0 blocks ALL voluntary evictions (deadlocking node drains
        against the drain grace period), and nil renders a PDB the API server rejects. */}}
@@ -646,6 +653,20 @@ Fail at render time instead. */}}
 {{- end }}
 {{- if empty .Values.collector.serviceAccount.irsaRoleArn }}
 {{- fail "collector.serviceAccount.irsaRoleArn is required when collector.enabled=true. Set the target IAM role ARN used by collector cloud identity." }}
+{{- end }}
+{{- end }}
+{{- if .Values.qdrant.enabled }}
+{{- if not .Values.qdrant.persistence.enabled }}
+{{- fail "qdrant.persistence.enabled=false would run Qdrant with no volume, writing the index to the container filesystem where it is lost on every restart — with the pod passing all probes throughout. Qdrant requires persistent storage. Set qdrant.persistence.enabled=true (optionally with qdrant.persistence.storageClass), or set qdrant.enabled=false." }}
+{{- end }}
+{{- if gt (int .Values.qdrant.replicaCount) 1 }}
+{{- fail "qdrant.replicaCount must be 1. This chart does not configure Qdrant clustering (no QDRANT__CLUSTER__ENABLED, no 6335 peer port), so replicas > 1 would run independent Qdrant instances behind one round-robin Service — writes and reads would land on different nodes and return silently incomplete results." }}
+{{- end }}
+{{- if and .Values.qdrant.auth.existingSecret .Values.qdrant.auth.apiKey }}
+{{- fail "qdrant.auth.apiKey and qdrant.auth.existingSecret are mutually exclusive. With existingSecret set the chart creates no Secret and reads the key from it, so apiKey would be silently ignored. Set only one." }}
+{{- end }}
+{{- if and .Values.qdrant.auth.existingSecret (not .Values.qdrant.auth.existingSecretKey) }}
+{{- fail "qdrant.auth.existingSecretKey must name the key in qdrant.auth.existingSecret that holds the Qdrant API key." }}
 {{- end }}
 {{- end }}
 {{- if .Values.gateway.enabled }}
@@ -1236,20 +1257,22 @@ upgrade guard has to tell "the operator set this" apart from "the chart shipped 
 Keep in sync with values.yaml duploAgent.terminationGracePeriodSeconds — drift makes the
 default-values render fail loudly (CI renders it on every push), never silently.
 */}}
-{{- define "duplo-ai-helpdesk.duploAgent.defaultGracePeriodSeconds" -}}1800{{- end }}
+{{- define "duplo-ai-helpdesk.duploAgent.defaultGracePeriodSeconds" -}}7200{{- end }}
 
 {{/*
 Derived app drain budget: terminationGracePeriodSeconds - preStopSleepSeconds - margin.
 Context: dict with "component" and "kind" ("shutdown" -> 30s margin for the rest of host
-shutdown; "maxwait" -> 70s, staying under the shutdown ceiling). The margins are mapped
-HERE, not at call sites, so validateRequired's 100s floor (= maxwait margin 70 + 30s
-minimum budget, defined above in this file) cannot silently drift from them.
+shutdown; "hook" -> 60s, how long the agent/dind preStop hooks may wait for an idle pod
+so SIGTERM still precedes the kubelet's SIGKILL; "maxwait" -> 70s, staying under the
+shutdown ceiling). The margins are mapped HERE, not at call sites, so validateRequired's
+100s floor (= maxwait margin 70 + 30s minimum budget, defined above in this file) cannot
+silently drift from them.
 validateRequired guarantees the result is positive whenever gracefulDrain is enabled, so
 this can never emit a zero/negative budget (which would mean NO drain, silently
 inverting the feature).
 */}}
 {{- define "duplo-ai-helpdesk.drainBudget" -}}
-{{- $margin := eq .kind "shutdown" | ternary 30 70 -}}
+{{- $margin := index (dict "shutdown" 30 "hook" 60 "maxwait" 70) .kind -}}
 {{- sub (sub (int .component.terminationGracePeriodSeconds) (int .component.preStopSleepSeconds)) $margin -}}
 {{- end }}
 
@@ -1266,6 +1289,89 @@ lifecycle:
   preStop:
     exec:
       command: ["/bin/sh", "-c", "sleep {{ int .preStopSleepSeconds }}"]
+{{- end }}
+
+{{/*
+preStop for the duplo-agent container (gracefulDrain.enabled — the caller gates it).
+1. Touch the agent's drain marker: /health turns 503, readiness drops, and the Service stops
+   sending new turns here (liveness is not probed on a terminating pod).
+2. The endpoint-propagation sleep above.
+3. Poll the agent's own /health/inflight until busy == 0 — no in-flight turn, no background
+   process the turns left running, no container in the dind sidecar — so SIGTERM, and with it
+   uvicorn's shutdown, only reaches an idle pod. The dind sidecar's hook (dindDrainPreStop)
+   polls the same route, which stays reachable for exactly as long as this hook runs: uvicorn
+   closes its listening socket the moment SIGTERM arrives. Bounded by the "hook" drain budget
+   (grace - preStop - 60s). Only "connection refused" (the server is gone) or an image without
+   the busy field ends the wait early; a slow or erroring route keeps polling, since a 500 is not
+   an idle pod and the deadline bounds the wait. Straight to loopback, never via a proxy from
+   extraEnv. python3, not curl: the image guarantees python3.
+Context: the component dict (.Values.duploAgent).
+*/}}
+{{- define "duplo-ai-helpdesk.agentDrainPreStop" -}}
+lifecycle:
+  preStop:
+    exec:
+      command:
+        - /bin/sh
+        - -c
+        - |
+          touch /tmp/cca-draining
+          sleep {{ int .preStopSleepSeconds }}
+          python3 - <<'PY'
+          import json, time, urllib.error, urllib.request
+          urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({})))
+          deadline = time.monotonic() + {{ include "duplo-ai-helpdesk.drainBudget" (dict "component" . "kind" "hook") }}
+          while time.monotonic() < deadline:
+              try:
+                  with urllib.request.urlopen("http://127.0.0.1:{{ .service.targetPort }}/health/inflight", timeout=10) as r:
+                      busy = json.load(r)["busy"]
+              except OSError as e:  # URLError, HTTPError, timeouts
+                  if isinstance(getattr(e, "reason", e), ConnectionRefusedError):
+                      break  # the server is gone: nothing left to wait for
+                  time.sleep(2)
+                  continue
+              except (KeyError, ValueError):
+                  break  # an image without the busy field drains on SIGTERM instead
+              if not busy:
+                  break
+              time.sleep(2)
+          PY
+{{- end }}
+
+{{/*
+preStop for the dind sidecar (gracefulDrain.enabled and dind.enabled). The kubelet signals
+every container of a terminating pod at the same time, so without this dockerd — and every
+container a turn started or left running — would die while the agent is still draining.
+Same timeline as the agent's hook: the endpoint-propagation sleep first, then poll. dockerd
+gets SIGTERM strictly after the agent's: only once /health/inflight has been unreachable for
+three polls in a row — the agent's hook ended and uvicorn closed its listener, or the agent
+crashed; one failed poll is not that — and `docker ps -q` is empty, which still holds the
+sidecar for containers left running. An idle answer is deliberately NOT a reason to stop:
+the agent may still accept a turn that needs docker until its own hook ends. busybox wget,
+proxy env cleared for the loopback call; the docker CLI ships in the dind image. Same "hook"
+budget as the agent.
+Context: the component dict (.Values.duploAgent).
+*/}}
+{{- define "duplo-ai-helpdesk.dindDrainPreStop" -}}
+lifecycle:
+  preStop:
+    exec:
+      command:
+        - /bin/sh
+        - -c
+        - |
+          sleep {{ int .preStopSleepSeconds }}
+          deadline=$(( $(date +%s) + {{ include "duplo-ai-helpdesk.drainBudget" (dict "component" . "kind" "hook") }} ))
+          gone=0
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            inflight=$(http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY= wget -qO- -T 10 http://127.0.0.1:{{ .service.targetPort }}/health/inflight 2>/dev/null || true)
+            case "$inflight" in
+              '') gone=$((gone + 1)) ;;
+              *) gone=0 ;;
+            esac
+            if [ "$gone" -ge 3 ] && [ -z "$(docker ps -q 2>/dev/null)" ]; then break; fi
+            sleep 2
+          done
 {{- end }}
 
 {{/*
@@ -1337,4 +1443,39 @@ Authority for service-to-service token validation (JWKS at {Authority}/.well-kno
 */}}
 {{- define "duplo-ai-helpdesk.duploCloudAuthority" -}}
 {{- regexReplaceAll "/+$" (.Values.collector.controlPlaneUrl | default "" | toString | trim) "" -}}
+{{- end }}
+
+{{/*
+Qdrant selector labels
+*/}}
+{{- define "duplo-ai-helpdesk.qdrant.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: qdrant
+{{- end }}
+
+{{/*
+Name of the Qdrant Secret to use (existing or chart-managed)
+*/}}
+{{- define "duplo-ai-helpdesk.qdrant.secretName" -}}
+{{- if .Values.qdrant.auth.existingSecret }}
+{{- .Values.qdrant.auth.existingSecret }}
+{{- else }}
+{{- printf "%s-qdrant" (include "duplo-ai-helpdesk.fullname" .) }}
+{{- end }}
+{{- end }}
+
+{{/*
+Key within the Qdrant Secret holding the API key.
+
+The chart-managed Secret always uses a fixed key. auth.existingSecretKey applies ONLY to a
+caller-supplied existingSecret: if it also drove the chart-managed Secret, changing it would
+make secret.yaml's lookup dig a key that does not exist, regenerate a random key, and silently
+rotate the credential the backend's provider record still holds.
+*/}}
+{{- define "duplo-ai-helpdesk.qdrant.secretKey" -}}
+{{- if .Values.qdrant.auth.existingSecret }}
+{{- .Values.qdrant.auth.existingSecretKey }}
+{{- else }}
+{{- "api-key" }}
+{{- end }}
 {{- end }}

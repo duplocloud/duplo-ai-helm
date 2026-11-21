@@ -38,6 +38,20 @@
    'helm.sh/resource-policy: keep' and will NOT be deleted by 'helm uninstall'.
    To remove it manually:
    kubectl delete secret -n {{ .Release.Namespace }} {{ include "duplo-ai-helpdesk.fullname" . }}-secrets
+{{- if .Values.qdrant.enabled }}
+
+5. Qdrant vector database (Knowledge Base):
+   Register it under Providers -> IT -> Knowledge Base with this URL and API key.
+   URL:     http://{{ include "duplo-ai-helpdesk.fullname" . }}-qdrant.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.qdrant.service.port }}
+   API key:
+   kubectl -n {{ .Release.Namespace }} get secret {{ include "duplo-ai-helpdesk.qdrant.secretName" . }} \
+     -o jsonpath='{.data.{{ include "duplo-ai-helpdesk.qdrant.secretKey" . }}}' | base64 -d
+   {{- if not .Values.qdrant.auth.existingSecret }}
+   The Secret '{{ include "duplo-ai-helpdesk.qdrant.secretName" . }}' and the PVC
+   'qdrant-storage-{{ include "duplo-ai-helpdesk.fullname" . }}-qdrant-0' are both kept on
+   'helm uninstall'. Delete them by hand to remove the knowledge base for good.
+   {{- end }}
+{{- end }}
 
 {{- $global := .Values.tolerations | default list }}
 {{- $nfs := index .Values "nfs-server" }}

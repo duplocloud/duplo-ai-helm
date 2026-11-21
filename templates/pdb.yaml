@@ -17,7 +17,7 @@ than minAvailable so a >=2-replica service keeps making progress under drain.
 One range body so a spec change (e.g. unhealthyPodEvictionPolicy) cannot be applied
 to one component and missed on the other. maxUnavailable is validated >= 1 in
 duplo-ai-helpdesk.validateRequired: 0 would block ALL evictions (deadlocking node
-drains against the 1800s grace) and nil renders a PDB the API server rejects.
+drains against the long drain grace) and nil renders a PDB the API server rejects.
 */ -}}
 {{- range $spec := tuple
       (dict "name" "backend"     "values" .Values.backend    "selector" "duplo-ai-helpdesk.backend.selectorLabels"    "gated" true)

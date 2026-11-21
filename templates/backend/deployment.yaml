@@ -1,4 +1,5 @@
 {{- include "duplo-ai-helpdesk.validateRequired" . }}
+{{- $customCA := include "duplo-ai-helpdesk.customCA.enabled" (dict "root" . "component" "backend") }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,6 +30,11 @@ spec:
         {{- with .Values.backend.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+        {{- if $customCA }}
+        {{- with include "duplo-ai-helpdesk.customCA.podAnnotations" (dict "root" $ "component" "backend") }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- end }}
       labels:
         {{- include "duplo-ai-helpdesk.backend.selectorLabels" . | nindent 8 }}
     spec:
@@ -42,8 +48,11 @@ spec:
       serviceAccountName: {{ include "duplo-ai-helpdesk.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.backend.podSecurityContext | nindent 8 }}
-      {{- if include "duplo-ai-helpdesk.mongoInCluster" . }}
+      {{- $mongoInCluster := include "duplo-ai-helpdesk.mongoInCluster" . }}
+      {{- if or $mongoInCluster .Values.backend.initContainer.enabled $customCA }}
       initContainers:
+      {{- end }}
+      {{- if $mongoInCluster }}
         - name: wait-for-mongo
           image: {{ include "duplo-ai-helpdesk.imageRef" .Values.busyboxImage | quote }}
           imagePullPolicy: {{ .Values.busyboxImage.pullPolicy }}
@@ -61,7 +70,6 @@ spec:
               done
               echo "MongoDB is available."
       {{- else if .Values.backend.initContainer.enabled }}
-      initContainers:
         - name: wait-for-external-db
           image: "{{ .Values.backend.initContainer.image.repository }}:{{ .Values.backend.initContainer.image.tag }}"
           imagePullPolicy: {{ .Values.backend.initContainer.image.pullPolicy }}
@@ -99,6 +107,9 @@ spec:
               exit 1
           resources:
             {{- toYaml .Values.backend.initContainer.resources | nindent 12 }}
+      {{- end }}
+      {{- if $customCA }}
+        {{- include "duplo-ai-helpdesk.customCA.initContainer" (dict "root" $ "component" "backend") | nindent 8 }}
       {{- end }}
       containers:
         - name: backend
@@ -167,6 +178,9 @@ spec:
             - name: GracefulDrain__MaxWaitSeconds
               value: {{ include "duplo-ai-helpdesk.drainBudget" (dict "component" .Values.backend "kind" "maxwait") | quote }}
             {{- end }}
+            {{- if $customCA }}
+            {{- include "duplo-ai-helpdesk.customCA.env" (dict "root" $ "component" "backend") | nindent 12 }}
+            {{- end }}
             {{- /* Seeds the Global networkEgress.enabled setting at startup when none is stored
                    (DUPLOAI-5259); after that the admin's toggle decides. */}}
             {{- /* A non-bool fails in validate.yaml with a message; `and` keeps this line from failing first on a type error. */}}
@@ -206,8 +220,10 @@ spec:
           {{- if .Values.gracefulDrain.enabled }}
           {{- include "duplo-ai-helpdesk.drainPreStop" .Values.backend | nindent 10 }}
           {{- end }}
-          {{- if .Values.backend.persistence.enabled }}
+          {{- if or .Values.backend.persistence.enabled $customCA }}
           volumeMounts:
+          {{- end }}
+          {{- if .Values.backend.persistence.enabled }}
             {{- if .Values.backend.persistence.volumeMounts }}
             {{- range .Values.backend.persistence.volumeMounts }}
             - name: backend-storage
@@ -227,11 +243,19 @@ spec:
               {{- end }}
             {{- end }}
           {{- end }}
-      {{- if .Values.backend.persistence.enabled }}
+          {{- if $customCA }}
+            {{- include "duplo-ai-helpdesk.customCA.volumeMount" (dict "root" $ "component" "backend") | nindent 12 }}
+          {{- end }}
+      {{- if or .Values.backend.persistence.enabled $customCA }}
       volumes:
+      {{- end }}
+      {{- if .Values.backend.persistence.enabled }}
         - name: backend-storage
           persistentVolumeClaim:
             claimName: {{ .Values.backend.persistence.existingClaim | default (printf "%s-backend" (include "duplo-ai-helpdesk.fullname" .)) }}
+      {{- end }}
+      {{- if $customCA }}
+        {{- include "duplo-ai-helpdesk.customCA.volumes" (dict "root" $ "component" "backend") | nindent 8 }}
       {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.backend.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}

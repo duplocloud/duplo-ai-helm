@@ -1,0 +1,43 @@
+{{- if and .Values.duploAgent.enabled .Values.duploAgent.rbac.create }}
+{{- /*
+The agent annotates its OWN pod while it holds work (in-flight turns, detached background
+processes, dind containers): controller.kubernetes.io/pod-deletion-cost, so a scale-down
+removes idle pods first, and karpenter.sh/do-not-disrupt while a turn runs, so Karpenter
+leaves the node alone. RBAC cannot be scoped to "your own pod" (pod names are dynamic,
+resourceNames must be static), so this is patch on every pod in the release namespace — on
+the pods/status SUBRESOURCE only: the status strategy keeps metadata changes (annotations,
+and labels too) and discards spec changes, so this Role cannot swap another pod's image,
+whereas patch on pods could. Without it the agent logs one warning and the drain still protects the work;
+only the hint is lost. The token is projected into the agent container alone (see
+deployment.yaml) and the agent hides it from tenant commands (its sandbox floor).
+*/ -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-duplo-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: duplo-agent
+rules:
+  - apiGroups: [""]
+    resources: ["pods/status"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-duplo-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: duplo-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-duplo-agent
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "duplo-ai-helpdesk.duploAgent.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

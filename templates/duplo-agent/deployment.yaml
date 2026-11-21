@@ -1,4 +1,5 @@
 {{- if .Values.duploAgent.enabled }}
+{{- $customCA := include "duplo-ai-helpdesk.customCA.enabled" (dict "root" . "component" "duploAgent") }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,6 +30,11 @@ spec:
         {{- with .Values.duploAgent.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+        {{- if $customCA }}
+        {{- with include "duplo-ai-helpdesk.customCA.podAnnotations" (dict "root" $ "component" "duploAgent") }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- end }}
       labels:
         {{- include "duplo-ai-helpdesk.duploAgent.selectorLabels" . | nindent 8 }}
     spec:
@@ -36,12 +42,20 @@ spec:
              a magic literal (the backend omits the field instead — it never had one). */}}
       terminationGracePeriodSeconds: {{ if .Values.gracefulDrain.enabled }}{{ .Values.duploAgent.terminationGracePeriodSeconds }}{{ else }}{{ int .Values.gracefulDrain.fallbackGracePeriodSeconds }}{{ end }}
       serviceAccountName: {{ include "duplo-ai-helpdesk.duploAgent.serviceAccountName" . }}
+      # The SA token is projected into the duplo-agent container only (volume kube-api-access
+      # below). The default automount would also put it in the dind sidecar, where a turn's
+      # `docker run -v /:/x` could read it — and this chart binds that token to a patch-pods Role.
+      automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       securityContext:
         {{- toYaml .Values.duploAgent.podSecurityContext | nindent 8 }}
+      {{- if $customCA }}
+      initContainers:
+        {{- include "duplo-ai-helpdesk.customCA.initContainer" (dict "root" $ "component" "duploAgent") | nindent 8 }}
+      {{- end }}
       containers:
         - name: duplo-agent
           {{- /* No procMount or hostUsers override for networkEgress. The unmasked /proc the
@@ -70,7 +84,7 @@ spec:
           resources:
             {{- toYaml .Values.duploAgent.resources | nindent 12 }}
           {{- if .Values.gracefulDrain.enabled }}
-          {{- include "duplo-ai-helpdesk.drainPreStop" .Values.duploAgent | nindent 10 }}
+          {{- include "duplo-ai-helpdesk.agentDrainPreStop" .Values.duploAgent | nindent 10 }}
           {{- end }}
           {{- range .Values.duploAgent.extraEnv }}
           {{- if eq (toString .name) "RELEASE_TAG" }}
@@ -132,6 +146,16 @@ spec:
             # This pod's own image tag; reported on /version (images are retagged, not rebuilt).
             - name: RELEASE_TAG
               value: {{ .Values.duploAgent.image.tag | default "" | toString | quote }}
+            # Own pod identity for the busy note the agent writes to its pod annotations
+            # (core/utils/drain.py in the agent; RBAC in rbac.yaml).
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
             {{- if .Values.gracefulDrain.enabled }}
             # Drain-budget arithmetic (DUPLOAI-225): bound uvicorn's graceful shutdown to
             # (terminationGracePeriodSeconds - preStopSleepSeconds - 30s margin) so chart
@@ -175,6 +199,9 @@ spec:
                 secretKeyRef:
                   name: langfuse-secrets
                   key: agentApiKeySecret
+            {{- end }}
+            {{- if $customCA }}
+            {{- include "duplo-ai-helpdesk.customCA.env" (dict "root" $ "component" "duploAgent") | nindent 12 }}
             {{- end }}
             {{- if .Values.duploAgent.apiAuth.enforce }}
             - name: CCA_API_AUTH_TOKEN
@@ -232,8 +259,10 @@ spec:
             - name: CCA_ENABLE_DOCKER
               value: "true"
             {{- end }}
-          {{- if or .Values.duploAgent.persistence.enabled .Values.duploAgent.dind.enabled }}
           volumeMounts:
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
             {{- if .Values.duploAgent.dind.enabled }}
             - name: dind-socket
               mountPath: /var/run/dind
@@ -249,7 +278,9 @@ spec:
               {{- end }}
             {{- end }}
             {{- end }}
-          {{- end }}
+            {{- if $customCA }}
+            {{- include "duplo-ai-helpdesk.customCA.volumeMount" (dict "root" $ "component" "duploAgent") | nindent 12 }}
+            {{- end }}
         {{- if .Values.duploAgent.dind.enabled }}
         # Docker-in-Docker daemon. Mirrors the agent's efs volumeMounts so `docker run -v`
         # bind-mount paths resolve daemon-side; /var/lib/docker stays on a node-local
@@ -259,6 +290,10 @@ spec:
           imagePullPolicy: {{ .Values.duploAgent.dind.image.pullPolicy }}
           securityContext:
             privileged: true
+          {{- if .Values.gracefulDrain.enabled }}
+          # Outlive the agent's drain: see duplo-ai-helpdesk.dindDrainPreStop.
+          {{- include "duplo-ai-helpdesk.dindDrainPreStop" .Values.duploAgent | nindent 10 }}
+          {{- end }}
           # Bypass the dind image entrypoint: with TLS off it force-binds
           # tcp://0.0.0.0:2375 (an unauthenticated root daemon on the pod IP, reachable
           # from other pods) and ignores any --host we pass, causing a bind conflict.
@@ -303,8 +338,26 @@ spec:
             {{- end }}
             {{- end }}
         {{- end }}
-      {{- if or .Values.duploAgent.persistence.enabled .Values.duploAgent.dind.enabled }}
       volumes:
+        # Exactly what the kubelet automounts (token, cluster CA, namespace), mounted by hand so it
+        # reaches the duplo-agent container alone — see automountServiceAccountToken above.
+        - name: kube-api-access
+          projected:
+            defaultMode: 420
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3607
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
         {{- if .Values.duploAgent.persistence.enabled }}
         - name: efs
           persistentVolumeClaim:
@@ -317,7 +370,9 @@ spec:
           emptyDir:
             sizeLimit: {{ .Values.duploAgent.dind.storage.sizeLimit }}
         {{- end }}
-      {{- end }}
+        {{- if $customCA }}
+        {{- include "duplo-ai-helpdesk.customCA.volumes" (dict "root" $ "component" "duploAgent") | nindent 8 }}
+        {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.duploAgent.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:

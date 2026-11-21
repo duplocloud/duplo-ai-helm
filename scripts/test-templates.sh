@@ -1601,6 +1601,100 @@ else
   fail "a blank analytics.deniedColumns entry renders an empty string, not a null"
 fi
 
+echo "custom CA bundle (global.customCA)"
+
+# A syntactically PEM-shaped placeholder: the chart only checks for the BEGIN marker, never parses it.
+CA_PEM_FILE="$RENDER_DIR/custom-ca.pem"
+printf -- '-----BEGIN CERTIFICATE-----\nMIIBci1jYS10ZXN0LXBsYWNlaG9sZGVy\n-----END CERTIFICATE-----\n' > "$CA_PEM_FILE"
+CA_INLINE=(--set global.customCA.enabled=true --set-file "global.customCA.pem=$CA_PEM_FILE")
+CA_BUNDLE='value: "/etc/ssl/custom-ca/ca-bundle.crt"'
+
+render ca-off-backend templates/backend/deployment.yaml
+render ca-off-mcp templates/helpdesk-mcp/deployment.yaml
+assert_lacks "disabled: backend gets no CA init container" ca-off-backend 'custom-ca-bundle'
+assert_lacks "disabled: backend gets no SSL_CERT_FILE" ca-off-backend 'SSL_CERT_FILE'
+assert_lacks "disabled: helpdesk-mcp gets no volumes" ca-off-mcp 'volumes:'
+
+for spec in "backend:templates/backend/deployment.yaml" \
+            "duplo-agent:templates/duplo-agent/deployment.yaml" \
+            "helpdesk-mcp:templates/helpdesk-mcp/deployment.yaml"; do
+  comp="${spec%%:*}"
+  render "ca-inline-$comp" "${spec#*:}" "${CA_INLINE[@]}"
+  assert_has "inline: $comp runs the custom-ca-bundle init container" "ca-inline-$comp" '- name: custom-ca-bundle'
+  assert_has "inline: $comp mounts the combined bundle" "ca-inline-$comp" 'mountPath: /etc/ssl/custom-ca'
+  for var in SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO NODE_EXTRA_CA_CERTS; do
+    if grep -A1 -F -- "- name: $var" "$RENDER_DIR/ca-inline-$comp.yaml" | grep -Fq -- "$CA_BUNDLE"; then
+      pass "inline: $comp sets $var to the combined bundle"
+    else
+      fail "inline: $comp sets $var to the combined bundle"
+    fi
+  done
+  assert_has "inline: $comp reads the chart-managed ConfigMap" "ca-inline-$comp" 'name: test-helpdesk-custom-ca'
+  assert_has "inline: $comp rolls when the PEM changes" "ca-inline-$comp" 'checksum/custom-ca:'
+done
+
+render ca-inline-cm templates/custom-ca-configmap.yaml "${CA_INLINE[@]}"
+assert_has "inline: the chart creates the CA ConfigMap under global.customCA.key" ca-inline-cm '  ca.crt: |'
+assert_has "inline: the ConfigMap carries the PEM" ca-inline-cm 'MIIBci1jYS10ZXN0LXBsYWNlaG9sZGVy'
+
+# The backend's wait-for-mongo / wait-for-external-db init container must share one initContainers key with
+# the CA init container; a second key would silently drop one of them.
+for db in "in-cluster mongo:" "external db:--set mongodb.enabled=false --set backend.initContainer.enabled=true"; do
+  label="${db%%:*}"; read -r -a db_args <<< "${db#*:}"
+  render ca-backend-init templates/backend/deployment.yaml "${CA_INLINE[@]}" ${db_args[@]+"${db_args[@]}"}
+  if [ "$(grep -c 'initContainers:' "$RENDER_DIR/ca-backend-init.yaml")" = 1 ] \
+    && grep -Fq -- '- name: custom-ca-bundle' "$RENDER_DIR/ca-backend-init.yaml" \
+    && grep -Eq -- '- name: wait-for-(mongo|external-db)$' "$RENDER_DIR/ca-backend-init.yaml"; then
+    pass "inline ($label): backend keeps its DB wait and the CA init container under one initContainers key"
+  else
+    fail "inline ($label): backend keeps its DB wait and the CA init container under one initContainers key"
+  fi
+done
+
+render ca-backend-nopvc templates/backend/deployment.yaml "${CA_INLINE[@]}" --set backend.persistence.enabled=false
+assert_has "inline: backend without persistence still gets the CA volume" ca-backend-nopvc '- name: custom-ca-source'
+assert_lacks "inline: backend without persistence renders no PVC volume" ca-backend-nopvc 'backend-storage'
+
+render ca-collector templates/collector/deployment.yaml "${COLLECTOR_ARGS[@]}" "${CA_INLINE[@]}"
+assert_has "inline: collector runs the CA init container" ca-collector '- name: custom-ca-bundle'
+assert_has "inline: collector keeps its bootstrap mount" ca-collector 'mountPath: /mnt/bootstrap-config/'
+render ca-core-mcp templates/core-mcp/deployment.yaml "${CA_INLINE[@]}" \
+  --set coreMcp.enabled=true --set config.duploMasterUrl=https://master.example.test
+assert_has "inline: core-mcp runs the CA init container" ca-core-mcp '- name: custom-ca-bundle'
+render ca-slack templates/slack-backend/deployment.yaml "${CA_INLINE[@]}" --set slackBackend.enabled=true
+assert_has "inline: slack-backend sets NODE_EXTRA_CA_CERTS" ca-slack '- name: NODE_EXTRA_CA_CERTS'
+render ca-teams templates/teams-backend/deployment.yaml "${CA_INLINE[@]}" --set teamsBackend.enabled=true
+assert_has "inline: teams-backend sets NODE_EXTRA_CA_CERTS" ca-teams '- name: NODE_EXTRA_CA_CERTS'
+
+render ca-secret templates/helpdesk-mcp/deployment.yaml --set global.customCA.enabled=true \
+  --set global.customCA.existingSecret=corp-ca --set global.customCA.key=tls.crt
+assert_has "existingSecret: mounts the named Secret" ca-secret 'secretName: corp-ca'
+assert_has "existingSecret: reads global.customCA.key" ca-secret '- key: tls.crt'
+assert_lacks "existingSecret: no checksum annotation (the chart does not own the Secret)" ca-secret 'checksum/custom-ca'
+if helm template test "$CHART_DIR" "${BASE_ARGS[@]}" --set global.customCA.enabled=true \
+     --set global.customCA.existingConfigMap=corp-ca | grep -Fq 'name: test-helpdesk-custom-ca'; then
+  fail "existingConfigMap: the chart creates no CA ConfigMap of its own"
+else
+  pass "existingConfigMap: the chart creates no CA ConfigMap of its own"
+fi
+
+render ca-excluded templates/helpdesk-mcp/deployment.yaml "${CA_INLINE[@]}" \
+  --set 'global.customCA.excludeComponents={helpdeskMcp}'
+render ca-excluded-backend templates/backend/deployment.yaml "${CA_INLINE[@]}" \
+  --set 'global.customCA.excludeComponents={helpdeskMcp}'
+assert_lacks "excludeComponents: helpdesk-mcp opted out" ca-excluded 'custom-ca-bundle'
+assert_has "excludeComponents: backend still gets the bundle" ca-excluded-backend '- name: custom-ca-bundle'
+
+assert_render_fails "enabled with no CA source fails the render" 'needs exactly one of' \
+  --set global.customCA.enabled=true
+assert_render_fails "enabled with two CA sources fails the render" 'needs exactly one of' \
+  --set global.customCA.enabled=true --set global.customCA.existingSecret=a --set global.customCA.existingConfigMap=b
+assert_render_fails "inline PEM without a certificate fails the render" 'must contain one or more PEM certificates' \
+  --set global.customCA.enabled=true --set global.customCA.pem=not-a-cert
+assert_render_fails "a misspelled excludeComponents entry fails the render" 'unknown component "slack-backend"' \
+  --set global.customCA.enabled=true --set global.customCA.existingConfigMap=corp-ca \
+  --set 'global.customCA.excludeComponents={slack-backend}'
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1

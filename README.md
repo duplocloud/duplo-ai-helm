@@ -57,14 +57,14 @@ Add `--kubeconfig <PATH>` if not using the default kubeconfig.
 > ClickHouse and Langfuse cannot read the top-level key. See
 > [Pod Scheduling](#pod-scheduling--nodeselector--tolerations).
 
-> **With `gracefulDrain.enabled=true`**, old pods may legitimately drain for up to
-> `terminationGracePeriodSeconds` (default 30 min) during a rollout. Raise `--timeout`
-> above that (e.g. `--timeout 35m`) — at `5m`, `--wait`/`--atomic` would declare a
+> **`gracefulDrain.enabled` is on by default**, so old pods may legitimately drain for up to
+> `terminationGracePeriodSeconds` (default 30 min for the backend, 2 h for the agent) during a rollout. Raise `--timeout`
+> above that (e.g. `--timeout 2h10m`) — at `5m`, `--wait`/`--atomic` would declare a
 > mid-drain rollout failed and roll it back. The chart sets the Deployments'
 > `progressDeadlineSeconds` to grace + 600s for the same reason.
 
 > **Upgrade note — `duploAgent.terminationGracePeriodSeconds`.** It is now consumed *only*
-> when `gracefulDrain.enabled=true`. With the flag off (the default) the agent pod renders
+> when `gracefulDrain.enabled=true`. With the flag off the agent pod renders
 > `gracefulDrain.fallbackGracePeriodSeconds` (`120`, its pre-feature value) instead. An
 > install that had raised the agent knob must move that number to
 > `gracefulDrain.fallbackGracePeriodSeconds`; the render fails with that instruction rather
@@ -676,11 +676,12 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `mongodbBackup.nodeSelector` | `{}` | nodeSelector for the backup pod (merged with the global `nodeSelector`; this wins) |
 | `ingress.enabled` | `false` | Enable ingress |
 | `ingress.className` | `alb` | Ingress class (`alb` / `nginx` / `azure-application-gateway`) |
-| `gracefulDrain.enabled` | `false` | Rolling-deploy drain: elevated grace periods, preStop hooks, derived app drain budgets. Enable only with drain-capable images (see values.yaml) |
+| `gracefulDrain.enabled` | `true` | Drain for the backend and the agent: elevated grace periods, preStop hooks, derived app drain budgets. The agent's preStop hook waits until the pod is idle — no turn in flight, no background process a turn left running (detached scripts), no dind container — before SIGTERM reaches it; with `duploAgent.dind.enabled` the sidecar's hook waits the same way, so dockerd outlives the drain. Set `false` only for images that predate the drain |
 | `gracefulDrain.fallbackGracePeriodSeconds` | `120` | Agent grace period while `gracefulDrain.enabled=false` (its pre-feature value); the backend omits the field (k8s default 30s) |
-| `backend.terminationGracePeriodSeconds` / `duploAgent.terminationGracePeriodSeconds` | `1800` | Drain grace per component — consumed only when `gracefulDrain.enabled`. With the flag off, an agent value that is neither the chart default nor `fallbackGracePeriodSeconds` fails the render (see the upgrade note under [Deploy](#deploy)) |
+| `backend.terminationGracePeriodSeconds` / `duploAgent.terminationGracePeriodSeconds` | `1800` / `7200` | Drain grace per component (the agent's matches its 2 h turn limit, `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT`) — consumed only when `gracefulDrain.enabled`. With the flag off, an agent value that is neither the chart default nor `fallbackGracePeriodSeconds` fails the render (see the upgrade note under [Deploy](#deploy)) |
 | `backend.preStopSleepSeconds` / `duploAgent.preStopSleepSeconds` | `30` | preStop endpoint-propagation sleep (only when `gracefulDrain.enabled`) |
-| `backend.podDisruptionBudget.enabled` / `duploAgent.podDisruptionBudget.enabled` | `false` | PDBs (`maxUnavailable: 1`); enable only with `replicaCount >= 2` |
+| `backend.podDisruptionBudget.enabled` / `duploAgent.podDisruptionBudget.enabled` | `false` / `true` | PDBs (`maxUnavailable: 1`): a node drain evicts one pod at a time. The agent's is on by default (a no-op at one replica); the backend's is opt-in |
+| `duploAgent.rbac.create` | `false` | Role + RoleBinding (`patch` on `pods/status` in the namespace — RBAC cannot be narrowed to the pod's own annotations, but the status subresource keeps annotations and discards spec changes, so the Role cannot swap another pod's image) so the agent can annotate its own pod with how busy it is (`controller.kubernetes.io/pod-deletion-cost`; `karpenter.sh/do-not-disrupt` while a turn runs): a scale-down removes idle pods first and Karpenter leaves pods mid-turn alone. Without it the agent logs one warning and still drains on SIGTERM. Off by default because Kubernetes lets an installer grant only what it holds itself: the ai-release upgrader's Role lacks `patch` on `pods/status`, so turning this on there fails the upgrade and rolls it back. Turn it on where the installer holds that permission. It needs the agent's own service account: the render fails if the binding would go to `default`. The SA token is projected into the agent container only (never the dind sidecar) and the agent hides it from tenant commands; note that the agent's documented break-glass `CCA_DISABLE_BWRAP=true` removes that hiding, so pair it with `rbac.create=false`. A busy pod is held for up to `terminationGracePeriodSeconds` on every removal and keeps `do-not-disrupt` on its node for as long as its work runs: set the Karpenter NodePool `terminationGracePeriod`, and expect EKS managed node group updates (15-minute drain limit) to need a longer window or `force` while agents are mid-turn |
 | `backend.topologySpreadConstraints` / `duploAgent.topologySpreadConstraints` | `[]` | Optional pod spread (raw k8s syntax); recommended with gracefulDrain + `replicaCount >= 2` |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
 | `config.googleCloudProject` | `""` | GCP project ID for Vertex AI calls. Required when `config.cloudProvider=GCP` |
@@ -766,7 +767,51 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `secrets.agentApiAuthTokenPrevious` | `""` | The token being replaced, during a rotation only (chart-managed Secret only — with `secrets.existingSecret` the previous token goes in your own Secret's `CCA_API_AUTH_TOKEN_PREVIOUS`). Both sides accept it on **inbound** requests and neither ever sends it, which is what stops a 401 while the backend and agent Deployments roll independently — mid-roll a pod holding the new token talks to a pod holding the old one, and a failed agent callback is a fail-closed deny on a human approval. Rotating takes **three** upgrades, not two: a rolled pod sends only its own current value, so going straight to (token=new, previous=old) still 401s when a rolled pod calls one that has not rolled yet. Every pod must accept the new value before any pod sends it — (1) `Previous=<new>, Token=<old>`, (2) `Previous=<old>, Token=<new>`, (3) `Previous=''` — letting both Deployments finish rolling between each step. |
 | `global.nodeSelector` | `{}` | nodeSelector applied to **every** pod, sub-charts included (ClickHouse, MongoDB, Langfuse web/worker/postgresql/redis/s3, nfs-server, and their optional pods). Recommended way to pin a release to a tenant's nodes. A sub-chart's own `nodeSelector` **replaces** it rather than merging, and `clickhouse.keeper` never inherits it; see [Pod Scheduling](#pod-scheduling--nodeselector--tolerations) |
 | `nodeSelector` | `{}` | nodeSelector applied to this chart's own pods only — sub-charts cannot read it (per-component `nodeSelector` merges on top and wins; `global.nodeSelector` merges underneath). On a pinned release every pair here must also be in `global.nodeSelector`, or the render fails; for a key meant only for this chart's own pods, use `<component>.nodeSelector` |
+| `global.customCA.enabled` | `false` | Trust an extra CA (internal PKI, TLS-inspecting egress proxy) in backend, duploAgent, helpdeskMcp, coreMcp, collector, slackBackend and teamsBackend. See [Custom CA bundle](#custom-ca-bundle-internal-pki--tls-inspecting-proxies) |
+| `global.customCA.existingConfigMap` / `existingSecret` / `pem` | `""` | The CA source; set exactly one. With `pem` the chart creates ConfigMap `<fullname>-custom-ca` and rolls the pods when it changes |
+| `global.customCA.key` | `ca.crt` | Key in the ConfigMap/Secret holding the PEM certificate(s); several may be concatenated |
+| `global.customCA.excludeComponents` | `[]` | Values keys of components that must not get the bundle, e.g. `[collector]` |
+| `global.customCA.bundleMountPath` | `/etc/ssl/custom-ca` | Where `ca-bundle.crt` (system roots + custom CA) is mounted |
+| `global.customCA.resources` / `securityContext` | small limits incl. `ephemeral-storage`; non-root, read-only root FS, all caps dropped | For the init container, so it passes restricted Pod Security and policy engines that require ephemeral-storage limits |
 | `tolerations` | `[dedicated=hd:NoSchedule]` | Global tolerations applied to all pods, including the mongodb and nfs-server sub-charts (see note below) |
+
+### Custom CA bundle (internal PKI / TLS-inspecting proxies)
+
+Enterprises often sign internal endpoints with a private CA (e.g. Vault PKI) or re-sign all egress through
+a TLS-inspecting proxy (Zscaler, Palo Alto). Pods that call those endpoints then fail with
+`CERTIFICATE_VERIFY_FAILED` unless they trust that CA.
+
+```yaml
+global:
+  customCA:
+    enabled: true
+    existingConfigMap: corp-ca      # or existingSecret: corp-ca, or pem: |- -----BEGIN CERTIFICATE----- ...
+    key: ca.crt
+```
+
+An init container (`custom-ca-bundle`) concatenates the system CA bundle with your CA into an `emptyDir`
+and each covered container gets it at `/etc/ssl/custom-ca/ca-bundle.crt`, with `SSL_CERT_FILE`,
+`REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and `NODE_EXTRA_CA_CERTS` pointing at it.
+
+> Do not point those variables at your CA alone via `extraEnv`: `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and
+> `GIT_SSL_CAINFO` **replace** the default trust store, so every call to a public endpoint (LLM provider,
+> IdP, GitHub) would start failing. The combined bundle keeps the public roots.
+
+The init container runs the chart's `busyboxImage` and takes the system roots from that image, so
+mirroring or digest-pinning `busyboxImage` covers it too.
+
+On backend, duploAgent, helpdeskMcp, coreMcp and collector, variables set in the component's `extraEnv`
+are rendered after these and win. slackBackend and teamsBackend have no `extraEnv`; use
+`global.customCA.excludeComponents` to opt a component out entirely.
+
+Pods roll automatically only when the CA comes from `pem`. When it comes from `existingConfigMap` or
+`existingSecret`, the chart does not own its content, so after rotating the CA (for example, renewing a
+proxy certificate) run `kubectl rollout restart` on the covered Deployments.
+
+Not covered: frontend, xterm, langfuse-proxy, Langfuse itself, the `bedrockSubscription` Job, the installer,
+`mongodbBackup` and the duploAgent `dind` sidecar. gcloud in the agent image reads
+`CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`, not these variables; set it in `duploAgent.extraEnv` to the bundle path
+if the agent runs gcloud through the proxy.
 
 ### Langfuse login on an INTEGRATED install
 
