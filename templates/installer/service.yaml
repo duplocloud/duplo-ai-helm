@@ -1,0 +1,21 @@
+{{- if .Values.installer.enabled }}
+{{- /* ClusterIP with no type value, and no ingress or route names it, so only pods in the cluster reach the
+       installer. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "duplo-ai-helpdesk.installer.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: installer
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ .Values.installer.port }}
+      targetPort: {{ include "duplo-ai-helpdesk.installer.portName" . }}
+      protocol: TCP
+  selector:
+    {{- include "duplo-ai-helpdesk.installer.selectorLabels" . | nindent 4 }}
+{{- end }}

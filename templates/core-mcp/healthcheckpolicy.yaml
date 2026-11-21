@@ -12,7 +12,7 @@ spec:
     config:
       type: HTTP
       httpHealthCheck:
-        port: {{ .Values.coreMcp.service.port }}
+        port: {{ .Values.coreMcp.service.targetPort }}
         requestPath: /health
     checkIntervalSec: 10
     timeoutSec: 5

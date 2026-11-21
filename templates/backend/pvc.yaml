@@ -1,7 +1,11 @@
 {{- if and .Values.backend.persistence.enabled (not .Values.backend.persistence.existingClaim) }}
 {{- $nfsServer := index .Values "nfs-server" }}
+{{- $fs := .Values.filestore }}
 {{- $sc := .Values.backend.persistence.storageClass }}
-{{- if and (not $sc) $nfsServer.enabled }}
+{{- $static := and $fs.enabled $fs.existingInstance.ip }}
+{{- if and (not $sc) $fs.enabled (not $static) }}
+{{- $sc = include "duplo-ai-helpdesk.filestore.storageClassName" . }}
+{{- else if and (not $sc) $nfsServer.enabled }}
 {{- $sc = $nfsServer.storageClass.name }}
 {{- end }}
 apiVersion: v1
@@ -15,10 +19,13 @@ metadata:
 spec:
   accessModes:
     {{- toYaml .Values.backend.persistence.accessModes | nindent 4 }}
-  {{- if $sc }}
+  {{- if $static }}
+  storageClassName: ""
+  volumeName: {{ include "duplo-ai-helpdesk.filestore.pvName" . }}
+  {{- else if $sc }}
   storageClassName: {{ $sc | quote }}
   {{- end }}
   resources:
     requests:
-      storage: {{ .Values.backend.persistence.size }}
+      storage: {{ if $fs.enabled }}{{ $fs.size }}{{ else }}{{ .Values.backend.persistence.size }}{{ end }}
 {{- end }}

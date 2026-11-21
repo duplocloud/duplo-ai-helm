@@ -1,8 +1,37 @@
 {{- if and .Values.gateway.enabled .Values.gateway.internal.enabled }}
 {{- $fullName := include "duplo-ai-helpdesk.fullname" . }}
-{{- $internalListener := ternary "https" "http" .Values.gateway.internal.tls.enabled }}
+{{- $tlsEnabled := .Values.gateway.internal.tls.enabled }}
+{{- if $tlsEnabled }}
+# Internal HTTP → HTTPS redirect — answers port 80 on the internal Gateway with
+# a 301 to the same URL on 443.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullName }}-internal-http-redirect
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: httproute-internal-redirect
+spec:
+  parentRefs:
+    - name: {{ $fullName }}-internal
+      namespace: {{ .Release.Namespace }}
+      sectionName: http
+  {{- if .Values.gateway.internal.hostname }}
+  hostnames:
+    - {{ .Values.gateway.internal.hostname | quote }}
+  {{- end }}
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+---
+{{- end }}
 # Internal HTTPRoute — routes internal traffic (e.g. backend → duplo-agent)
-# through the internal Gateway without any public exposure.
+# through the internal Gateway without any public exposure. Uses the https
+# listener when TLS is on, otherwise http.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -15,7 +44,7 @@ spec:
   parentRefs:
     - name: {{ $fullName }}-internal
       namespace: {{ .Release.Namespace }}
-      sectionName: {{ $internalListener }}
+      sectionName: {{ ternary "https" "http" $tlsEnabled }}
   {{- if .Values.gateway.internal.hostname }}
   hostnames:
     - {{ .Values.gateway.internal.hostname | quote }}

@@ -1,0 +1,12 @@
+{{- if .Values.installer.enabled }}
+{{- /* The installer's state and last result, which it writes by merge patch. Rendered here so its Role needs no
+       create, and with no data, so a helm upgrade leaves the keys the installer wrote. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "duplo-ai-helpdesk.installer.statusConfigMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: installer-status
+{{- end }}

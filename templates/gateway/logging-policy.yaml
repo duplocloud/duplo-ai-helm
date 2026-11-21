@@ -1,0 +1,41 @@
+{{- if .Values.gateway.enabled }}
+{{- $fullName := include "duplo-ai-helpdesk.fullname" . }}
+{{- /* GKE turns load balancer request logging on (every request) when no policy says
+       otherwise, so this always renders and sets it from gateway.logging.enabled (off by default).
+       Every chart Service a Gateway HTTPRoute can send traffic to. GKE allows one
+       GCPBackendPolicy per Service, so it covers both Gateways. slack-backend is left
+       out because the chart creates no Service for it. */}}
+{{- $services := list "backend" "frontend" }}
+{{- if .Values.helpdeskMcp.enabled }}{{- $services = append $services "helpdesk-mcp" }}{{- end }}
+{{- if and .Values.coreMcp.enabled .Values.config.duploMasterUrl }}{{- $services = append $services "core-mcp" }}{{- end }}
+{{- if .Values.duploAgent.enabled }}{{- $services = append $services "duplo-agent" }}{{- end }}
+{{- if .Values.xterm.enabled }}{{- $services = append $services "xterm" }}{{- end }}
+{{- if .Values.teamsBackend.enabled }}{{- $services = append $services "teams-backend" }}{{- end }}
+{{- if (index .Values "langfuse-stack").enabled }}{{- $services = append $services "langfuse-proxy" }}{{- end }}
+{{- range $services }}
+---
+# HTTP request logging for this Service's load balancer backend. Off unless
+# gateway.logging.enabled; sampleRate is in millionths.
+apiVersion: networking.gke.io/v1
+kind: GCPBackendPolicy
+metadata:
+  name: {{ $fullName }}-{{ . }}-logging
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ . }}
+spec:
+  default:
+    logging:
+      {{- if $.Values.gateway.logging.enabled }}
+      enabled: true
+      sampleRate: {{ int64 $.Values.gateway.logging.sampleRate }}
+      {{- else }}
+      enabled: false
+      {{- end }}
+  targetRef:
+    group: ""
+    kind: Service
+    name: {{ $fullName }}-{{ . }}
+{{- end }}
+{{- end }}

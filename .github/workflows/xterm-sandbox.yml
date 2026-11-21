@@ -1,0 +1,165 @@
+# The xterm server runs every operator shell in bwrap as uid 1001, mounting a fresh /proc for a new PID namespace. This
+# runs that command line in kind, one pod per pod security setting, and records which settings let it run and whether
+# a sandbox can read the environment of another process of the same uid. The chart-default row uses the xterm
+# settings the chart renders, and must run without exposing that environment.
+name: xterm sandbox (kind)
+
+on:
+  pull_request:
+    paths:
+      - 'templates/xterm/**'
+      - '.github/xterm-sandbox/**'
+      - '.github/workflows/xterm-sandbox.yml'
+      - 'values.yaml'
+  # The dev pipeline moves xterm.image.tag by pushing straight to dev, with no pull request, so the proof also runs there.
+  push:
+    branches:
+      - dev
+    paths:
+      - 'templates/xterm/**'
+      - '.github/xterm-sandbox/**'
+      - '.github/workflows/xterm-sandbox.yml'
+      - 'values.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sandbox:
+    name: Sandbox (${{ matrix.kubernetes }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kubernetes: v1.37.0
+            node_image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          - kubernetes: v1.34.11
+            node_image: kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
+    steps:
+      - uses: actions/checkout@v4
+
+      # Ubuntu 24.04 runners deny unprivileged user namespaces to unconfined processes through AppArmor. Cluster nodes
+      # do not apply that restriction, so the runner is set to match them.
+      - name: Host user namespaces
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          echo "kernel $(uname -r), user.max_user_namespaces $(sysctl -n user.max_user_namespaces)"
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - uses: helm/kind-action@v1
+        with:
+          version: v0.33.0
+          cluster_name: xterm-sandbox
+          node_image: ${{ matrix.node_image }}
+
+      # A kind node is itself a container, and its /sys is not fully visible, so the kernel refuses the sysfs mount of a
+      # user-namespaced pod's sandbox. A second, unmasked sysfs mount on the node satisfies that check (kind issue 3436).
+      # Nodes that are not containers do not need this.
+      - name: Let kind nodes start user-namespaced pods
+        run: docker exec xterm-sandbox-control-plane sh -c 'mkdir -p /mnt/sysfs && mount -t sysfs none /mnt/sysfs && chmod 755 /kind/bin'
+
+      - name: Versions
+        run: |
+          kubectl version
+          docker exec xterm-sandbox-control-plane sh -c 'containerd --version; runc --version | head -1; uname -r'
+          kind version
+          kubectl get --raw /metrics | grep -E 'kubernetes_feature_enabled\{name="(UserNamespacesSupport|ProcMountType)"' || true
+
+      - name: Probe image
+        run: |
+          docker build -t xterm-sandbox-probe:ci .github/xterm-sandbox
+          docker save xterm-sandbox-probe:ci | docker exec -i xterm-sandbox-control-plane ctr -n k8s.io images import -
+
+      - name: Render the chart's xterm deployment
+        run: |
+          render() {
+            helm template t . --set secrets.existingSecret=ci-placeholder-secret --set backend.persistence.storageClass=standard \
+              "$@" --show-only templates/xterm/deployment.yaml
+          }
+          render > /tmp/xterm-deployment.yaml
+          render --set xterm.privileged=true > /tmp/xterm-deployment-privileged.yaml
+
+      - name: Run the variants
+        run: |
+          echo "### Kubernetes ${{ matrix.kubernetes }}" >> "$GITHUB_STEP_SUMMARY"
+          bash .github/xterm-sandbox/run-variants.sh xterm-sandbox-probe:ci /tmp/xterm-deployment.yaml /tmp/xterm-deployment-privileged.yaml
+          cat /tmp/xterm-sandbox-results.tsv
+
+      - name: Kubelet log on user namespaces
+        if: always()
+        run: docker exec xterm-sandbox-control-plane journalctl -u kubelet --no-pager | grep -i -E 'userns|user namespace|idmap|hostUsers' | tail -30 || true
+
+  # The chart's xterm Deployment as rendered, with the real xterm and SSO proxy images, in a user-namespaced pod: the
+  # server answers, runs as 1001 inside the pod's user namespace, and the shell command line runs in its container.
+  install:
+    name: Install (chart xterm pod)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NS: xterm-install
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - uses: helm/kind-action@v1
+        with:
+          version: v0.33.0
+          cluster_name: xterm-sandbox
+          node_image: kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
+
+      - name: Let kind nodes start user-namespaced pods
+        run: docker exec xterm-sandbox-control-plane sh -c 'mkdir -p /mnt/sysfs && mount -t sysfs none /mnt/sysfs && chmod 755 /kind/bin'
+
+      - name: Install the xterm pod
+        run: |
+          set -euo pipefail
+          # The proxy's init container renders nginx's server block from the portal URL and refuses an empty one, so the
+          # pod needs the placeholder the chart's other CI installs set (helm-build.yml).
+          helm template hd . -n "$NS" --set secrets.existingSecret=ci-placeholder-secret \
+            --set backend.persistence.storageClass=standard \
+            --set config.authFrontendBaseUrl=https://helpdesk.ci.example.com \
+            --show-only templates/xterm/secret.yaml --show-only templates/xterm/deployment.yaml > /tmp/xterm.yaml
+          kubectl create namespace "$NS"
+          kubectl -n "$NS" apply -f /tmp/xterm.yaml
+          deploy=$(yq 'select(.kind == "Deployment") | .metadata.name' /tmp/xterm.yaml)
+          echo "DEPLOY=$deploy" >> "$GITHUB_ENV"
+          kubectl -n "$NS" rollout status "deployment/$deploy" --timeout=300s || {
+            kubectl -n "$NS" describe pods | tail -40; exit 1; }
+
+      - name: Server, user and sandbox inside the pod
+        run: |
+          set -euo pipefail
+          x() { kubectl -n "$NS" exec "deployment/$DEPLOY" -c xterm -- "$@"; }
+          echo "uid: $(x id -u)"; [[ "$(x id -u)" == 1001 ]]
+          echo "uid_map: $(x cat /proc/self/uid_map | tr -s ' ')"
+          x cat /proc/self/uid_map | awk '$1 == 0 && $2 == 0 { exit 1 }'
+          x node -e "fetch('http://127.0.0.1:6060/health').then(r => { console.log('health', r.status); process.exit(r.ok ? 0 : 1) })"
+          x mkdir -p /tmp/terminal-containers/ci/home/user
+          # shellcheck disable=SC2016 # the command substitutions run inside the sandbox
+          out=$(x bwrap --tmpfs /tmp --die-with-parent --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /bin /bin \
+                  --ro-bind /opt /opt --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 --proc /proc --dev-bind /dev /dev \
+                  --bind /tmp/terminal-containers/ci/home/user /home/user --share-net --unshare-pid --chdir /home/user \
+                  bash -c 'echo "SANDBOX_OK uid=$(id -u) pids=$(ls -d /proc/[0-9]* | wc -l)"; command -v kubectl')
+          echo "$out"
+          grep -q '^SANDBOX_OK' <<<"$out"
+
+      - name: Proxy container
+        run: |
+          set -euo pipefail
+          sleep 20
+          pod=$(kubectl -n "$NS" get pods -o name | head -1)
+          kubectl -n "$NS" get "$pod" -o jsonpath='{range .status.containerStatuses[*]}{.name} ready={.ready} restarts={.restartCount}{"\n"}{end}'
+          kubectl -n "$NS" logs "$pod" -c proxy --tail=20
+          [[ "$(kubectl -n "$NS" get "$pod" -o jsonpath='{.status.containerStatuses[?(@.name=="proxy")].restartCount}')" == 0 ]]

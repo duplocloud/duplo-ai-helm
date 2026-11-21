@@ -12,7 +12,7 @@ spec:
     config:
       type: TCP
       tcpHealthCheck:
-        port: {{ .Values.xterm.service.port }}
+        port: {{ .Values.xterm.service.targetPort }}
     checkIntervalSec: 10
     timeoutSec: 5
     healthyThreshold: 2

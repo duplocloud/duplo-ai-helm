@@ -1,0 +1,33 @@
+{{- $claim := include "duplo-ai-helpdesk.mongodb.selfHostedDataClaim" . }}
+{{- if and (include "duplo-ai-helpdesk.mongodb.migrateFromBitnami" .)
+      (not (lookup "v1" "PersistentVolumeClaim" .Release.Namespace $claim)) }}
+{{- /*
+The self-hosted StatefulSet's data claim, created in the move's pre-upgrade hooks so the dump Job
+(mongodb/migrate-dump-job.yaml) can write the Bitnami dump onto the volume the bootstrap restores it from. The
+StatefulSet adopts it by name. Helm deletes a hook object only by its delete policy, and the empty one stands in for the
+before-hook-creation default, which would delete this volume on the next hook run. Helm never deletes a hook on
+uninstall. The lookup renders it only when no claim exists, since Helm cannot create one over an existing claim.
+*/}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $claim }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mongodb-selfhosted
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: ""
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.mongodb.persistence.storageClass }}
+  storageClassName: {{ .Values.mongodb.persistence.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.mongodb.persistence.size | default "8Gi" }}
+{{- end }}

@@ -61,3 +61,11 @@
    sub-chart(s) above, or their pods will stay Pending on tainted nodes. The chart defaults keep these in sync via a YAML anchor
    (`&hdTolerations`); this warning means an override has diverged from the global list.
 {{- end }}
+{{- if and .Values.duploAgent.enabled .Values.duploAgent.dind.enabled (not .Values.duploAgent.dind.egress.enabled) }}
+
+WARNING: duploAgent.dind is on with duploAgent.dind.egress.enabled=false (the default). Every
+ticket drives one shared docker daemon: `docker run -v /data:/x` reads other tickets' files,
+`docker ps`/`exec` reach their containers, and containers, image pulls and builds can reach any
+host, even with network egress control turned on in Agent Policies → Network Egress. Set
+duploAgent.dind.egress.enabled=true to seal dind (needs an agent image that ships /opt/cca-dind).
+{{- end }}

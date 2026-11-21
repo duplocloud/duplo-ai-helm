@@ -3,7 +3,25 @@
 {{- end }}
 
 {{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled }}
-  {{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. Set exactly one — use mongodb.enabled=true for the Bitnami sub-chart (amd64), or mongodb.selfHosted.enabled=true for the multi-arch StatefulSet (Graviton/arm64)." }}
+  {{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. The self-hosted StatefulSet is the default (mongodb.selfHosted.enabled=true); to stay on the Bitnami sub-chart, set mongodb.enabled=true and mongodb.selfHosted.enabled=false." }}
+{{- end }}
+
+{{- /* A release on an external MongoDB that upgrades into the self-hosted default would point the backend at an empty
+in-cluster server and ignore its own connection string without an error. */}}
+{{- if and .Values.secrets.mongoDbConnectionString .Values.mongodb.selfHosted.enabled }}
+  {{- fail "secrets.mongoDbConnectionString is set, which names an external MongoDB, and mongodb.selfHosted.enabled is true (the default), which would point the backend at an empty in-cluster server instead. To keep the external MongoDB, set mongodb.selfHosted.enabled=false." }}
+{{- end }}
+
+{{- /* The MongoDB connection string reaches every workload from the release Secret (MongoDB__ConnectionString).
+An extraEnv entry with that name overrides it for that one workload, since explicit env beats envFrom, so that workload
+reads a different database than every other one and nothing reports it. Config keys are case-insensitive, so any
+spelling counts, and a valueFrom entry is the same override. */}}
+{{- range $workload := list "backend" "collector" "coreMcp" "duploAgent" "helpdeskMcp" "installer" "langfuseProxy" }}
+  {{- range ((index $.Values $workload) | default dict).extraEnv | default list }}
+    {{- if has (lower (toString .name)) (list "mongodb__connectionstring" "helpdesk_mongo_connection_string") }}
+      {{- fail (printf "%s.extraEnv sets %s. The MongoDB connection string goes in secrets.mongoDbConnectionString (with mongodb.selfHosted.enabled=false and mongodb.enabled=false for an external MongoDB-compatible database), or in the MongoDB__ConnectionString key of secrets.existingSecret, so every workload reads the same one. In extraEnv it overrides the release Secret for %s only. Remove the extraEnv entry." $workload .name $workload) }}
+    {{- end }}
+  {{- end }}
 {{- end }}
 
 {{- if and .Values.externalClickhouse.connectionUrl .Values.externalClickhouse.existingSecret }}
@@ -16,10 +34,20 @@
       "Use externalClickhouse.existingSecret") }}
 {{- end }}
 
-{{- /* lookup returns an empty map under helm template and when the Secret does not exist yet: skip then. */}}
-{{- if .Values.secrets.existingSecret }}
-  {{- $existing := lookup "v1" "Secret" .Release.Namespace .Values.secrets.existingSecret }}
-  {{- if and $existing (not (hasKey ($existing.data | default dict) "DuploCloud__PairingAudience")) }}
-    {{- fail (printf "secrets.existingSecret %q has no DuploCloud__PairingAudience key. Add it (format duplo-helpdesk-pairing:<namespace>:<32 random characters>); the backend and the collector both read it from this Secret." .Values.secrets.existingSecret) }}
-  {{- end }}
+{{- if and .Values.externalClickhouse.connectionUrl .Values.externalClickhouse.existingSecret }}
+  {{- fail "externalClickhouse.connectionUrl and externalClickhouse.existingSecret are mutually exclusive. Set only one" }}
+{{- end }}
+
+{{- if and .Values.secrets.existingSecret (or .Values.externalClickhouse.connectionUrl .Values.secrets.clickHouseConnectionString) }}
+  {{- fail (printf "%s %s"
+      "secrets.existingSecret is set, so externalClickhouse.connectionUrl and secrets.clickHouseConnectionString are not applied."
+      "Use externalClickhouse.existingSecret") }}
+{{- end }}
+
+{{- /* The backend seeds the Global network-egress toggle from this at first startup and refuses to
+start on a value that is not a bool (DUPLOAI-5259), so a quoted "true" or a --set-string fails
+here, at render time, with a message naming the value. */}}
+{{- $egressSeed := dig "networkEgress" "enabled" false (.Values.bootstrap | default dict) }}
+{{- if not (kindIs "bool" $egressSeed) }}
+  {{- fail (printf "bootstrap.networkEgress.enabled must be true or false (unquoted); got %q. It seeds the Global network-egress toggle on first startup (DUPLOAI-5259)." (toString $egressSeed)) }}
 {{- end }}
