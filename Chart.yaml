@@ -1,12 +1,25 @@
 apiVersion: v2
 name: helpdesk
-description: AI Helpdesk application (backend + frontend + MongoDB + ClickHouse)
+description: >-
+  DuploCloud Helpdesk: the AI agent, backend, frontend and MCP servers, with MongoDB, ClickHouse and optional
+  Langfuse observability.
 type: application
 version: 0.2.25
 appVersion: "0.2.24.1"
+home: https://duplocloud.com
+sources:
+  - https://github.com/duplocloud/helm
+keywords:
+  - duplocloud
+  - helpdesk
+  - ai-agent
+  - devops
+maintainers:
+  - name: DuploCloud
+    url: https://duplocloud.com
 
 dependencies:
-  # Our quay.io fork of Bitnami mongodb 15.6.26, not the Bitnami repo. Two
+  # DuploCloud's quay.io fork of Bitnami mongodb 15.6.26, not the Bitnami repo. Two
   # changes, nothing else:
   # - backup/cronjob.yaml renders backup.cronjob.nodeSelector (upstream
   #   15.6.26 has no nodeSelector for that CronJob). This patch used to live
@@ -14,7 +27,7 @@ dependencies:
   #   `helm dependency build` replaces with the stock chart, so published
   #   charts silently lost it.
   # - arbiter, hidden and backup.cronjob default nodeSelector to a tpl string
-  #   that renders .Values.global.nodeSelector (DUPLOAI-4477), the same as the
+  #   that renders .Values.global.nodeSelector, the same as the
   #   langfuse fork's datastores. Setting these defaults from this chart's
   #   values.yaml instead works too, but makes Helm print a "cannot overwrite
   #   table with non table" warning for each of them on every render.
@@ -30,9 +43,9 @@ dependencies:
     version: "9.x.x"
     repository: https://charts.bitnami.com/bitnami
     condition: clickhouse.enabled
-  # Our quay.io fork of the upstream kubernetes-sigs chart 1.8.0. One change:
+  # DuploCloud's quay.io fork of the upstream kubernetes-sigs chart 1.8.0. One change:
   # nodeSelector defaults to a tpl string that renders
-  # .Values.global.nodeSelector (DUPLOAI-4477), and the StatefulSet tpl-renders
+  # .Values.global.nodeSelector, and the StatefulSet tpl-renders
   # a string value; upstream passes nodeSelector through toYaml only, so it
   # could not inherit the parent's global.nodeSelector at all. Re-apply when
   # rebuilding from a newer upstream. Exact-pinned like the forks below.
@@ -47,15 +60,14 @@ dependencies:
   # subchart's resource names, and an uppercase letter yields names the
   # Kubernetes API rejects (RFC 1123).
   #
-  # Points at our own quay.io mirror, not the upstream langfuse-k8s repo: the
+  # Points at DuploCloud's quay.io mirror, not the upstream langfuse-k8s repo: the
   # upstream 1.5.38 bundles a clickhouse + nested zookeeper subchart (~790KB
   # unpacked) that this chart never renders -- langfuse-stack.clickhouse.deploy
   # is unconditionally rejected by validateRequired, since Langfuse always uses
   # the parent chart's shared ClickHouse instance instead. 1.5.38-duplocloud.1
   # is that same upstream release with only the dead clickhouse dependency
-  # removed from its Chart.yaml; nothing else changed. See PR #58 review
-  # finding I6. 1.5.38-duplocloud.2 additionally inherits
-  # .Values.global.nodeSelector (DUPLOAI-4477): the web and worker Deployments
+  # removed from its Chart.yaml; nothing else changed. 1.5.38-duplocloud.2 additionally inherits
+  # .Values.global.nodeSelector: the web and worker Deployments
   # fall back to it, and the bundled postgresql, valkey and minio values.yaml
   # default nodeSelector to a tpl string that renders it. 1.5.38-duplocloud.3
   # extends those defaults to every pod the datastores can render: postgresql

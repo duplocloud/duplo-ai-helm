@@ -324,7 +324,7 @@ seccompProfile:
 {{/*
 The configured Bedrock subscription image when it is an official AWS CLI image, otherwise empty. Those images are
 Amazon Linux. The job's script runs on the Debian 13 busybox copied in from busyboxImage, which cannot load its libc
-there ("GLIBC_2.38 not found"), so the hook fails and takes the install or upgrade with it (DUPLOAI-4786). Charts
+there ("GLIBC_2.38 not found"), so the hook fails and takes the install or upgrade with it. Charts
 before 0.2.25 defaulted to amazon/aws-cli:latest, and a release whose stored values carry every old default still
 pins it, so the chart treats such an image as unset rather than failing on it. The official image is amazon/aws-cli
 on Docker Hub and aws-cli/aws-cli on ECR Public; the match ignores the registry and case, so mirrors are caught too.
@@ -528,7 +528,7 @@ manages that Secret's contents.
 Fails if nfs-server is enabled alongside an explicit storageClass (conflicting config).
 */}}
 {{- define "duplo-ai-helpdesk.validateRequired" -}}
-{{- /* secrets.langfuseClickHouseConnectionString was removed (DUPLOAI-4514): session search is
+{{- /* secrets.langfuseClickHouseConnectionString was removed: session search is
        gated on langfuse-stack.enabled alone, so a value left set would be silently ignored. Fail
        loudly instead. Only a non-empty value fails -- values files that carry every chart key
        hold it as '', which is harmless. No version in the message: the chart version and
@@ -536,7 +536,7 @@ Fails if nfs-server is enabled alongside an explicit storageClass (conflicting c
 {{- if .Values.secrets.langfuseClickHouseConnectionString }}
 {{- fail "secrets.langfuseClickHouseConnectionString has been removed. External Langfuse ClickHouse is not supported (Audit Logs' externalClickhouse.* is unaffected); Langfuse session search requires langfuse-stack.enabled=true. Remove the value (DUPLOAI-4514)." }}
 {{- end }}
-{{- /* duploAgent.networkEgress.enabled was removed (DUPLOAI-5259): the backend seeds the Global
+{{- /* duploAgent.networkEgress.enabled was removed: the backend seeds the Global
        toggle from bootstrap.networkEgress.enabled. An install that set it to true to turn egress on
        would otherwise come up with egress off and nothing saying why, so fail and name the new key.
        false asked for what is now the default, so it still renders. */}}
@@ -989,7 +989,7 @@ Returns "true" when global.nodeSelector carries every key of the top-level
 nodeSelector with the same value, i.e. sub-charts inherit the same pinning as
 this chart's own pods. Takes the root context.
 Kept as a marker as well: the ai-ops install skill detects a chart with
-global.nodeSelector support (DUPLOAI-4477) by grepping templates/ for this
+global.nodeSelector support by grepping templates/ for this
 define, so do not rename or remove it.
 */}}
 {{- define "duplo-ai-helpdesk.globalCoversNodeSelector" -}}
@@ -1392,7 +1392,7 @@ the per-deployment secret.
 Name of the chart-managed shared Secret: the home for every value the chart GENERATES (or derives) and that a
 workload must still receive when secrets.existingSecret is set. The chart does not render its own Secret in that
 case and never writes into the operator's, so a generated value kept there would have to be added by hand on
-upgrade (DUPLOAI-4760). This Secret always renders and carries helm.sh/resource-policy: keep.
+upgrade. This Secret always renders and carries helm.sh/resource-policy: keep.
 
 To add a value: (1) add a key to templates/chart-managed-shared-secrets.yaml using the managedSecretValue helper,
 (2) point the consumer's secretKeyRef at managedSecretName. Nothing else; do not use envFrom for it.

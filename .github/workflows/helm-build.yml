@@ -266,7 +266,7 @@ jobs:
             --set duploAgent.terminationGracePeriodSeconds=1800 \
             > /dev/null
 
-      # DUPLOAI-3676: Kubernetes merges a container's ports array on containerPort, so an upgrade that moves the
+      # Kubernetes merges a container's ports array on containerPort, so an upgrade that moves the
       # port can leave the old entry behind, and two entries sharing a name are rejected. The frontend port name
       # therefore carries its number, and both probes must reference that same name.
       - name: Frontend container port name carries its number and the probes match
@@ -439,7 +439,7 @@ jobs:
 
       # Audit Logs alone -- clickhouse.enabled=true with langfuse-stack.enabled=false -- is a SHIPPED path
       # that neither render above covers: the default render has no ClickHouse and the Langfuse render has
-      # both. The clickhouse.nodeSelector guard now applies here too (PR #58 I1 follow-up), so this render
+      # both. The clickhouse.nodeSelector guard now applies here too, so this render
       # must (a) succeed with the key set, (b) produce zero Langfuse objects, and (c) fail with the guard's
       # own message when the key is missing -- the upgrade regression the README's upgrade note documents.
       - name: Helm template (audit logs only, no langfuse)
