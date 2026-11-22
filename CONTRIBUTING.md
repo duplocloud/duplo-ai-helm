@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest in the DuploCloud Helpdesk Helm chart.
+Thanks for your interest in the DuploCloud AI Helm chart.
 
 ## Issues
 
