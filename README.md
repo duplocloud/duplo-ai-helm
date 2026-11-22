@@ -1,7 +1,7 @@
-# DuploCloud Helpdesk Helm Chart
+# DuploCloud AI Helm Chart
 
-The Helm chart for [DuploCloud](https://duplocloud.com) **Helpdesk**, published to
-`oci://quay.io/duplocloud/helpdesk`.
+The Helm chart for **DuploCloud AI** by [DuploCloud](https://duplocloud.com). The chart is still named `helpdesk`
+and is published to `oci://quay.io/duplocloud/helpdesk`.
 
 - [Overview](#overview)
 - [Install](#deploy)
@@ -13,13 +13,13 @@ The Helm chart for [DuploCloud](https://duplocloud.com) **Helpdesk**, published 
 
 ## Overview
 
-This chart deploys the DuploCloud Helpdesk application stack:
+This chart deploys the DuploCloud AI application stack:
 
 - **Backend** — ASP.NET Core API server
 - **Frontend** — nginx-served SPA
 - **Agent** (`duploAgent`) — the AI agent runtime that works tickets, with an optional Docker-in-Docker sidecar. Its
   environment variables use the `CCA_` prefix
-- **MCP servers** — `helpdeskMcp` and `coreMcp`, Model Context Protocol servers for Helpdesk and the DuploCloud platform
+- **MCP servers** — `helpdeskMcp` and `coreMcp`, Model Context Protocol servers for DuploCloud AI and the DuploCloud platform
 - **MongoDB** - Bitnami subchart on MongoDB 8.0.34 (amd64 only) by default. A self-hosted StatefulSet on the hardened MongoDB 8.0 image is opt-in (see [Self-hosted MongoDB](#self-hosted-mongodb))
 - **ClickHouse** — Bitnami subchart; single-node, indexed store shared by the self-service Audit Logs search screen and (when enabled) Langfuse's trace storage — one instance, not one per feature
 - **Langfuse** — optional LLM observability platform, fronted by an SSO auth proxy; uses the shared ClickHouse above rather than bundling its own
@@ -223,8 +223,8 @@ Flux's HelmRelease uses the Helm SDK, which runs `lookup` against the cluster, s
 
 ```yaml
 config:
-  authFrontendBaseUrl: https://ai-helpdesk.example.com
-  authAllowedOrigins: https://ai-helpdesk.example.com,http://localhost:4200
+  authFrontendBaseUrl: https://duplo-ai.example.com
+  authAllowedOrigins: https://duplo-ai.example.com,http://localhost:4200
   authSuperUsers: admin@example.com
   infraRegion: us-east-1          # AWS region
   storageProvider: "0"            # 0 = S3
@@ -251,7 +251,7 @@ backend:
     mountPath: /data/ai-helpdesk
   serviceAccount:
     annotations:
-      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/ai-helpdesk-backend-role
+      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/duplo-ai-backend-role
 
 mongodb:
   auth:
@@ -294,8 +294,8 @@ parameters:
 
 ```yaml
 config:
-  authFrontendBaseUrl: https://ai-helpdesk.example.com
-  authAllowedOrigins: https://ai-helpdesk.example.com,http://localhost:4200
+  authFrontendBaseUrl: https://duplo-ai.example.com
+  authAllowedOrigins: https://duplo-ai.example.com,http://localhost:4200
   authSuperUsers: admin@example.com
   infraRegion: us-central1          # GCP region
   storageProvider: "0"              # 0 = GCS (S3-compatible via HMAC keys)
@@ -309,9 +309,9 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-body-size: "1g"   # allow large extension-bundle uploads
     cert-manager.io/cluster-issuer: letsencrypt-prod   # requires cert-manager
   tls:
-    - secretName: ai-helpdesk-tls
+    - secretName: duplo-ai-tls
       hosts:
-        - ai-helpdesk.example.com
+        - duplo-ai.example.com
 
 backend:
   persistence:
@@ -322,7 +322,7 @@ backend:
     mountPath: /data/ai-helpdesk
   serviceAccount:
     annotations:
-      iam.gke.io/gcp-service-account: ai-helpdesk@<GCP_PROJECT>.iam.gserviceaccount.com
+      iam.gke.io/gcp-service-account: duplo-ai@<GCP_PROJECT>.iam.gserviceaccount.com
 
 mongodb:
   auth:
@@ -365,8 +365,8 @@ allowVolumeExpansion: true
 
 ```yaml
 config:
-  authFrontendBaseUrl: https://ai-helpdesk.example.com
-  authAllowedOrigins: https://ai-helpdesk.example.com,http://localhost:4200
+  authFrontendBaseUrl: https://duplo-ai.example.com
+  authAllowedOrigins: https://duplo-ai.example.com,http://localhost:4200
   authSuperUsers: admin@example.com
   infraRegion: eastus               # Azure region
   storageProvider: "1"              # 1 = Azure Blob Storage
@@ -380,9 +380,9 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-body-size: "1g"   # allow large extension-bundle uploads
     cert-manager.io/cluster-issuer: letsencrypt-prod   # requires cert-manager
   tls:
-    - secretName: ai-helpdesk-tls
+    - secretName: duplo-ai-tls
       hosts:
-        - ai-helpdesk.example.com
+        - duplo-ai.example.com
 
   # -- Alternative: Azure Application Gateway Ingress Controller (AGIC)
   # className: azure-application-gateway
@@ -489,21 +489,21 @@ kubectl apply -f - <<EOF
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: ai-helpdesk-tls
+  name: duplo-ai-tls
   namespace: <NAMESPACE>
 spec:
-  secretName: ai-helpdesk-tls          # <-- set as gateway.tls.secretName
+  secretName: duplo-ai-tls          # <-- set as gateway.tls.secretName
   issuerRef:
     name: letsencrypt-prod
     kind: ClusterIssuer
   dnsNames:
-    - ai-helpdesk.example.com
+    - duplo-ai.example.com
 EOF
 ```
 
 **Option B — manual import:**
 ```bash
-kubectl create secret tls ai-helpdesk-tls -n <NAMESPACE> \
+kubectl create secret tls duplo-ai-tls -n <NAMESPACE> \
   --cert=tls.crt --key=tls.key
 ```
 
@@ -513,7 +513,7 @@ kubectl create secret tls ai-helpdesk-tls -n <NAMESPACE> \
 
 ```yaml
 config:
-  authFrontendBaseUrl: https://ai-helpdesk.example.com   # required — used as HTTPRoute hostname
+  authFrontendBaseUrl: https://duplo-ai.example.com   # required — used as HTTPRoute hostname
   cloudProvider: GCP                                     # seeds Vertex AI model IDs on first deploy
   googleCloudProject: my-gcp-project-id                  # required when cloudProvider=GCP
 
@@ -527,21 +527,21 @@ gateway:
   # className defaults to gke-l7-global-external-managed — override for regional:
   # className: gke-l7-regional-external-managed
   # Optional: reserved static IP for the external Gateway.
-  # Create with: gcloud compute addresses create ai-helpdesk-ip --global
-  # staticIpName: ai-helpdesk-ip
+  # Create with: gcloud compute addresses create duplo-ai-ip --global
+  # staticIpName: duplo-ai-ip
   # App traffic is served over HTTPS (443) only; port 80 always 301-redirects to
   # HTTPS. A TLS certificate source is required — set exactly one of
   # tls.certMap, tls.preSharedCerts, or tls.secretName:
   tls:
-    secretName: ai-helpdesk-tls
-    # certMap: ai-helpdesk-cert-map        # alternative: GCP Certificate Manager
+    secretName: duplo-ai-tls
+    # certMap: duplo-ai-cert-map        # alternative: GCP Certificate Manager
   internal:
     enabled: true
     # className defaults to gke-l7-regional-internal-managed
     # Optional: reserved internal static IP for the internal Gateway.
-    # Create with: gcloud compute addresses create ai-helpdesk-internal-ip \
+    # Create with: gcloud compute addresses create duplo-ai-internal-ip \
     #   --region=<REGION> --subnet=<SUBNET> --purpose=SHARED_LOADBALANCER_VIP
-    # staticIpName: ai-helpdesk-internal-ip
+    # staticIpName: duplo-ai-internal-ip
 ```
 
 ### Verify Gateway API resources
@@ -748,11 +748,11 @@ prefix is just `<RELEASE_NAME>-` (for example `deploy/helpdesk-backend` for a re
 | `langfuse-stack.langfuse.additionalEnv[].LANGFUSE_INIT_PROJECT_ID` | `default` | The project Langfuse seeds itself with on first start (it generates a cuid when unset). **Single source of truth** — the backend's `Langfuse__ClickHouse__ProjectId` is derived from this value, so the Sessions dashboard always queries the project Langfuse actually created. Change it and the backend follows automatically; the two cannot drift. A mismatch would not error, it would filter on a project holding no traces and render the dashboard empty |
 | `langfuse-stack.langfuse.nextauth.url` | `""` | Canonical Langfuse URL. **Must** equal `https://<langfuseProxy.hostname>` — a mismatch breaks the OAuth callback and causes a login loop (enforced at render time) |
 | `langfuseProxy.hostname` | `""` | Public hostname users reach Langfuse on, via the SSO proxy. Required when `langfuse-stack.enabled=true` |
-| `langfuseProxy.portalHost` | `""` (falls back to `config.authFrontendBaseUrl`) | The site that issues the user's login token. The proxy validates every token against `<portalHost>/admin/GetUserRoleInfo`, and also uses it as the default CSP `frame-ancestors` (who may embed Langfuse in an iframe). **Must be set explicitly on an INTEGRATED install that logs in through the DuploCloud portal** (`config.aiStudioIsMasterDisabled: false`): set it to the portal URL, e.g. `https://portal.example.com`. Left empty there, the proxy checks the token against the Helpdesk URL, which did not issue it, and every Langfuse login fails with `403 No Permission to view this page`. Leave it empty for STANDALONE, or INTEGRATED with Helpdesk's own login URL (`aiStudioIsMasterDisabled: true`): the fallback is correct there. See [Langfuse login on an INTEGRATED install](#langfuse-login-on-an-integrated-install) |
+| `langfuseProxy.portalHost` | `""` (falls back to `config.authFrontendBaseUrl`) | The site that issues the user's login token. The proxy validates every token against `<portalHost>/admin/GetUserRoleInfo`, and also uses it as the default CSP `frame-ancestors` (who may embed Langfuse in an iframe). **Must be set explicitly on an INTEGRATED install that logs in through the DuploCloud portal** (`config.aiStudioIsMasterDisabled: false`): set it to the portal URL, e.g. `https://portal.example.com`. Left empty there, the proxy checks the token against the DuploCloud AI URL, which did not issue it, and every Langfuse login fails with `403 No Permission to view this page`. Leave it empty for STANDALONE, or INTEGRATED with DuploCloud AI's own login URL (`aiStudioIsMasterDisabled: true`): the fallback is correct there. See [Langfuse login on an INTEGRATED install](#langfuse-login-on-an-integrated-install) |
 | `langfuseProxy.exposePublicApi` | `false` | Expose Langfuse's `/api/public/*` (SDK ingestion **and** the key-authenticated read API) unauthenticated on the public hostname. Off by default: `duplo-agent` reaches langfuse-web's ClusterIP Service directly and needs nothing here. Enable only for a deliberate external integration |
 | `langfuseProxy.image.tag` | `duplo-ai-sso-helpdesk-bd129c34d932302d39f12745b02fe99f4cb94c41` | SSO proxy image tag. `v0.0.16` fails to embed Langfuse in an iframe (Google's OAuth challenge triggers `NS_ERROR_XFO_VIOLATION` when rendered in a frame) |
 | `langfuseProxy.loginRedirectUrl` | `""` | Where unauthenticated browsers are sent for a token, including the trailing return-address parameter. Defaults to `<portalHost or config.authFrontendBaseUrl>/app/external-url-auth?redirectUrl=`: the portal form-POSTs the token it already holds, so there is no Google round-trip. The proxy hostname must be allow-listed there as an AI setting labelled `sso-proxy` |
-| `langfuseProxy.workspaceId` | `""` | Set for a standalone Langfuse that belongs to one workspace: the portal then also checks that workspace's `sso-proxy` settings. Leave empty for the Langfuse bundled with the helpdesk (global settings only) |
+| `langfuseProxy.workspaceId` | `""` | Set for a standalone Langfuse that belongs to one workspace: the portal then also checks that workspace's `sso-proxy` settings. Leave empty for the Langfuse bundled with DuploCloud AI (global settings only) |
 | `langfuseProxy.backendUrl` | `""` | Override the upstream Langfuse URL (defaults to the bundled `<release>-langfuse-stack-web:3000`) |
 | `langfuseProxy.sharedAccount.email` | `sso-shared@duplocloud.net` | Shared Langfuse account all authorised users are signed into. The default is a placeholder identity, not a mailbox. Langfuse cannot accept a proxy-asserted identity, so activity inside Langfuse is **not** attributable to individual users |
 | `teamsBackend.enabled` | `false` | Enable Microsoft Teams Backend deployment |
@@ -849,7 +849,7 @@ if the agent runs gcloud through the proxy.
 ### Langfuse login on an INTEGRATED install
 
 On an INTEGRATED install where users sign in through the DuploCloud portal
-(`config.aiStudioIsMasterDisabled: false`), the login token comes from the **portal**, not from Helpdesk. The
+(`config.aiStudioIsMasterDisabled: false`), the login token comes from the **portal**, not from DuploCloud AI. The
 Langfuse SSO proxy has to be told which site issued the token, so set `langfuseProxy.portalHost` explicitly:
 
 ```yaml
@@ -859,18 +859,18 @@ langfuseProxy:
 ```
 
 The proxy calls `<portalHost>/admin/GetUserRoleInfo` with the user's token to check their role; by default only
-`Administrator` is let in (`langfuseProxy.extraEnv` `ALLOWED_ROLES`). When `portalHost` is empty it falls back to `config.authFrontendBaseUrl`, the Helpdesk
+`Administrator` is let in (`langfuseProxy.extraEnv` `ALLOWED_ROLES`). When `portalHost` is empty it falls back to `config.authFrontendBaseUrl`, the DuploCloud AI
 URL. That site never issued the token, so the check fails and every user sees `403 No Permission to view this
 page`. The same value is the default CSP `frame-ancestors`, so it also lets the portal embed Langfuse in its
 iframe.
 
-Leave `portalHost` empty on STANDALONE, and on INTEGRATED installs that keep Helpdesk's own login URL
-(`aiStudioIsMasterDisabled: true`). There the token is issued by Helpdesk itself, so the fallback is correct.
+Leave `portalHost` empty on STANDALONE, and on INTEGRATED installs that keep DuploCloud AI's own login URL
+(`aiStudioIsMasterDisabled: true`). There the token is issued by DuploCloud AI itself, so the fallback is correct.
 
 | Setup | `aiStudioIsMasterDisabled` | `langfuseProxy.portalHost` |
 |---|---|---|
 | STANDALONE | `true` | leave empty |
-| INTEGRATED, Helpdesk's own login URL | `true` | leave empty |
+| INTEGRATED, DuploCloud AI's own login URL | `true` | leave empty |
 | INTEGRATED, login through the DuploCloud portal | `false` | **the portal URL**, e.g. `https://portal.example.com` |
 
 ### Running docker commands from the agent
@@ -1303,7 +1303,7 @@ Example — retaint your nodes with a different key and keep the sub-charts alig
 tolerations: &hdTolerations
   - key: "workload"
     operator: "Equal"
-    value: "helpdesk"
+    value: "duplo-ai"
     effect: "NoSchedule"
 mongodb:
   tolerations: *hdTolerations
