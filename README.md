@@ -223,8 +223,8 @@ Flux's HelmRelease uses the Helm SDK, which runs `lookup` against the cluster, s
 
 ```yaml
 config:
-  authFrontendBaseUrl: https://ai-helpdesk.example.com
-  authAllowedOrigins: https://ai-helpdesk.example.com,http://localhost:4200
+  authFrontendBaseUrl: https://duplo-ai.example.com
+  authAllowedOrigins: https://duplo-ai.example.com,http://localhost:4200
   authSuperUsers: admin@example.com
   infraRegion: us-east-1          # AWS region
   storageProvider: "0"            # 0 = S3
@@ -251,7 +251,7 @@ backend:
     mountPath: /data/ai-helpdesk
   serviceAccount:
     annotations:
-      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/ai-helpdesk-backend-role
+      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/duplo-ai-backend-role
 
 mongodb:
   auth:
@@ -294,8 +294,8 @@ parameters:
 
 ```yaml
 config:
-  authFrontendBaseUrl: https://ai-helpdesk.example.com
-  authAllowedOrigins: https://ai-helpdesk.example.com,http://localhost:4200
+  authFrontendBaseUrl: https://duplo-ai.example.com
+  authAllowedOrigins: https://duplo-ai.example.com,http://localhost:4200
   authSuperUsers: admin@example.com
   infraRegion: us-central1          # GCP region
   storageProvider: "0"              # 0 = GCS (S3-compatible via HMAC keys)
@@ -309,9 +309,9 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-body-size: "1g"   # allow large extension-bundle uploads
     cert-manager.io/cluster-issuer: letsencrypt-prod   # requires cert-manager
   tls:
-    - secretName: ai-helpdesk-tls
+    - secretName: duplo-ai-tls
       hosts:
-        - ai-helpdesk.example.com
+        - duplo-ai.example.com
 
 backend:
   persistence:
@@ -322,7 +322,7 @@ backend:
     mountPath: /data/ai-helpdesk
   serviceAccount:
     annotations:
-      iam.gke.io/gcp-service-account: ai-helpdesk@<GCP_PROJECT>.iam.gserviceaccount.com
+      iam.gke.io/gcp-service-account: duplo-ai@<GCP_PROJECT>.iam.gserviceaccount.com
 
 mongodb:
   auth:
@@ -365,8 +365,8 @@ allowVolumeExpansion: true
 
 ```yaml
 config:
-  authFrontendBaseUrl: https://ai-helpdesk.example.com
-  authAllowedOrigins: https://ai-helpdesk.example.com,http://localhost:4200
+  authFrontendBaseUrl: https://duplo-ai.example.com
+  authAllowedOrigins: https://duplo-ai.example.com,http://localhost:4200
   authSuperUsers: admin@example.com
   infraRegion: eastus               # Azure region
   storageProvider: "1"              # 1 = Azure Blob Storage
@@ -380,9 +380,9 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-body-size: "1g"   # allow large extension-bundle uploads
     cert-manager.io/cluster-issuer: letsencrypt-prod   # requires cert-manager
   tls:
-    - secretName: ai-helpdesk-tls
+    - secretName: duplo-ai-tls
       hosts:
-        - ai-helpdesk.example.com
+        - duplo-ai.example.com
 
   # -- Alternative: Azure Application Gateway Ingress Controller (AGIC)
   # className: azure-application-gateway
@@ -489,21 +489,21 @@ kubectl apply -f - <<EOF
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: ai-helpdesk-tls
+  name: duplo-ai-tls
   namespace: <NAMESPACE>
 spec:
-  secretName: ai-helpdesk-tls          # <-- set as gateway.tls.secretName
+  secretName: duplo-ai-tls          # <-- set as gateway.tls.secretName
   issuerRef:
     name: letsencrypt-prod
     kind: ClusterIssuer
   dnsNames:
-    - ai-helpdesk.example.com
+    - duplo-ai.example.com
 EOF
 ```
 
 **Option B — manual import:**
 ```bash
-kubectl create secret tls ai-helpdesk-tls -n <NAMESPACE> \
+kubectl create secret tls duplo-ai-tls -n <NAMESPACE> \
   --cert=tls.crt --key=tls.key
 ```
 
@@ -513,7 +513,7 @@ kubectl create secret tls ai-helpdesk-tls -n <NAMESPACE> \
 
 ```yaml
 config:
-  authFrontendBaseUrl: https://ai-helpdesk.example.com   # required — used as HTTPRoute hostname
+  authFrontendBaseUrl: https://duplo-ai.example.com   # required — used as HTTPRoute hostname
   cloudProvider: GCP                                     # seeds Vertex AI model IDs on first deploy
   googleCloudProject: my-gcp-project-id                  # required when cloudProvider=GCP
 
@@ -527,21 +527,21 @@ gateway:
   # className defaults to gke-l7-global-external-managed — override for regional:
   # className: gke-l7-regional-external-managed
   # Optional: reserved static IP for the external Gateway.
-  # Create with: gcloud compute addresses create ai-helpdesk-ip --global
-  # staticIpName: ai-helpdesk-ip
+  # Create with: gcloud compute addresses create duplo-ai-ip --global
+  # staticIpName: duplo-ai-ip
   # App traffic is served over HTTPS (443) only; port 80 always 301-redirects to
   # HTTPS. A TLS certificate source is required — set exactly one of
   # tls.certMap, tls.preSharedCerts, or tls.secretName:
   tls:
-    secretName: ai-helpdesk-tls
-    # certMap: ai-helpdesk-cert-map        # alternative: GCP Certificate Manager
+    secretName: duplo-ai-tls
+    # certMap: duplo-ai-cert-map        # alternative: GCP Certificate Manager
   internal:
     enabled: true
     # className defaults to gke-l7-regional-internal-managed
     # Optional: reserved internal static IP for the internal Gateway.
-    # Create with: gcloud compute addresses create ai-helpdesk-internal-ip \
+    # Create with: gcloud compute addresses create duplo-ai-internal-ip \
     #   --region=<REGION> --subnet=<SUBNET> --purpose=SHARED_LOADBALANCER_VIP
-    # staticIpName: ai-helpdesk-internal-ip
+    # staticIpName: duplo-ai-internal-ip
 ```
 
 ### Verify Gateway API resources
@@ -1303,7 +1303,7 @@ Example — retaint your nodes with a different key and keep the sub-charts alig
 tolerations: &hdTolerations
   - key: "workload"
     operator: "Equal"
-    value: "helpdesk"
+    value: "duplo-ai"
     effect: "NoSchedule"
 mongodb:
   tolerations: *hdTolerations
