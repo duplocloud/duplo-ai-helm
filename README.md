@@ -10,6 +10,7 @@ and is published to `oci://quay.io/duplocloud/helpdesk`.
 - [Cloud-Specific Configuration](#cloud-specific-configuration)
 - [Key Values Reference](#key-values-reference)
 - [Support and security](#support-and-security)
+- [License](#license)
 
 ## Overview
 
@@ -1359,3 +1360,14 @@ mongodbBackup:
 - Security vulnerabilities: do not open a public issue. See [SECURITY.md](SECURITY.md).
 - Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md).
 - Third-party charts bundled with this chart: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+---
+
+## License
+
+The files in this repository are licensed under the [Apache License 2.0](LICENSE). The DuploCloud container images the
+chart deploys are not: they are licensed under the DuploCloud Terms of Service, which you accept in the DuploCloud
+console when you get the license token the chart requires (current version:
+<https://console.duplocloud.com/api/terms/current/>). Third-party charts and images keep their own licenses. See
+[NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full breakdown and [PRIVACY.md](PRIVACY.md)
+for what the deployment sends to DuploCloud.
