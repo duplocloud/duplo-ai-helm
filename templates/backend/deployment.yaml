@@ -132,6 +132,12 @@ spec:
                 secretKeyRef:
                   name: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
                   key: DuploCloud__PairingAudience
+            # Deployment-scoped salt (HMAC key) for hashing data such as pseudonymized emails; generated once by the chart and kept in the same Secret.
+            - name: Hashing__Salt
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
+                  key: Hashing__Salt
             {{- if $chSecretName }}
             # Read explicitly rather than through envFrom's Secret: when clickhouse.enabled, this
             # key only ever lands in the dedicated clickhouse-secret.yaml, not in secrets.existingSecret
