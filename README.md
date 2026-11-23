@@ -763,6 +763,9 @@ prefix is just `<RELEASE_NAME>-` (for example `deploy/helpdesk-backend` for a re
 | `teamsBackend.envFromSecret.data.MS_APP_ID` | `""` | Microsoft App ID from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Entra tenant ID |
+| `duploAgent.persistence.extensionData.enabled` | `false` | Mount the shared volume's `extensions` subPath read-only into the agent container only (never the dind sidecar) and set `CCA_EXTENSION_DATA_DIR` to its mount path. Needs `duploAgent.persistence.enabled` |
+| `duploAgent.persistence.extensionData.mountPath` | `/data/extensions` | Where the extension data appears in the agent container |
+| `duploAgent.persistence.extensionData.subPath` | `extensions` | Subpath of the shared volume to mount |
 | `duploAgent.dind.enabled` | `true` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run`. Works with egress enforcement on, but the allowlist does not bound docker (see [Network egress allowlist](#network-egress-allowlist)) |
 | `duploAgent.dind.image.repository` | `quay.io/duplocloud/docker` | DinD daemon image repository (multi-arch, built from `docker.io/library/docker`) |
 | `duploAgent.dind.image.tag` | `29.9.3-dind-p1` | DinD daemon image tag |
