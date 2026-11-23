@@ -1369,5 +1369,5 @@ The files in this repository are licensed under the [Apache License 2.0](LICENSE
 chart deploys are not: they are licensed under the DuploCloud Terms of Service, which you accept in the DuploCloud
 console when you get the license token the chart requires (published at
 <https://duplocloud.com/legal/terms-of-service/>). Third-party charts and images keep their own licenses. See
-[NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full breakdown and [PRIVACY.md](PRIVACY.md)
+[TERMS.md](TERMS.md), [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full breakdown and [PRIVACY.md](PRIVACY.md)
 for what the deployment sends to DuploCloud.
