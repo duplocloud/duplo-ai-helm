@@ -650,6 +650,11 @@ prefix is just `<RELEASE_NAME>-` (for example `deploy/helpdesk-backend` for a re
 > honours `lookup`). The deploying identity also needs `get` on `secrets` in the release namespace,
 > or `lookup` fails open the same way for the same reason. The same applies to the existing
 > `xterm` proxy secret, which uses the identical pattern.
+>
+> The same applies to the hashing salt (`Hashing__Salt`, in the chart-managed shared Secret): a
+> render-only pipeline (Argo CD, `helm template | kubectl apply`) mints a new salt on every sync,
+> which silently changes every hash derived from it (for example pseudonymized identities). Pin it
+> with `secrets.hashingSalt`.
 
 ---
 
@@ -665,6 +670,7 @@ prefix is just `<RELEASE_NAME>-` (for example `deploy/helpdesk-backend` for a re
 | `secrets.licensingToken` | `""` | **Required.** License token issued by DuploCloud. The backend refuses to start without a valid license (not applicable with `secrets.existingSecret`, which must then carry `Licensing__Token`) |
 | `secrets.jwtSharedSecret` | `""` | JWT signing secret. Auto-generated and persisted across upgrades if left empty (not applicable with `secrets.existingSecret`) |
 | `secrets.duploCloudPairingAudience` | `""` | Pairing audience shared by the backend (`DuploCloud__PairingAudience`) and the collector. Auto-generated once as `duplo-helpdesk-pairing:<namespace>:<32 random chars>` and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. An existing value is reused from `<fullname>-secrets` or from a `DuploCloud__PairingAudience` key already in `secrets.existingSecret` (checked first). Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new random value on every render, which restarts the backend and collector each time: set this value to pin it |
+| `secrets.hashingSalt` | `""` | General-purpose, deployment-scoped salt (HMAC key) the backend uses to hash data so it can be correlated without being readable (`Hashing__Salt`). Its first use is pseudonymizing user emails in the audit analytics stream. Auto-generated once as 48 random alphanumeric characters and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. Only the backend reads it. Losing or changing it changes every hash derived from it, so identities hashed before and after no longer match. Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new salt on every render and restart the backend each time: set this value to pin it |
 | `mongodb.enabled` | `true` | Bitnami sub-chart, the default provider. Mutually exclusive with `mongodb.selfHosted.enabled` |
 | `mongodb.image.tag` | `8.0.34-debian-12-p1` | Bitnami server image (`quay.io/duplocloud/mongodb`), linux/amd64 only |
 | `mongodb.updateStrategy` | `RollingUpdate`, `maxUnavailable: 1` | One pod holds the ReadWriteOnce volume, so the old pod stops before the new one starts. No `maxSurge`, since `mongodb.useStatefulSet` renders this onto a StatefulSet, which refuses that field |

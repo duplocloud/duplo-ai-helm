@@ -1458,6 +1458,57 @@ else
   fail "collector deployment reads HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE from the chart-managed shared Secret"
 fi
 
+# ---- Hashing salt: handled like the pairing audience, in the chart-managed shared Secret ----
+echo
+echo "hashing salt"
+
+# secret_salt <name> — decoded Hashing__Salt from a rendered Secret
+secret_salt() {
+  sed -n 's/^[[:space:]]*Hashing__Salt:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' \
+    "$RENDER_DIR/$1.yaml" | base64 -d
+}
+
+render_secret salt-default
+assert_match "generates a 48 char alphanumeric salt by default" '^[A-Za-z0-9]{48}$' "$(secret_salt salt-default)"
+
+render_secret salt-explicit --set secrets.hashingSalt=explicit-salt-value
+assert_eq "secrets.hashingSalt wins" "explicit-salt-value" "$(secret_salt salt-explicit)"
+
+# secrets.existingSecret must not stop the salt being generated, and must not require it in the operator's Secret.
+helm template test "$CHART_DIR" "${BASE_ARGS[@]}" --show-only templates/chart-managed-shared-secrets.yaml \
+  > "$RENDER_DIR/salt-existing.yaml" 2>&1 || true
+assert_match "secrets.existingSecret still generates the salt in the chart-managed shared Secret" \
+  '^[A-Za-z0-9]{48}$' "$(secret_salt salt-existing)"
+if helm template test "$CHART_DIR" "${BASE_ARGS[@]}" >/dev/null 2>&1; then
+  pass "existingSecret without a Hashing__Salt key renders (no lookup)"
+else
+  fail "existingSecret without a Hashing__Salt key renders (no lookup)"
+fi
+
+if grep -q 'Hashing__Salt' "$RENDER_DIR/secret-main.yaml"; then
+  fail "the main chart Secret does not carry the salt"
+else
+  pass "the main chart Secret does not carry the salt"
+fi
+
+if tr -d ' \n' < "$RENDER_DIR/backend-dep.yaml" | grep -Fq 'name:Hashing__SaltvalueFrom:secretKeyRef:name:test-helpdesk-chart-managed-shared-secretskey:Hashing__Salt'; then
+  pass "backend reads the salt from the chart-managed shared Secret"
+else
+  fail "backend reads the salt from the chart-managed shared Secret"
+fi
+
+render salt-roll-a templates/backend/deployment.yaml "${BASE_ARGS[@]}" --set secrets.hashingSalt=salt-one
+render salt-roll-b templates/backend/deployment.yaml "${BASE_ARGS[@]}" --set secrets.hashingSalt=salt-two
+ca=$(grep 'checksum/chart-managed-shared-secrets' "$RENDER_DIR/salt-roll-a.yaml" | head -1)
+cb=$(grep 'checksum/chart-managed-shared-secrets' "$RENDER_DIR/salt-roll-b.yaml" | head -1)
+if [ -n "$ca" ] && [ "$ca" != "$cb" ]; then pass "backend rolls when the salt changes"; else fail "backend rolls when the salt changes"; fi
+
+if grep -q 'Hashing__Salt' "$RENDER_DIR/collector-dep.yaml"; then
+  fail "the collector is not wired to the salt"
+else
+  pass "the collector is not wired to the salt"
+fi
+
 echo "collector credentials"
 
 # cred_cm / cred_dep <name> [extra helm args...] — the collector bootstrap ConfigMap / Deployment

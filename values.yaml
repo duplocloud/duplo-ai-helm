@@ -242,6 +242,7 @@ secrets:
   langfuseClickHouseConnectionString: ''
   jwtSharedSecret: ''
   duploCloudPairingAudience: ''
+  hashingSalt: ''
   encryptionMasterKey: ''
   googleClientId: ''
   googleClientSecret: ''
