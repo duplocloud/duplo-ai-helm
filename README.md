@@ -1367,7 +1367,7 @@ mongodbBackup:
 
 The files in this repository are licensed under the [Apache License 2.0](LICENSE). The DuploCloud container images the
 chart deploys are not: they are licensed under the DuploCloud Terms of Service, which you accept in the DuploCloud
-console when you get the license token the chart requires (current version:
-<https://console.duplocloud.com/api/terms/current/>). Third-party charts and images keep their own licenses. See
+console when you get the license token the chart requires (published at
+<https://duplocloud.com/legal/terms-of-service/>). Third-party charts and images keep their own licenses. See
 [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full breakdown and [PRIVACY.md](PRIVACY.md)
 for what the deployment sends to DuploCloud.

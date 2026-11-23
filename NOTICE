@@ -20,9 +20,9 @@ The Apache License does not cover the container images this chart deploys that
 DuploCloud builds from its own proprietary source code. Those images are
 proprietary software licensed under the DuploCloud Terms of Service, which you
 accept in the DuploCloud console when you obtain the license token this chart
-requires. The current version of the Terms is published at:
+requires. The Terms are published at:
 
-    https://console.duplocloud.com/api/terms/current/
+    https://duplocloud.com/legal/terms-of-service/
 
 ================================================================================
 THIRD-PARTY SOFTWARE
