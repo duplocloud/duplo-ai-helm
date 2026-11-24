@@ -22,7 +22,7 @@ jobs:
     uses: duplocloud-internal/.github/.github/workflows/nightly-scan.yml@main
     with:
       image_name: duplocloud/dhi-mongodb
-      tag_from: duplocloud-internal/helpdesk-helm@main:values.yaml#mongodb.selfHosted.hardenedImage.tag
+      tag_from: duplocloud/duplo-ai-helm@main:values.yaml#mongodb.selfHosted.hardenedImage.tag
       short_name: mongodb
       smoke-test: none
     secrets:
@@ -35,7 +35,7 @@ jobs:
     uses: duplocloud-internal/.github/.github/workflows/nightly-scan.yml@main
     with:
       image_name: duplocloud/dhi-mongodb
-      tag_from: duplocloud-internal/helpdesk-helm@main:values.yaml#mongodb.selfHosted.hardenedImage.toolsTag
+      tag_from: duplocloud/duplo-ai-helm@main:values.yaml#mongodb.selfHosted.hardenedImage.toolsTag
       short_name: mongodb-tools
       smoke-test: none
     secrets:
@@ -49,7 +49,7 @@ jobs:
     uses: duplocloud-internal/.github/.github/workflows/nightly-scan.yml@main
     with:
       image_name: duplocloud/mongodb
-      tag_from: duplocloud-internal/helpdesk-helm@main:values.yaml#mongodb.selfHosted.image.tag
+      tag_from: duplocloud/duplo-ai-helm@main:values.yaml#mongodb.selfHosted.image.tag
       short_name: mongodb-backup
       smoke-test: none
     secrets:
