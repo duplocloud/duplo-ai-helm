@@ -3,13 +3,25 @@
 {{- end }}
 
 {{- if and .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled }}
-  {{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. The Bitnami sub-chart is the default (mongodb.enabled=true). To run the self-hosted StatefulSet instead, set mongodb.enabled=false and mongodb.selfHosted.enabled=true." }}
+  {{- fail "mongodb.enabled and mongodb.selfHosted.enabled are mutually exclusive. The self-hosted StatefulSet is the default (mongodb.selfHosted.enabled=true); to stay on the Bitnami sub-chart, set mongodb.enabled=true and mongodb.selfHosted.enabled=false." }}
 {{- end }}
 
-{{- /* The self-hosted server next to an external connection string would point the backend at an empty in-cluster server
-and ignore that string without an error. */}}
+{{- /* A release on an external MongoDB that upgrades into the self-hosted default would point the backend at an empty
+in-cluster server and ignore its own connection string without an error. */}}
 {{- if and .Values.secrets.mongoDbConnectionString .Values.mongodb.selfHosted.enabled }}
-  {{- fail "secrets.mongoDbConnectionString is set, which names an external MongoDB, and mongodb.selfHosted.enabled is true, which would point the backend at an empty in-cluster server instead. To keep the external MongoDB, set mongodb.selfHosted.enabled=false." }}
+  {{- fail "secrets.mongoDbConnectionString is set, which names an external MongoDB, and mongodb.selfHosted.enabled is true (the default), which would point the backend at an empty in-cluster server instead. To keep the external MongoDB, set mongodb.selfHosted.enabled=false." }}
+{{- end }}
+
+{{- /* The MongoDB connection string reaches every workload from the release Secret (MongoDB__ConnectionString).
+An extraEnv entry with that name overrides it for that one workload, since explicit env beats envFrom, so that workload
+reads a different database than every other one and nothing reports it. Config keys are case-insensitive, so any
+spelling counts, and a valueFrom entry is the same override. */}}
+{{- range $workload := list "backend" "collector" "coreMcp" "duploAgent" "helpdeskMcp" "installer" "langfuseProxy" }}
+  {{- range ((index $.Values $workload) | default dict).extraEnv | default list }}
+    {{- if has (lower (toString .name)) (list "mongodb__connectionstring" "helpdesk_mongo_connection_string") }}
+      {{- fail (printf "%s.extraEnv sets %s. The MongoDB connection string goes in secrets.mongoDbConnectionString (with mongodb.selfHosted.enabled=false and mongodb.enabled=false for an external MongoDB-compatible database), or in the MongoDB__ConnectionString key of secrets.existingSecret, so every workload reads the same one. In extraEnv it overrides the release Secret for %s only. Remove the extraEnv entry." $workload .name $workload) }}
+    {{- end }}
+  {{- end }}
 {{- end }}
 
 {{- if and .Values.externalClickhouse.connectionUrl .Values.externalClickhouse.existingSecret }}
@@ -33,7 +45,7 @@ and ignore that string without an error. */}}
 {{- end }}
 
 {{- /* The backend seeds the Global network-egress toggle from this at first startup and refuses to
-start on a value that is not a bool, so a quoted "true" or a --set-string fails
+start on a value that is not a bool (DUPLOAI-5259), so a quoted "true" or a --set-string fails
 here, at render time, with a message naming the value. */}}
 {{- $egressSeed := dig "networkEgress" "enabled" false (.Values.bootstrap | default dict) }}
 {{- if not (kindIs "bool" $egressSeed) }}

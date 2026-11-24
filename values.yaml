@@ -113,12 +113,13 @@ backend:
     initialDelaySeconds: 15
     periodSeconds: 10
     failureThreshold: 3
+  # 90 x 10s. A cold start replaying extensions ran past the previous 300s budget.
   startupProbe:
     httpGet:
       path: /healthz
       port: 60021
     periodSeconds: 10
-    failureThreshold: 30
+    failureThreshold: 90
   hpa:
     enabled: false
     minReplicas: 1
@@ -242,6 +243,7 @@ secrets:
   langfuseClickHouseConnectionString: ''
   jwtSharedSecret: ''
   duploCloudPairingAudience: ''
+  hashingSalt: ''
   encryptionMasterKey: ''
   googleClientId: ''
   googleClientSecret: ''
@@ -268,13 +270,32 @@ analytics:
   - Payload
   - AdditionalHeaders
   - QueryString
+filestore:
+  enabled: false
+  size: 100Gi
+  storageClass:
+    create: true
+    name: ''
+    tier: standard
+    network: default
+    connectMode: PRIVATE_SERVICE_ACCESS
+    reservedIpRange: ''
+    reclaimPolicy: Retain
+    volumeBindingMode: WaitForFirstConsumer
+    allowVolumeExpansion: true
+    parameters: {}
+  existingInstance:
+    ip: ''
+    shareName: ''
+    instanceName: ''
+    location: ''
 nfs-server:
   enabled: false
   storageClass:
     name: nfs
   tolerations: *id001
 mongodb:
-  enabled: true
+  enabled: false
   tolerations: *id001
   nodeSelector: '{{- toYaml .Values.global.nodeSelector }}'
   image:
@@ -293,6 +314,7 @@ mongodb:
   auth:
     rootUser: authuser
     rootPassword: ''
+    existingSecret: ''
   persistence:
     enabled: true
     size: 8Gi
@@ -300,7 +322,7 @@ mongodb:
     existingClaim: ''
     resourcePolicy: keep
   selfHosted:
-    enabled: false
+    enabled: true
     hardened: true
     migrateFromBitnami: true
     image:
@@ -332,9 +354,9 @@ mongodb:
 mongodbBackup:
   enabled: true
   image:
-    registry: quay.io
-    repository: duplocloud/mongodb
-    tag: 8.0.34-p1
+    registry: ''
+    repository: ''
+    tag: ''
     pullPolicy: IfNotPresent
   schedule: 0 0 * * *
   failedJobsHistoryLimit: 1
@@ -427,10 +449,12 @@ xterm:
   service:
     type: ClusterIP
     port: 80
+    targetPort: 8080
   image:
     repository: quay.io/duplocloud/duplo-xterm
     tag: 0.2.25
     pullPolicy: IfNotPresent
+  privileged: false
   resources: {}
   nodeSelector: {}
   tolerations: []
@@ -444,7 +468,6 @@ xterm:
       repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
       tag: v1.0.1
       pullPolicy: IfNotPresent
-    port: 8080
     backendUrl: http://localhost:6060
     portalHost: ''
     resources: {}
@@ -704,9 +727,13 @@ gateway:
   annotations: {}
   tls:
     certMap: ''
+    certManagerCerts: ''
     preSharedCerts: ''
     secretName: ''
     sslPolicy: ''
+  logging:
+    enabled: false
+    sampleRate: 1000000
   internal:
     enabled: true
     className: gke-l7-rilb
@@ -715,7 +742,10 @@ gateway:
     hostname: ''
     tls:
       enabled: false
+      certManagerCerts: ''
       preSharedCerts: ''
+      secretName: ''
+      sslPolicy: ''
 duploAgent:
   enabled: true
   image:
@@ -844,6 +874,16 @@ duploAgent:
     storage:
       sizeLimit: 20Gi
     extraArgs: []
+    egress:
+      enabled: false
+      apiMode: enforce
+      toolsResources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
   apiAuth:
     enforce: false
   callbackBaseUrl: ''
@@ -1059,7 +1099,7 @@ coreMcp:
   tolerations: []
   affinity: {}
 collector:
-  enabled: false
+  enabled: true
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
     tag: 0.2.25
@@ -1072,8 +1112,12 @@ collector:
   replicaCount: 1
   controlPlaneUrl: https://controlplane.prod-apps.duplocloud.net/
   auth:
-    enabled: false
-    credentials: []
+    enabled: true
+    credentials:
+    - type: license
+      tokenFile: '{{env.COLLECTOR_LICENSE_TOKEN_FILE}}'
+    - type: cloud
+      mode: auto
   product:
     name: AiHelpdeskV2
     instance: ''
@@ -1083,11 +1127,25 @@ collector:
     features:
     - reporting
     - billing
+    sources:
+      enabled: false
+      definitions:
+      - name: portal
+        kind: mongo
+        params:
+          connectionString: '{{env.HELPDESK_MONGO_CONNECTION_STRING}}'
+          database: '{{env.HELPDESK_TARGET_MONGO_DATABASE}}'
   serviceAccount:
     create: true
     name: ''
     irsaRoleArn: ''
     annotations: {}
+  rbac:
+    namespaced:
+      rules: []
+    cluster:
+      enabled: false
+      rules: []
   resources:
     requests:
       cpu: 10m
@@ -1208,7 +1266,7 @@ installer:
 
 # -----------------------------------------------------------------------------
 # Qdrant Vector Database
-# Optional vector DB backing the Knowledge Base. Opt-in — existing installs are
+# Optional vector DB backing the Knowledge Base. Opt-in. Existing installs are
 # unaffected on upgrade.
 #
 # The chart does NOT wire the backend or duplo-agent to Qdrant. The backend reads
@@ -1218,7 +1276,7 @@ installer:
 #
 # The in-cluster URL is the rendered Service name plus the port. That name follows
 # the chart's fullname helper, which collapses the chart-name suffix when the
-# release name already contains it — so it is NOT always <release>-helpdesk-qdrant:
+# release name already contains it, so it is NOT always [release]-helpdesk-qdrant:
 #   release "dev01"    -> http://dev01-helpdesk-qdrant:6333
 #   release "helpdesk" -> http://helpdesk-qdrant:6333
 # fullnameOverride changes it entirely. Confirm with:
@@ -1247,7 +1305,7 @@ qdrant:
     #    creates no Secret and reads the key from this Secret.
     existingSecret: ""
     # -- Key within `existingSecret` holding the API key. Applies ONLY when existingSecret
-    #    is set — the chart-managed Secret always uses the fixed key "api-key", so that
+    #    is set. The chart-managed Secret always uses the fixed key "api-key", so that
     #    changing this value can never make the chart regenerate and silently rotate it.
     existingSecretKey: api-key
     # -- Run Qdrant with JWT RBAC so the backend can mint read-only, per-collection tokens.
@@ -1270,7 +1328,7 @@ qdrant:
     #    the chart does not automate this.
     enabled: true
     # -- StorageClass for the Qdrant volume. Empty uses the cluster default.
-    #    Use BLOCK storage (EBS/PD/Azure Disk), never NFS/EFS/Filestore/Azure Files —
+    #    Use BLOCK storage (EBS/PD/Azure Disk), never NFS/EFS/Filestore/Azure Files.
     #    Qdrant relies on mmap and POSIX file locking, and NFS-family mounts are a known
     #    source of RocksDB corruption and "storage folder is already locked" failures.
     storageClass: ""
@@ -1279,7 +1337,7 @@ qdrant:
       - ReadWriteOnce
     # -- Size of the Qdrant volume.
     #    IMMUTABLE after first install: this renders into the StatefulSet's
-    #    volumeClaimTemplate, and Kubernetes rejects changes to that field — a later
+    #    volumeClaimTemplate, and Kubernetes rejects changes to that field. A later
     #    `helm upgrade` with a different size fails with a forbidden-field error.
     #    To grow an existing volume, expand the PVC directly (requires a StorageClass
     #    with allowVolumeExpansion) and leave this value matching the result.
@@ -1316,3 +1374,25 @@ qdrant:
   tolerations: []
   # -- Affinity rules for Qdrant pods
   affinity: {}
+
+upgrader:
+  bootstrap:
+    enabled: false
+    mode: install-if-missing
+    releaseName: helpdesk-upgrader
+    chartRef: oci://quay.io/duplocloud/helpdesk-upgrader
+    bootstrapVersion: 0.6.22
+    image:
+      repository: quay.io/duplocloud/duplo-helpdesk-upgrader
+      digest: ''
+      pullPolicy: IfNotPresent
+    values: {}
+    activeDeadlineSeconds: 270
+    ttlSecondsAfterFinished: 3600
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi

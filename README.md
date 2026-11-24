@@ -90,6 +90,20 @@ helm upgrade --install <RELEASE_NAME> . --namespace <NAMESPACE> --values ./value
 > than dropping the value silently. `backend.terminationGracePeriodSeconds` is new in this
 > release, so nothing to carry over there.
 
+> **With `gracefulDrain.enabled=true`**, old pods may legitimately drain for up to
+> `terminationGracePeriodSeconds` (default 30 min) during a rollout. Raise `--timeout`
+> above that (e.g. `--timeout 35m`) — at `5m`, `--wait`/`--atomic` would declare a
+> mid-drain rollout failed and roll it back. The chart sets the Deployments'
+> `progressDeadlineSeconds` to grace + 600s for the same reason.
+
+> **Upgrade note — `duploAgent.terminationGracePeriodSeconds`.** It is now consumed *only*
+> when `gracefulDrain.enabled=true`. With the flag off (the default) the agent pod renders
+> `gracefulDrain.fallbackGracePeriodSeconds` (`120`, its pre-feature value) instead. An
+> install that had raised the agent knob must move that number to
+> `gracefulDrain.fallbackGracePeriodSeconds`; the render fails with that instruction rather
+> than dropping the value silently. `backend.terminationGracePeriodSeconds` is new in this
+> release, so nothing to carry over there.
+
 ---
 
 ## Versioning and Releases
@@ -129,24 +143,14 @@ enforcing the egress allowlist on this upgrade. To keep it on, either set
 `bootstrap.networkEgress.enabled: true` before upgrading, or turn the Global toggle on after
 upgrading (no redeploy needed). `duploAgent.networkEgress.enabled` is gone: set to anything but `false`, the render fails and names `bootstrap.networkEgress.enabled`, so move the value there.
 
-**MongoDB moves to 8.0.34 on the same volume.** The Bitnami subchart stays the default provider and only its server
-image changes, from `7.0.14-debian-12-r3-p1` to `8.0.34-debian-12-p1`. An upgrade replaces the one MongoDB pod, and
-the new server opens the existing data directory. Nothing is dumped or restored.
+**MongoDB's default provider is the self-hosted StatefulSet.** A release still on the Bitnami sub-chart moves on the next upgrade, with no value change. The move is a dump and restore onto a new volume, described in [Self-hosted MongoDB](#self-hosted-mongodb). To stay on Bitnami, set `mongodb.enabled=true` and `mongodb.selfHosted.enabled=false` before upgrading.
 
-- **Rollout.** `mongodb.updateStrategy` is `RollingUpdate` with `maxUnavailable: 1` and no `maxSurge`. The data volume
-  is ReadWriteOnce, so the old pod stops before the new one starts, and the backend loses MongoDB for that restart.
-- **Feature compatibility version.** 8.0.34 opens data at feature compatibility version 7.0 and leaves it there. Data
-  still at 6.0 makes it exit with code 62, so check first with
-  `db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })` and raise a 6.0 release to 7.0 on its current
-  chart before upgrading. A fresh install runs `mongodb.initdbScripts.pin-fcv-7.0.js`, which sets 7.0 on the new volume.
-- **Rollback.** Data at 7.0 opens on 7.0.14 again, so going back to 0.2.24.3 is the same image swap in reverse. Raising
-  the feature compatibility version to 8.0 removes that path, so leave it at 7.0 until 8.0 is settled.
-- **Architecture.** The server image is linux/amd64 only, as the 7.0.14 image was. The backup image (`8.0.34-p1`) is
-  multi-arch.
-- **Self-hosted.** A release on the self-hosted StatefulSet keeps it only with `mongodb.enabled=false` and
-  `mongodb.selfHosted.enabled=true` set in its values. Without them the upgrade selects Bitnami, which opens whatever
-  the Bitnami volume holds (nothing, or the data kept from before the move to self-hosted) while the self-hosted volume
-  is kept.
+A release that stays on Bitnami moves its server image from `7.0.14-debian-12-r3-p1` to `8.0.34-debian-12-p1` on the same volume. The new server opens the existing data directory. Nothing is dumped or restored.
+
+- **Rollout.** `mongodb.updateStrategy` is `RollingUpdate` with `maxUnavailable: 1` and no `maxSurge`. The data volume is ReadWriteOnce, so the old pod stops before the new one starts, and the backend loses MongoDB for that restart.
+- **Feature compatibility version.** 8.0.34 opens data at feature compatibility version 7.0 and leaves it there. Data still at 6.0 makes it exit with code 62, so check first with `db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })` and raise a 6.0 release to 7.0 on its current chart before upgrading. A fresh Bitnami install runs `mongodb.initdbScripts.pin-fcv-7.0.js`, which sets 7.0 on the new volume.
+- **Rollback.** Data at 7.0 opens on 7.0.14 again, so going back to 0.2.24.3 is the same image swap in reverse. Raising the feature compatibility version to 8.0 removes that path, so leave it at 7.0 until 8.0 is settled.
+- **Architecture.** The Bitnami server image is linux/amd64 only, as the 7.0.14 image was. With `mongodbBackup.image` left empty, a Bitnami release's backup job uses the multi-arch `quay.io/duplocloud/mongodb:7.0.14-p1`.
 
 **Langfuse Sessions search follows `langfuse-stack.enabled`.** Earlier charts also
 switched it on when `clickhouse.enabled`, `secrets.existingSecret` or
@@ -289,7 +293,8 @@ parameters:
 
 **Prerequisites:**
 - nginx Ingress Controller installed (or GKE built-in ingress)
-- Filestore CSI Driver enabled on the cluster
+- Filestore CSI Driver enabled on the cluster (`gcloud container clusters update <cluster> --update-addons=GcpFilestoreCsiDriver=ENABLED`)
+- A Private Service Access connection on the cluster VPC — the chart defaults `filestore.storageClass.connectMode` to `PRIVATE_SERVICE_ACCESS`; without PSA set it to `DIRECT_PEERING`, otherwise the backend PVC stays Pending
 - GCS bucket for object storage
 - Workload Identity configured for the backend ServiceAccount
 
@@ -314,12 +319,26 @@ ingress:
       hosts:
         - duplo-ai.example.com
 
+filestore:
+  enabled: true                     # chart creates the StorageClass (or PV for an existing instance)
+  size: 100Gi                       # must meet the tier minimum (below)
+  storageClass:
+    tier: standard                  # standard = Basic HDD | premium = Basic SSD | zonal | regional | enterprise
+    network: default                # cluster VPC (must have a Private Service Access connection)
+    connectMode: PRIVATE_SERVICE_ACCESS   # default; DIRECT_PEERING to opt out
+  # existingInstance:               # set ip to reuse an existing Filestore instance instead
+  #   ip: 10.0.0.2
+  #   shareName: vol1
+  #   instanceName: duplo-ai-fs
+  #   location: us-central1-a
+
+nfs-server:
+  enabled: false                    # mutually exclusive with filestore
+
 backend:
   persistence:
     enabled: true
-    storageClass: filestore-rwx     # StorageClass backed by Filestore CSI driver (pre-created)
     accessModes: [ReadWriteMany]
-    size: 1Ti                       # Filestore minimum is 1Ti on Basic tier
     mountPath: /data/ai-helpdesk
   serviceAccount:
     annotations:
@@ -340,19 +359,41 @@ secrets:
   googleClientSecret: <GOOGLE_CLIENT_SECRET>
 ```
 
-**Filestore StorageClass** (create once outside the chart):
-```yaml
-apiVersion: storage.k8s.io/v1
-kind: StorageClass
-metadata:
-  name: filestore-rwx
-provisioner: filestore.csi.storage.gke.io
-parameters:
-  tier: standard
-  network: default
-volumeBindingMode: WaitForFirstConsumer
-allowVolumeExpansion: true
+The chart creates a Filestore StorageClass named `<namespace>-<fullname>-filestore` by default, so each release gets its own class with its own tier/network/connect mode (set `filestore.storageClass.name` to share one; creation is skipped if a class with that name already exists outside this release). When `filestore.existingInstance.ip` is set it instead creates a static PV for that instance, bound to the backend PVC, and provisions nothing new. Installs fail early if the Filestore CSI driver is missing.
+
+**Permissions.** A new Filestore share's root directory is owned by `root:root` (UID 0, GID 0) with mode `755` (`drwxr-xr-x`), so the non-root app user can't write to it. When `filestore.enabled=true`, the chart therefore sets `fsGroup: 1001` (`appuser`) on the backend and duplo-agent pods, along with `fsGroupChangePolicy: OnRootMismatch`, merged into `backend.podSecurityContext` / `duploAgent.podSecurityContext`. Without `OnRootMismatch`, kubelet recursively re-owns every file on the share on each pod start, which on a large share (hundreds of thousands of files) keeps new pods stuck in init for tens of minutes; with it, the chown runs only when the share root's ownership doesn't already match. Values you set there take precedence.
+
+StorageClass parameters are immutable, so changing `filestore.storageClass.tier`, `network`, `connectMode` or `reservedIpRange` on an existing release fails the upgrade. To change them, provision a new volume (new release or new class name) and migrate the data.
+
+**Minimum sizes** (`filestore.size`) — GCP rejects smaller requests and the PVC stays Pending; check the [Filestore tiers doc](https://cloud.google.com/filestore/docs/service-tiers) for your region:
+
+| Tier (`storageClass.tier`) | Filestore tier | Minimum |
+|---|---|---|
+| `standard` | Basic HDD | 100GiB through the Filestore CSI driver on GKE 1.33+ (1TiB on older GKE and outside GKE) |
+| `premium` | Basic SSD | 2.5TiB |
+| `zonal` / `regional` / `enterprise` | Zonal / Regional / Enterprise | 1TiB (lower in some regions — see the tiers doc) |
+
+**Cleanup.** Both the StorageClass and dynamically provisioned PVs use `reclaimPolicy: Retain`, so `helm uninstall` or deleting the PVC leaves the Filestore instance running — and billing. The StorageClass is also kept on uninstall (`helm.sh/resource-policy: keep`). Delete them once the data is no longer needed:
+```bash
+kubectl get pv | grep '<namespace>/'                      # CLAIM column is <namespace>/<pvc>; the PV's volumeHandle names the instance
+kubectl delete pv <pv-name>
+kubectl delete storageclass <namespace>-<fullname>-filestore   # skip if filestore.storageClass.name points at a shared class
+gcloud filestore instances list --project <GCP_PROJECT>
+gcloud filestore instances delete <instance-name> --location <zone-or-region> --project <GCP_PROJECT>
 ```
+
+**Migrating from a pre-created `filestore-rwx` StorageClass.** Earlier versions of this README had you create `filestore-rwx` yourself and set `backend.persistence.storageClass: filestore-rwx` with `size: 1Ti`. To keep that existing volume, either leave the config as is (it still works), or switch to `filestore.enabled=true` with:
+```yaml
+filestore:
+  enabled: true
+  size: 1Ti                    # your current PVC size — PVCs can't shrink, so the 100Gi default fails the upgrade
+  storageClass:
+    name: filestore-rwx        # reuse the existing class; the chart won't recreate or modify it
+backend:
+  persistence:
+    storageClass: ''           # must be cleared; it conflicts with filestore.enabled
+```
+The PVC's storage class and size must match what's already bound, since both are immutable.
 
 ---
 
@@ -508,7 +549,12 @@ kubectl create secret tls duplo-ai-tls -n <NAMESPACE> \
   --cert=tls.crt --key=tls.key
 ```
 
-**Option C — GCP Certificate Manager:** set `gateway.tls.certificateGroup: networking.gke.io` and `gateway.tls.certificateKind: ManagedCertificate`.
+**Option C — GCP Certificate Manager:** for the default global class, set `gateway.tls.certMap` to a certificate map. For `gke-l7-rilb` or another regional class, set `gateway.tls.certManagerCerts` to regional certificate name(s) instead; see
+[Internal-only portal](#internal-only-portal-gke-l7-rilb) for how to create one.
+
+> Regional load balancers (`gke-l7-rilb`, `gke-l7-regional-external-managed`) do not accept certificate maps. The
+> chart fails the render if `gateway.tls.certMap` is set with a regional class, and if `gateway.tls.certManagerCerts`
+> is set with a global class.
 
 ### Example values — GCP GKE with Gateway API
 
@@ -532,18 +578,81 @@ gateway:
   # staticIpName: duplo-ai-ip
   # App traffic is served over HTTPS (443) only; port 80 always 301-redirects to
   # HTTPS. A TLS certificate source is required — set exactly one of
-  # tls.certMap, tls.preSharedCerts, or tls.secretName:
+  # tls.certMap, tls.certManagerCerts (regional classes), tls.preSharedCerts, or tls.secretName:
   tls:
     secretName: duplo-ai-tls
     # certMap: duplo-ai-cert-map        # alternative: GCP Certificate Manager
   internal:
     enabled: true
-    # className defaults to gke-l7-regional-internal-managed
+    # className defaults to gke-l7-rilb (regional internal Application Load Balancer)
     # Optional: reserved internal static IP for the internal Gateway.
     # Create with: gcloud compute addresses create duplo-ai-internal-ip \
     #   --region=<REGION> --subnet=<SUBNET> --purpose=SHARED_LOADBALANCER_VIP
     # staticIpName: duplo-ai-internal-ip
 ```
+
+> If `config.agentBaseUrl` (or anything else) calls the internal Gateway over `http://`, switch it to
+> `https://` when you turn on `gateway.internal.tls` with the redirect: a 301 can turn a POST into a GET.
+
+### Internal-only portal (`gke-l7-rilb`)
+
+To serve the portal and every other route only inside the VPC, give the main Gateway the internal class:
+
+```yaml
+gateway:
+  enabled: true
+  className: gke-l7-rilb                 # regional internal Application Load Balancer
+  # staticIpName: duplo-ai-portal-ip  # regional internal address in the cluster's region
+  tls:
+    certManagerCerts: duplo-ai-cert   # regional Certificate Manager certificate(s), comma-separated
+    # secretName: duplo-ai-tls        # or a Kubernetes TLS Secret; certMap is global-only and fails here
+    # Regional SSL policy, in the cluster's region:
+    # gcloud compute ssl-policies create duplo-ai-ssl --profile=MODERN --min-tls-version=1.2 --region=<REGION>
+    # sslPolicy: duplo-ai-ssl
+```
+
+A `gke-l7-rilb` Gateway, main or internal, always gets `allowGlobalAccess: true` in its `GCPGatewayPolicy`, to allow
+clients from any Google Cloud region (or connected on-premises networks) to reach it. Other classes don't support the
+field, so it is left out.
+
+HTTP to HTTPS works the same as on the global class: port 80 answers every request with a 301 to the
+same URL on HTTPS, and app traffic is served on 443 only.
+
+Before you install:
+
+- The VPC needs a proxy-only subnet in the cluster's region:
+  `gcloud compute networks subnets create proxy-only --purpose=REGIONAL_MANAGED_PROXY --role=ACTIVE --region=<REGION> --network=<VPC> --range=<VPC_CIDR>`
+- `config.authFrontendBaseUrl` must resolve to the Gateway's internal IP for every user, usually through a
+  Cloud DNS private zone. The SSO callback goes through the same hostname, so users need VPC access (VPN,
+  Interconnect) to sign in.
+- The Certificate Manager certificate must be regional, in the cluster's region; a certificate map does not
+  work on a regional load balancer. A Google-managed certificate validates through DNS authorization, which
+  works for an internal load balancer. The same steps create the certificate for `gateway.internal.tls.certManagerCerts`:
+  ```bash
+  gcloud certificate-manager dns-authorizations create duplo-ai-dns --domain=duplo-ai.example.com --location=<REGION>
+  # add the CNAME record it prints to your DNS zone, then:
+  gcloud certificate-manager certificates create duplo-ai-cert --location=<REGION> \
+    --domains=duplo-ai.example.com --dns-authorizations=duplo-ai-dns
+  ```
+  Let's Encrypt HTTP-01 cannot reach an internal load balancer; with `tls.secretName`, use DNS-01 or a private CA.
+- The MS Teams and Slack bots receive calls from Microsoft and Slack over the internet, so they stop working
+  behind an internal-only Gateway.
+
+### Upgrading: Gateway behavior changes
+
+- **Load balancer request logging is turned off.** GKE logs every request by default. The chart now renders a
+  `GCPBackendPolicy` on each routed Service with logging off unless `gateway.logging.enabled=true`. Anyone who
+  relies on those logs should set it to `true`. A `GCPBackendPolicy` you attach yourself to these Services now
+  conflicts (GKE allows one per Service).
+- **`gateway.tls.sslPolicy` now takes effect.** It used to be set as a `networking.gke.io/ssl-policy` annotation,
+  which GKE ignores, so the policy was never applied. It is now applied with a `GCPGatewayPolicy`. A strict policy
+  (for example `MODERN` with TLS 1.2+) can start rejecting older clients; check the policy before upgrading.
+- **Internal (`gke-l7-rilb`) Gateways allow global access.** Their `GCPGatewayPolicy` now sets
+  `allowGlobalAccess: true`, to allow clients from any Google Cloud region (or connected on-premises networks), not
+  only the Gateway's region.
+- **Internal Gateway port 80 redirects when `gateway.internal.tls.enabled=true`.** Port 80 used to answer 404 and now
+  301-redirects to HTTPS. A client that POSTs to `http://` (such as an `http://` `config.agentBaseUrl`) can have its
+  POST turned into a GET; switch it to `https://`.
 
 ### Verify Gateway API resources
 
@@ -651,6 +760,23 @@ prefix is just `<RELEASE_NAME>-` (for example `deploy/helpdesk-backend` for a re
 > honours `lookup`). The deploying identity also needs `get` on `secrets` in the release namespace,
 > or `lookup` fails open the same way for the same reason. The same applies to the existing
 > `xterm` proxy secret, which uses the identical pattern.
+>
+> The same applies to the hashing salt (`Hashing__Salt`, in the chart-managed shared Secret): a
+> render-only pipeline (Argo CD, `helm template | kubectl apply`) mints a new salt on every sync,
+> which silently changes every hash derived from it (for example pseudonymized identities). Pin it
+> with `secrets.hashingSalt`.
+
+### Upgrader bootstrap hook cleanup
+
+`helm uninstall` leaves hook objects in place. The bootstrap Job goes after `upgrader.bootstrap.ttlSecondsAfterFinished`.
+When the hook fails, Helm 3.19 and later delete its ServiceAccount, Role, RoleBinding and ConfigMap, and the hook binary
+deletes its own ConfigMap and RoleBinding on every exit. Under an older Helm, a hook pod that never started leaves all
+four, and the Role grants namespace-wide `secrets` and RBAC write until it is removed. Remove them with:
+
+```bash
+kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
+  -l app.kubernetes.io/component=upgrader-bootstrap,app.kubernetes.io/instance=<RELEASE_NAME>
+```
 
 ---
 
@@ -666,20 +792,22 @@ prefix is just `<RELEASE_NAME>-` (for example `deploy/helpdesk-backend` for a re
 | `secrets.licensingToken` | `""` | **Required.** License token issued by DuploCloud. The backend refuses to start without a valid license (not applicable with `secrets.existingSecret`, which must then carry `Licensing__Token`) |
 | `secrets.jwtSharedSecret` | `""` | JWT signing secret. Auto-generated and persisted across upgrades if left empty (not applicable with `secrets.existingSecret`) |
 | `secrets.duploCloudPairingAudience` | `""` | Pairing audience shared by the backend (`DuploCloud__PairingAudience`) and the collector. Auto-generated once as `duplo-helpdesk-pairing:<namespace>:<32 random chars>` and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. An existing value is reused from `<fullname>-secrets` or from a `DuploCloud__PairingAudience` key already in `secrets.existingSecret` (checked first). Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new random value on every render, which restarts the backend and collector each time: set this value to pin it |
-| `mongodb.enabled` | `true` | Bitnami sub-chart, the default provider. Mutually exclusive with `mongodb.selfHosted.enabled` |
+| `secrets.hashingSalt` | `""` | General-purpose, deployment-scoped salt (HMAC key) the backend uses to hash data so it can be correlated without being readable (`Hashing__Salt`). Its first use is pseudonymizing user emails in the audit analytics stream. Auto-generated once as 48 random alphanumeric characters and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. Only the backend reads it. Losing or changing it changes every hash derived from it, so identities hashed before and after no longer match. Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new salt on every render and restart the backend each time: set this value to pin it |
+| `mongodb.enabled` | `false` | Bitnami sub-chart, opt-in. Mutually exclusive with `mongodb.selfHosted.enabled` |
 | `mongodb.image.tag` | `8.0.34-debian-12-p1` | Bitnami server image (`quay.io/duplocloud/mongodb`), linux/amd64 only |
 | `mongodb.updateStrategy` | `RollingUpdate`, `maxUnavailable: 1` | One pod holds the ReadWriteOnce volume, so the old pod stops before the new one starts. No `maxSurge`, since `mongodb.useStatefulSet` renders this onto a StatefulSet, which refuses that field |
 | `mongodb.initdbScripts` | `pin-fcv-7.0.js` | Runs once on an empty volume and sets feature compatibility version 7.0, so 0.2.24.3 (7.0.14) can still open the data |
-| `mongodb.auth.rootPassword` | `""` | MongoDB root password. Required for the Bitnami sub-chart. The self-hosted provider reuses the release's existing password (the Bitnami Secret, then its own) when this is empty, and generates one on a fresh install. A fresh install with `secrets.existingSecret` needs it set to the password in that Secret's `MongoDB__ConnectionString`, and the render fails without it |
+| `mongodb.auth.rootPassword` | `""` | MongoDB root password. Required for the Bitnami sub-chart unless `mongodb.auth.existingSecret` is set. The self-hosted provider reuses the release's existing password (the Bitnami Secret, then its own) when this is empty, and generates one on a fresh install. A fresh install with `secrets.existingSecret` needs it set to the password in that Secret's `MongoDB__ConnectionString`, and the render fails without it |
+| `mongodb.auth.existingSecret` | `""` | Existing Secret holding the MongoDB root password under the `mongodb-root-password` key. With the Bitnami sub-chart it replaces `mongodb.auth.rootPassword` and must exist before install: the chart reads it with `lookup`, so a render without cluster access (`helm template`, client-side `--dry-run`, Argo CD) fails unless `mongodb.auth.rootPassword` is also set to the same password |
 | `mongodb.useStatefulSet` | `false` | Use StatefulSet instead of Deployment |
 | `mongodb.persistence.size` | `8Gi` | MongoDB PVC size |
 | `mongodb.persistence.resourcePolicy` | `"keep"` | PVC retention — `"keep"` preserves the volume on uninstall or provider switch; `""` deletes with the release |
-| `mongodb.selfHosted.enabled` | `false` | Self-hosted mongod StatefulSet, opt-in, on the amd64-only hardened images by default (`mongodb.selfHosted.hardened: false` for the multi-arch image). Set `mongodb.enabled=false` with it, since the two are mutually exclusive. A release on an external MongoDB (`secrets.mongoDbConnectionString`) leaves this `false`, and the render fails otherwise |
-| `mongodb.selfHosted.migrateFromBitnami` | `true` | When the release still runs the Bitnami workload, the upgrade dumps it in a pre-upgrade hook and the bootstrap restores the dump before mongod serves. Needs `mongodbBackup` on (the dump goes on its volume) and `mongodb.persistence.existingClaim` unset. `false` leaves the move to you |
+| `mongodb.selfHosted.enabled` | `true` | Self-hosted mongod StatefulSet, the default provider, on the amd64-only hardened images by default (`mongodb.selfHosted.hardened: false` for the multi-arch image). Mutually exclusive with `mongodb.enabled=true`: to stay on Bitnami, set `mongodb.enabled=true` and this to `false`. A release on an external MongoDB (`secrets.mongoDbConnectionString`) sets this to `false`, and the render fails otherwise |
+| `mongodb.selfHosted.migrateFromBitnami` | `true` | When the release still runs the Bitnami workload, the upgrade dumps it in a pre-upgrade hook and the bootstrap restores the dump before mongod serves. Needs `mongodb.persistence.enabled` on (the dump goes on the self-hosted data volume) and `mongodb.persistence.existingClaim` unset. `false` leaves the move to you |
 | `mongodb.selfHosted.hardened` | `true` | Run the self-hosted StatefulSet on the hardened MongoDB 8.0 images (`hardenedImage.*`) instead of `image.*`. Those images are linux/amd64 only, so the StatefulSet (and a backup on the tools image) requires amd64 nodes. Set to `false` for the upstream multi-arch image on a cluster with no amd64 capacity. A self-hosted install on the upstream image moves to the 8.0 image on its existing volume when this is on, and its pod then needs an amd64 node. That in-place switch is unrehearsed, so take a `mongodump` first |
 | `mongodb.selfHosted.image.repository` | `quay.io/duplocloud/mongodb` | Self-hosted image repository (multi-arch, built from `docker.io/library/mongo`) |
 | `mongodb.selfHosted.image.tag` | `"7.0.14-p1"` | Self-hosted image tag |
-| `mongodb.selfHosted.image.toolsTag` | `""` | Tools image for the bootstrap and a `mongodbBackup.image: null` backup; empty means the server image, which carries `mongosh` and the database tools |
+| `mongodb.selfHosted.image.toolsTag` | `""` | Tools image for the bootstrap and the backup; empty means the server image, which carries `mongosh` and the database tools |
 | `mongodb.selfHosted.image.digest` / `toolsDigest` | `""` | Optional digest pins; when set they replace the tags |
 | `mongodb.selfHosted.hardenedImage.repository` | `quay.io/duplocloud/dhi-mongodb` | Mirror of the Docker Hardened Images MongoDB tags, kept apart from the upstream and Bitnami mirrors so the source of a tag is clear from its name |
 | `mongodb.selfHosted.hardenedImage.tag` | `8.0-debian13-e75a052ad017` | Hardened MongoDB 8.0 server image (bare `mongod`: no shell, no `mongosh`). The mirror's own tag for the pinned build, which never moves |
@@ -703,9 +831,9 @@ prefix is just `<RELEASE_NAME>-` (for example `deploy/helpdesk-backend` for a re
 | `busyboxImage.digest` | `""` | Optional digest pin; replaces the tag when set |
 | `backend.waitForMongo.resources` | `10m/16Mi → 100m/32Mi` | CPU/memory for the backend's `wait-for-mongo` init container (in-cluster MongoDB only) |
 | `mongodbBackup.enabled` | `true` | Chart-managed nightly `mongodump` CronJob |
-| `mongodbBackup.image.registry` | `quay.io` | Registry for the mongodump image. Falls back to `mongodb.image.registry` when unset |
-| `mongodbBackup.image.repository` | `duplocloud/mongodb` | Repository for the mongodump image. Falls back to `mongodb.image.repository` |
-| `mongodbBackup.image.tag` | `8.0.34-p1` | Tag for the mongodump image (multi-arch), see [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes). Falls back to `mongodb.image.tag` |
+| `mongodbBackup.image.registry` | `""` | Empty follows the provider. The self-hosted job uses its tools image. A Bitnami job uses `quay.io/duplocloud/mongodb:7.0.14-p1`. Set to pin a registry |
+| `mongodbBackup.image.repository` | `""` | Empty follows the provider. Set to pin a repository |
+| `mongodbBackup.image.tag` | `""` | Empty follows the provider. Set to pin a tag. See [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes) |
 | `mongodbBackup.image.pullPolicy` | `IfNotPresent` | Pull policy for the mongodump container |
 | `mongodbBackup.nodeSelector` | `{}` | nodeSelector for the backup pod (merged with the global `nodeSelector`; this wins) |
 | `ingress.enabled` | `false` | Enable ingress |
@@ -723,24 +851,44 @@ prefix is just `<RELEASE_NAME>-` (for example `deploy/helpdesk-backend` for a re
 | `gateway.className` | `gke-l7-global-external-managed` | GKE GatewayClass. Override for regional: `gke-l7-regional-external-managed` |
 | `gateway.staticIpName` | `""` | Reserved global static IP name for the external Gateway (`spec.addresses`, type `NamedAddress`) |
 | `gateway.annotations` | `{}` | Annotations on the external Gateway (e.g. `networking.gke.io/certmap`) |
-| `gateway.tls.certMap` | `""` | Certificate Manager cert map name (`networking.gke.io/certmap`) |
+| `gateway.tls.certMap` | `""` | Certificate Manager cert map name (`networking.gke.io/certmap`); global classes only, fails with a regional class such as `gke-l7-rilb` |
+| `gateway.tls.certManagerCerts` | `""` | Regional Certificate Manager certificate name(s) (`networking.gke.io/cert-manager-certs`); regional classes such as `gke-l7-rilb` only |
 | `gateway.tls.preSharedCerts` | `""` | Google-managed SSL certificate name(s) (`networking.gke.io/pre-shared-certs`) |
-| `gateway.tls.secretName` | `""` | Kubernetes TLS Secret name (required when no certMap/preSharedCerts) |
-| `gateway.tls.sslPolicy` | `""` | GCP SSL policy name (`networking.gke.io/ssl-policy`) |
+| `gateway.tls.secretName` | `""` | Kubernetes TLS Secret name (required when certMap, certManagerCerts and preSharedCerts are all unset) |
+| `gateway.tls.sslPolicy` | `""` | GCP SSL policy name, applied with a `GCPGatewayPolicy` targeting the external Gateway |
+| `gateway.logging.enabled` | `false` | Log HTTP requests from both Gateways' load balancers to Cloud Logging. GKE logs every request by default, so the chart always renders a `GCPBackendPolicy` on each routed Service with logging set from this value (off by default). GKE allows one `GCPBackendPolicy` per Service, so it conflicts with any you attach yourself (Cloud Armor, IAP, timeouts) |
+| `gateway.logging.sampleRate` | `1000000` | Share of requests logged, in millionths (`1000000` = all, `100000` = 10%) |
 | `gateway.internal.enabled` | `true` | Create internal Gateway + HTTPRoute for internal services |
 | `gateway.internal.className` | `gke-l7-rilb` | GKE GatewayClass for the internal (VPC-internal) Gateway |
 | `gateway.internal.staticIpName` | `""` | Reserved regional internal static IP name for the internal Gateway |
 | `gateway.internal.hostname` | `""` | Optional hostname filter for the internal HTTPRoute |
+| `gateway.internal.tls.enabled` | `false` | Add an HTTPS (443) listener to the internal Gateway |
+| `gateway.internal.tls.certManagerCerts` | `""` | Regional Certificate Manager certificate name(s) (`networking.gke.io/cert-manager-certs`), in the cluster's region |
+| `gateway.internal.tls.preSharedCerts` | `""` | Compute Engine SSL certificate name(s) (`networking.gke.io/pre-shared-certs`) |
+| `gateway.internal.tls.secretName` | `""` | Kubernetes TLS Secret, used when neither of the above is set |
+| `gateway.internal.tls.sslPolicy` | `""` | Regional GCP SSL policy, applied with a `GCPGatewayPolicy` targeting the internal Gateway. Used only when `gateway.internal.tls.enabled=true`; ignored otherwise |
 | `backend.persistence.enabled` | `true` | Mount shared file storage into the backend |
 | `backend.persistence.storageClass` | `""` | StorageClass for the backend PVC |
 | `backend.persistence.size` | `10Gi` | Backend PVC size |
 | `backend.persistence.mountPath` | `/data/ai-helpdesk` | Mount path inside the backend container |
 | `backend.persistence.existingClaim` | `""` | Use a pre-existing PVC (skips PVC creation) |
+| `filestore.enabled` | `false` | Use GCP Filestore for backend storage (mutually exclusive with `nfs-server.enabled`) |
+| `filestore.size` | `100Gi` | Filestore PVC/PV size (used instead of `backend.persistence.size`); must meet the tier minimum (see GCP section) |
+| `filestore.storageClass.create` | `true` | Create the Filestore StorageClass (skipped if one with the same name exists outside this release/namespace) |
+| `filestore.storageClass.reclaimPolicy` | `Retain` | Instance survives PVC deletion / uninstall and keeps billing; see cleanup steps in the GCP section |
+| `filestore.storageClass.name` | `""` | StorageClass name; defaults to `<namespace>-<fullname>-filestore`. Set to share a class across releases |
+| `filestore.storageClass.tier` | `standard` | Filestore tier: `standard` = Basic HDD, `premium` = Basic SSD, `zonal`/`regional`/`enterprise` |
+| `filestore.storageClass.network` | `default` | VPC network for provisioned instances |
+| `filestore.storageClass.connectMode` | `PRIVATE_SERVICE_ACCESS` | Filestore connect mode (deliberate default; the driver's own default is direct peering). PSA requires a Private Service Access connection on the VPC — set `DIRECT_PEERING` otherwise |
+| `filestore.storageClass.reservedIpRange` | `""` | PSA allocated range name to place instances in (optional) |
+| `filestore.existingInstance.ip` | `""` | Existing Filestore IP; when set, the chart creates a static PV instead of provisioning |
+| `filestore.existingInstance.shareName` / `instanceName` / `location` | `""` | Required alongside `existingInstance.ip` |
 | `backend.serviceAccount.annotations` | `{}` | IRSA / Workload Identity / Pod Identity annotations |
 | `xterm.hostname` | `""` | XTerm hostname (leave empty to disable) |
+| `xterm.privileged` | `false` | Run the xterm container `privileged: true` instead of the default user-namespaced pod (uid 1001, no capabilities, no privilege escalation). Only for clusters that cannot run `hostUsers: false` pods; see [XTerm without privileged mode](#xterm-without-privileged-mode) |
 | `xterm.proxy.image.tag` | `v1.0.1` | SSO proxy application image tag (1.0.0 or later, the first version that runs the proxy as three containers) |
 | `xterm.proxy.nginxImage.tag` | `v1.0.1` | SSO proxy nginx image tag, the same version as `xterm.proxy.image.tag` |
-| `xterm.proxy.port` | `8080` | Port the proxy's nginx listens on; the xterm Service targets it |
+| `xterm.service.targetPort` | `8080` | Port the SSO proxy container listens on; the xterm Service and GKE health check target it. The image fixes nginx on 8080, so keep the default. Replaces `xterm.proxy.port`, which now fails the render |
 | `xterm.proxy.portalHost` | `""` | Portal URL for the proxy (CORS origin and token validation); defaults to `config.authFrontendBaseUrl`; must be a plain http(s) URL |
 | `xterm.proxy.backendUrl` | `http://localhost:6060` | URL the proxy forwards authenticated requests to; must be a plain http(s) URL |
 | `langfuse-stack.enabled` | `false` | Enable Langfuse (LLM observability) and its SSO auth proxy. Also the only switch for the backend's Langfuse Sessions search: it sets `Langfuse__ClickHouse__Enabled` and the connection string to the shared ClickHouse `langfuse` database. Note the key is `langfuse-stack`, not `langfuse` — the dependency is aliased because the upstream chart has its own top-level `langfuse:` key |
@@ -758,15 +906,18 @@ prefix is just `<RELEASE_NAME>-` (for example `deploy/helpdesk-backend` for a re
 | `langfuseProxy.sharedAccount.email` | `sso-shared@duplocloud.net` | Shared Langfuse account all authorised users are signed into. The default is a placeholder identity, not a mailbox. Langfuse cannot accept a proxy-asserted identity, so activity inside Langfuse is **not** attributable to individual users |
 | `teamsBackend.enabled` | `false` | Enable Microsoft Teams Backend deployment |
 | `teamsBackend.hostname` | `""` | Teams Backend hostname for ingress routing (e.g., `teams.example.com`) |
-| `teamsBackend.image.tag` | `""` | Teams Backend container image tag |
+| `teamsBackend.image.tag` | `0.2.25` | Teams Backend container image tag |
 | `teamsBackend.env.teamsPublicBaseUrl` | `""` | Public base URL of the Teams bot (e.g., `https://teams.example.com`) |
 | `teamsBackend.envFromSecret.create` | `false` | Create Secret for Teams bot credentials |
 | `teamsBackend.envFromSecret.data.MS_APP_ID` | `""` | Microsoft App ID from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Entra tenant ID |
 | `duploAgent.dind.enabled` | `true` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run`. Works with egress enforcement on, but the allowlist does not bound docker (see [Network egress allowlist](#network-egress-allowlist)) |
+| `duploAgent.dind.egress.enabled` | `false` | Opt-in. Seal dind: per-ticket Docker API sockets and container egress through the same per-ticket allowlist as Bash, switched by the same Global toggle (off: any host, on any port; the per-ticket Docker API checks apply either way). `false` keeps the shared-daemon layout — one daemon every ticket drives directly, outside the allowlist. Needs an agent image that ships `/opt/cca-dind` |
+| `duploAgent.dind.egress.apiMode` | `enforce` | `CCA_DIND_DOCKER_API_MODE`. `audit` forwards unlisted Docker API endpoints and fields with an `AUDIT` log line (isolation and escape checks still apply); use it for a first rollout. Anything but `audit`/`enforce` fails the render |
+| `duploAgent.dind.egress.toolsResources` | requests `10m`/`16Mi`, limits `100m`/`64Mi` | Resources for the `cca-dind-tools` init container, which copies `/opt/cca-dind` from the agent image for the dind sidecar; set for namespaces whose `ResourceQuota` counts requests |
 | `duploAgent.dind.image.repository` | `quay.io/duplocloud/docker` | DinD daemon image repository (multi-arch, built from `docker.io/library/docker`) |
-| `duploAgent.dind.image.tag` | `29.9.3-dind-p1` | DinD daemon image tag |
+| `duploAgent.dind.image.tag` | `29.9.3-dind-p1` | DinD daemon image tag (29.9.3-dind-p1 or newer for CVE-2024-41110) |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
 | `bootstrap.networkEgress.enabled` | `false` | Initial value of the Global **Enforce network egress** toggle (see [Network egress allowlist](#network-egress-allowlist)). The backend writes it (`Bootstrap__NetworkEgress__Enabled`) into its settings at startup only when no value is stored; after that the toggle on Admin → Agent Policies → Network Egress decides, both ways, on the next message — no redeploy — and this value is ignored. Must be an unquoted `true`/`false`: anything else fails the render, since the backend would refuse to start on it |
@@ -774,25 +925,38 @@ prefix is just `<RELEASE_NAME>-` (for example `deploy/helpdesk-backend` for a re
 | `duploAgent.networkEgress.deniedDomains` | `[]` | Hosts to deny outright. Denials win over allows |
 | `duploAgent.networkEgress.allowDefaults` | `false` | Break-glass: add the agent's popular-domain suggestions (cloud control planes, source forges, package indexes) to every ticket. Leave off and add what a deployment needs through the settings page's "Add Popular Domains" or `allowedDomains` |
 | `duploAgent.networkEgress.deriveHosts` | `true` | Also allow hosts a ticket's own configuration binds it to (cluster API endpoint, MCP server URLs, the callback host) |
-| `collector.enabled` | `false` | Enable analytics collector deployment + bootstrap ConfigMap |
-| `collector.controlPlaneUrl` | `https://controlplane.prod-apps.duplocloud.net/` | DuploCloud control plane base URL used by the collector (the default is DuploCloud's hosted control plane). Also rendered, without trailing slash, as the backend's `DuploCloud__Authority` |
-| `collector.auth.enabled` | `false` | Render the bootstrap `collector.auth` block from `collector.auth.credentials`. Off by default: no block is rendered and the collector sends one cloud credential, as before. Needed once the control plane stops accepting cloud-only exchanges |
-| `collector.auth.credentials` | `[]` | List of credentials in the bootstrap config format, rendered as written (for example `type: license` with `token: "{{env.COLLECTOR_LICENSE_TOKEN}}"` or `tokenFile: /path`, and `type: cloud` with `mode: auto`). Required, non-empty, when `collector.auth.enabled`. The chart does not supply the token: mount it from a Secret with `collector.extraVolumes` and `collector.extraVolumeMounts` and set `tokenFile`. If you use an env placeholder instead, set the variable in `collector.extraEnv` with `valueFrom.secretKeyRef`, never a plain `value` |
+| `collector.enabled` | `true` | Analytics collector deployment + bootstrap ConfigMap. On by default: it needs no cloud identity, it exchanges the release's license token (`Licensing__Token`) with the control plane. Set `false` for an air-gapped or egress-restricted install |
+| `collector.controlPlaneUrl` | `https://controlplane.prod-apps.duplocloud.net/` | Control plane base URL used by collector. Also rendered, without trailing slash, as the backend's `DuploCloud__Authority` |
+| `collector.product.sources.enabled` | `false` | Render the bootstrap `products[].sources` block from `collector.product.sources.definitions` and omit the legacy `hints.storage` block. Off by default: the legacy `hints.storage` block is rendered as before, so a collector older than the release that supports `sources` is unaffected. Turn it on only for installs or channels running a collector that supports `sources` |
+| `collector.product.sources.definitions` | the `portal` Mongo source | List of sources in the bootstrap config format, rendered as written when `collector.product.sources.enabled` (each entry has `name`, `kind` and `params`). The default is the `portal` Mongo source built from `HELPDESK_MONGO_CONNECTION_STRING` and `HELPDESK_TARGET_MONGO_DATABASE`, so enabling is one flag. An override replaces the whole list and must still include the `portal` Mongo source, or portal collection stops. New sources (for example ClickHouse) are added here, with no chart release. The collector pod has `POD_NAMESPACE` set to its own namespace, so a `kubernetes` source can use `{{env.POD_NAMESPACE}}` as its namespace |
+| `collector.product.sources.definitions` (`kind: kubernetes`) | validated | Checked at render time when `collector.product.sources.enabled`: `params.namespaces` must be a list with exactly one entry (more than one fails, since multiple namespaces are not currently supported), and with `access: in_cluster` that entry must be `{{env.POD_NAMESPACE}}` or the release namespace. Only lower-case `kind: kubernetes` is checked here; the collector rejects other spellings. Example RBAC to pair with it: `collector.rbac.namespaced.rules=[{apiGroups:[""],resources:[pods,events]}]` |
+| `collector.rbac.namespaced.rules` | `[]` | Read rules granted to the collector's service account in the release namespace, as a Role and RoleBinding. Each entry takes `apiGroups`, `resources` and optional `resourceNames`. The chart fixes the verbs to `get`, `list`, `watch` and never reads them from values. Rendering fails on a `verbs` key or any other unknown key, on `secrets` (any case), and on any resource containing `*` or `/` (wildcards and subresources such as `pods/log`, `pods/exec`, `nodes/proxy`). Only top-level resources are grantable. These resources are what the collector's `kubernetes.get:v1` step is allowed to read, because RBAC is its only allowlist. Empty renders nothing, so an upgrade changes nothing for existing installs. Upgrader-managed installs: a direct-mode upgrade applies this chart as the upgrader's ServiceAccount, whose Role grants namespace-wide `roles`/`rolebindings` write only when the upgrader chart is opted in, either by the bootstrap hook when this release renders a namespaced Role or with an admin kubeconfig (`helm upgrade helpdesk-upgrader ... --reset-then-reuse-values --set rbac.namespaceScopeExtensions.subchartRbac=true`), and Kubernetes' RBAC escalation check refuses a Role granting a permission the upgrader's ServiceAccount does not itself hold (for example `metrics.k8s.io` `pods`). An admin adds such a grant through the upgrader chart's `rbac.extraRules`. Binding to the `default` ServiceAccount is refused. With `collector.serviceAccount.create=false`, set `collector.serviceAccount.name` when rules are set. Each rule needs non-empty `apiGroups` (`[""]` for the core group) and `resources`. See spec section 8 |
+| `collector.rbac.cluster.enabled` | `false` | Gate for the cluster-scoped ClusterRole and ClusterRoleBinding (named `<fullname>-collector-<namespace>`). Rendered only when this is `true` and `collector.rbac.cluster.rules` is non-empty; rules alone render nothing cluster-scoped |
+| `collector.rbac.cluster.rules` | `[]` | Cluster-scoped read rules (for example `nodes`), same entry shape, fixed read-only verbs and refused resources as `collector.rbac.namespaced.rules`. A namespaced resource listed here (`pods`, `configmaps`, `events`, ...) becomes readable in every namespace of the cluster through the ClusterRoleBinding, so only cluster-scoped resources (`nodes`, `nodes` in `metrics.k8s.io`) belong here; namespaced reads go in `collector.rbac.namespaced.rules`. Empty renders nothing. The upgrader's ClusterRole grants `clusterroles`/`clusterrolebindings` only by name for its own and the NFS ones, so an upgrader-managed install cannot create this block: an admin applies it once (for example a one-off `helm upgrade` of the helpdesk release with an admin kubeconfig). See spec section 8 |
 | `collector.extraVolumes` / `collector.extraVolumeMounts` | `[]` | Extra volumes and mounts for the collector container, for example a license token file from a Secret |
 | `collector.product.auth.audience` | `""` | Leave empty. The collector reads the pairing audience from `HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE`. The legacy `AiHelpDeskV2-app` and empty are treated as unset |
 | `analytics.deniedColumns` | `[Payload, AdditionalHeaders, QueryString]` | Columns of the `audit-api-usage` stream the backend never serves. Rendered into the backend ConfigMap as `Analytics__Streams__audit-api-usage__DeniedColumns__<n>` (config key `Analytics:Streams:audit-api-usage:DeniedColumns`, bound as a list by the .NET environment-variable provider). An override replaces the whole list; restart the backend to apply |
 | `collector.product.name` | `AiHelpdeskV2` | Product identifier included in collector bootstrap |
-| `collector.product.instance` | `""` | Required unique operator-provided instance per cloud environment and cloud identity |
-| `collector.product.features` | `[reporting]` | Feature list rendered into bootstrap config |
+| `collector.product.instance` | `""` | Product instance the collector reports as. Empty = generated once as `<namespace>-<release>-<8 hex>` and kept across upgrades in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall). An explicit value wins and is the one stored. Changing it later makes the fleet dashboard see a second deployment (*Ambiguous*), so pin it rather than recompute it. Like the pairing audience, releases applied by rendering (no `lookup`, e.g. `helm template \| kubectl apply`) get a new value on every render: set it to pin
+| `collector.product.features` | `[reporting, billing]` | Feature list rendered into bootstrap config |
 | `collector.image.repository` | `quay.io/duplocloud/duplo-analytics-collector` | Collector image repository |
-| `collector.image.tag` | `dev-2083b562fab2ec155667eb03435359bd9d067cf2` | Collector image tag |
+| `collector.image.tag` | `0.2.25` | Collector image tag |
 | `collector.initContainer.enabled` | `true` | Wait for the in-cluster MongoDB Service (TCP) before starting the collector, on `busyboxImage`. No wait for an external MongoDB |
 | `collector.initContainer.maxAttempts` / `retryDelaySeconds` | `30` / `10` | Attempts and delay for that wait |
 | `collector.serviceAccount.create` | `true` | Create dedicated ServiceAccount for collector |
-| `collector.serviceAccount.irsaRoleArn` | `""` | Required when collector is enabled; IRSA IAM role ARN for collector cloud identity |
+| `collector.serviceAccount.irsaRoleArn` | `""` | Optional. IRSA IAM role ARN for the collector's cloud identity; rendered as the `eks.amazonaws.com/role-arn` annotation only when set. The license credential needs none |
+| `collector.auth.enabled` / `collector.auth.credentials` | `true` / license + cloud | Credentials the collector exchanges with the control plane. The default license entry reads its token from `COLLECTOR_LICENSE_TOKEN_FILE`, which the chart points at `Licensing__Token` in the Secret the backend reads (`secrets.existingSecret` or `<fullname>-secrets`), mounted as a directory at `/var/run/secrets/duplo/license` so a rotated token needs no restart. The pod starts without that key but the collector refuses to start until it exists (a crash loop that clears once the key is written). A list value replaces the default: keep the license entry when overriding. Entries use the bootstrap config format and render as written; the list must be non-empty while `collector.auth.enabled` is `true`. A literal `token` is refused, since it would sit in plaintext in the ConfigMap: use `tokenFile`, or an env placeholder such as `{{env.NAME}}` whose variable is set in `collector.extraEnv` with `valueFrom.secretKeyRef`, never a plain `value`. `collector.auth.enabled=false` renders no `collector.auth` block, so the collector sends a single cloud credential, which a control plane that rejects cloud-only exchanges refuses. The cloud entry is skipped with a warning where there is no cloud identity |
 | `bedrockSubscription.enabled` | `true` | Pre/post install and upgrade hook Job that accepts the Bedrock model agreements |
 | `bedrockSubscription.image.repository` | `quay.io/duplocloud/dhi-awscli` | Hardened AWS CLI v2 (Docker Hardened Images `awscli:2-debian13`, multi-arch, mirrored to Quay under a `dhi-` name, so the source of a tag is clear from its name). The image has no shell; the job's script runs on busybox copied in from `busyboxImage`. The official AWS CLI image is ignored: `amazon/aws-cli`, the default before 0.2.25, or ECR Public's `aws-cli/aws-cli`, on any registry; see [Upgrade notes](#upgrade-notes) |
 | `bedrockSubscription.image.tag` / `digest` | `2-debian13` / `""` | AWS CLI image tag, or a digest pin that replaces it |
+| `upgrader.bootstrap.enabled` | `false` | Off unless set, so an install or upgrade does not create the hook Role and cannot fail on it. `true` runs a post-install and post-upgrade hook Job that installs the `helpdesk-upgrader` release beside this one when nothing manages it yet, with a namespace-scoped ServiceAccount, Role, RoleBinding and values ConfigMap of its own that helm removes once the hook succeeds. The identity running `helm install` or `helm upgrade` must hold every rule of the hook Role, since Kubernetes refuses a Role granting more than its creator holds. On a cluster serving `monitoring.coreos.com` or `gateway.networking.k8s.io`, a namespace `admin` holds those rules only when the CRDs aggregate into `admin`, and otherwise helm cannot create the hook Role and the release fails. `helm template` and a GitOps render without cluster lookups always include the hook when this is `true`, because `lookup` is empty there. The binary skips an existing `helpdesk-upgrader` release by name, so that render is harmless to the release, and the namespace-wide Role is recreated on each sync. See [Upgrader bootstrap hook cleanup](#upgrader-bootstrap-hook-cleanup) for a hook that failed |
+| `upgrader.bootstrap.mode` | `install-if-missing` | The only mode. Any other value fails the render |
+| `upgrader.bootstrap.releaseName` | `helpdesk-upgrader` | Name of the upgrader release the hook installs |
+| `upgrader.bootstrap.chartRef` / `bootstrapVersion` | `oci://quay.io/duplocloud/helpdesk-upgrader` / `0.6.22` | Upgrader chart the hook installs, and the version it installs, which also tags the hook image |
+| `upgrader.bootstrap.image.repository` / `digest` / `pullPolicy` | `quay.io/duplocloud/duplo-helpdesk-upgrader` / `""` / `IfNotPresent` | Hook image, tagged `bootstrapVersion` unless a digest pins it. A digest pins this hook image only. The upgrader chart is installed by `bootstrapVersion`. A mirror also sets `upgrader.bootstrap.values.image.repository`, so the upgrader the hook installs pulls from the mirror too |
+| `upgrader.bootstrap.values` | `{}` | Upgrader chart values, merged over the ones the hook computes (this release's name, its nodeSelector and tolerations, and the RBAC flags for the Roles this release renders) |
+| `upgrader.bootstrap.activeDeadlineSeconds` / `ttlSecondsAfterFinished` | `270` / `3600` | The hook Job fails at the deadline, under helm's default 5m timeout, so the deadline is the failure the release reports. `null` or `0` omits the bound. Kubernetes deletes the finished Job after the TTL |
+| `upgrader.bootstrap.resources` | requests `50m` CPU, `128Mi`, limits `500m` CPU, `512Mi` | Hook container resources |
 | `frontend.customConfig.enabled` | `false` | Serve custom UI branding config at `/custom-config/config.json` |
 | `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |
 | `duploAgent.callbackBaseUrl` | `""` | Override `AGENT_CALLBACK_BASE_URL` on a **standalone** install (`config.aiStudioIsMasterDisabled=true`), e.g. `http://<release>-helpdesk-backend:60021` to keep the agent's callback in-cluster. Empty = `config.authFrontendBaseUrl`. **Warning:** the agent also passes this URL to skills as `DUPLO_HOST`, so it changes where skills send API calls too. The render fails on an integrated install (`aiStudioIsMasterDisabled=false`), where `DUPLO_HOST` must stay the portal (`config.duploMasterUrl`, which is then required), if the URL does not start with `http://` or `https://`, or if `duploAgent.extraEnv` also sets `AGENT_CALLBACK_BASE_URL`. A trailing `/` is stripped |
@@ -877,25 +1041,56 @@ Leave `portalHost` empty on STANDALONE, and on INTEGRATED installs that keep Dup
 ### Running docker commands from the agent
 
 The agent pod can run a Docker-in-Docker sidecar (`duploAgent.dind.enabled=true`). It is on by
-default. When it is on, dockerd listens on a unix socket in an `emptyDir` shared with the agent
-container, and the chart injects `DOCKER_HOST=unix:///var/run/dind/docker.sock` and `CCA_ENABLE_DOCKER=true` into the agent
-container, and the agent can run `docker run <image> …` for third-party tooling without
-installing it in the main image.
+default. `duploAgent.dind.egress.enabled` (opt-in, default `false`) seals it:
+
+- An initContainer copies `/opt/cca-dind/` (the start script and a static `egress-helper`) out of
+  the agent image into an `emptyDir` only dind mounts, and dind runs that start script instead of
+  `dockerd` directly. dockerd runs in its own network namespace with only `lo`; every container's
+  TCP and DNS go through the agent's egress proxy, which applies the ticket's own allow/deny lists
+  (the same ones Bash gets). Pulls go through it too. The proxy follows the same Global toggle as
+  Bash (Admin → Agent Policies → Network Egress, seeded from `bootstrap.networkEgress.enabled`):
+  off, containers reach any host on any port; the per-ticket Docker API checks below apply either
+  way, since they are tenant isolation rather than egress.
+- The agent (`CCA_DIND_EGRESS=1`) runs `cca-dockerproxy`, which serves one checked Docker API
+  socket per ticket under `/run/cca-docker`. Each turn gets `DOCKER_HOST` pointed at its own
+  ticket's socket, so there is no container-wide `DOCKER_HOST`. A ticket sees only its own
+  containers, networks and volumes, binds only its own dirs, and cannot run privileged containers,
+  add devices or capabilities, or join host namespaces.
+- `/run/egress` and `/run/cca-docker` are `emptyDir`s shared by both containers at the same
+  paths; `/run/cca-dind-state` is agent-only, with `CCA_DIND_CTL_DIR` (control sockets, policy
+  state) at `/run/cca-dind-state/ctl` under it. The paths are fixed — the start script expects
+  them.
+
+With `dind.egress.enabled=false` (the default) the chart renders the shared-daemon layout: one
+daemon on `DOCKER_HOST=unix:///var/run/dind/docker.sock`, outside the allowlist, and `NOTES` warns
+about it. Turn `dind.egress` on per deployment once the agent image ships `/opt/cca-dind`, starting
+with `dind.egress.apiMode=audit`.
 
 Requirements and caveats:
 
 - **Privileged.** The `dind` sidecar runs `privileged: true`. The cluster's PodSecurity must permit
-  privileged containers in the agent's namespace (the `xterm` pod already runs privileged here).
-- **Agent image.** The `duplo-agent` image must ship the `docker` **client** for the agent to call
-  the daemon. `CCA_ENABLE_DOCKER` independently gates whether the agent treats `docker` as
-  available — set it to `"false"` via `duploAgent.extraEnv` to keep the sidecar but disable docker.
+  privileged containers in the agent's namespace.
+- **Agent image.** The `duplo-agent` image must ship the `docker` **client**, and for
+  `dind.egress` also `/opt/cca-dind/`. An older
+  image fails the `cca-dind-tools` init with a message saying so.
+- **Classic `docker build`, `tag` and `push` only.** With `dind.egress` on, `cca-dockerproxy`
+  allows classic builds, tags, pushes, `rmi` and ticket-scoped prunes, in `audit` as in `enforce`.
+  BuildKit and `/build/prune` stay refused. Every build is forced `--pull --no-cache`, so a
+  local-only `FROM` fails and nothing is reused from another ticket's cache. Build steps and
+  pushes run outside any ticket network and are held to the floor + global allowlist (no
+  workspace layer, no derived hosts). A ticket tags, pushes and removes only images it built.
+  A push reaches any allowed registry host: the list bounds hosts, not accounts, so allow exact
+  registry hosts (`<account>.dkr.ecr.<region>.amazonaws.com`) to narrow it. A registry on a port
+  outside the agent's `CCA_DIND_EGRESS_PORTS` (default `443,80,6443`) is refused.
+- **Rollout.** Start a deployment whose docker usage is not known yet on `dind.egress.apiMode=audit`,
+  read the agent's `AUDIT`/`DENY` lines, then switch to `enforce`.
 - **Storage.** `/var/lib/docker` is a node-local `emptyDir` (overlay2 cannot run on the EFS PVC) and
   is wiped on pod restart. Bind mounts (`docker run -v /data/tickets/…`) work because the sidecar
   mounts the same `efs` volume at the same paths as the agent container.
-- **One daemon for every ticket.** Every ticket's Bash drives the same dockerd, so
-  `docker run -v /data/tickets:/x` reads other tickets' files, and `docker ps`/`exec` reach their
-  containers. This holds whether or not egress is enforced. Turn dind on only where
-  tickets may read each other's files.
+- **One daemon, per-ticket API.** All tickets share one dockerd. With `dind.egress` on, each
+  ticket reaches it only through its own checked socket; with it off, every ticket's Bash drives
+  the daemon directly, so `docker run -v /data/tickets:/x` reads other tickets' files and
+  `docker ps`/`exec` reach their containers.
 
 ### Network egress allowlist
 
@@ -934,14 +1129,15 @@ Requirements and caveats:
   binds `/proc` instead of mounting a fresh procfs the masked `/proc` would refuse. Dropping the
   nested bwrap alone was **not** sufficient — that was measured — the flag is the part that
   replaces `procMount`. Verified end to end against a masked `/proc`.
-- **Docker works, but the allowlist does not bound it.** The sandbox runs every Bash command in an
+- **Docker works; with `dind.egress` on and egress enforced, the allowlist bounds it too.** The sandbox runs every Bash command in an
   *empty network namespace*, so a TCP `DOCKER_HOST` on the pod's `127.0.0.1` is unreachable from
   inside it. dind therefore listens on a unix socket in a shared `emptyDir`, which is reached
   through the filesystem, and the agent sets `allowAllUnixSockets` so the sandbox lets Bash open it.
   On Linux the sandbox cannot allow a single socket path, so this opens every unix socket visible
   to Bash. The daemon itself runs outside the sandbox: containers it starts, image pulls and
   pushes, and `RUN` steps in builds reach any host, and every ticket shares the one daemon and
-  whatever it mounts. With `dind.enabled`, the allowlist bounds the shell, not docker. Needs an
+  whatever it mounts — unless `dind.egress.enabled` (opt-in) seals the daemon, in which case
+  containers, pulls and builds get the ticket's own allowlist whenever the Global toggle is on. With it off, the allowlist bounds the shell, not docker. Needs an
   agent image that sets `allowAllUnixSockets`; an older one fails every `docker` call with
   `permission denied while trying to connect to the Docker daemon socket`.
 - **Seccomp must permit `pivot_root`, and `duploAgent.podSecurityContext` is empty on purpose.**
@@ -987,11 +1183,32 @@ one is refused, and a denied child inside the writable thread dir stays unreadab
 exercised on a real cluster: the EFS/NFS mount under this shape — which is now expected to work
 precisely because the pod no longer enters a user namespace.
 
+## XTerm without privileged mode
+
+The xterm server runs every operator shell in bubblewrap, which creates a user namespace and mounts a fresh `/proc` for
+the shell's PID namespace. The pod runs user-namespaced (`hostUsers: false`), so the kernel allows both without
+privileges: the container runs as uid 1001 with all capabilities dropped and no privilege escalation, its ids map to an
+unprivileged host range, and its `/proc` is unmasked (`procMount: Unmasked`, which Kubernetes only accepts for
+user-namespaced pods). The seccomp profile is `Unconfined`, because `RuntimeDefault` refuses the user namespace.
+`.github/workflows/xterm-sandbox.yml` runs the sandbox under each setting in kind.
+
+Cluster requirements:
+
+- Kubernetes 1.33 or newer, where `UserNamespacesSupport` and `ProcMountType` are on by default (GA and locked on
+  from 1.36).
+- containerd 2.0+ with runc 1.2+ (or CRI-O 1.25+), and Linux 6.3+ on the nodes, for idmapped mounts on tmpfs.
+  EKS-optimized Amazon Linux 2023 AMIs for Kubernetes 1.33 and newer meet this (containerd 2.2, runc 1.3, kernel
+  6.12 or 6.18); the AL2023 AMIs for 1.31 and 1.32 ship kernel 6.1 and do not.
+- An xterm image that runs as uid 1001 and owns `/data` (the image's `USER xterm`).
+
+Every install with a reported cluster version runs 1.34 or newer (108 installs on 2026-09-17: 40 on 1.34, 61 on
+1.35, 7 on 1.36), so the default fits the fleet. On a cluster that cannot run user-namespaced pods, set
+`xterm.privileged=true` to restore `privileged: true`.
+
 ## Self-hosted MongoDB
 
-The chart-managed self-hosted StatefulSet is an opt-in alternative to the Bitnami sub-chart. It runs the hardened
-MongoDB 8.0 images by default (Docker Hardened Images, mirrored to `quay.io/duplocloud/dhi-mongodb:8.0-debian13` and
-`:8.0-debian13-compat`, decisions in `docs/mongodb-hardened-base.md`). To select it:
+The Bitnami MongoDB sub-chart is opt-in. The chart-managed self-hosted StatefulSet is the default, and it runs the hardened MongoDB 8.0 images (Docker Hardened Images, mirrored to `quay.io/duplocloud/dhi-mongodb:8.0-debian13` and `:8.0-debian13-compat`, decisions in `docs/mongodb-hardened-base.md`). To select that default explicitly:
+
 
 ```yaml
 mongodb:
@@ -1019,34 +1236,34 @@ so the two providers never collide on PVC, Service, or workload names — both c
 co-exist during a migration.
 
 **Backup**: the chart-managed `mongodbBackup` CronJob works in both modes and
-swaps the secret key when self-hosted is on. Its image is `mongodbBackup.image` in both
-modes (multi-arch); with `mongodbBackup.image: null` the self-hosted provider dumps from its
-tools image, which requires amd64 nodes when `hardened` is on.
+swaps the secret key when self-hosted is on. The self-hosted provider dumps from its tools
+image, which requires amd64 nodes when `hardened` is on, unless `mongodbBackup.image` pins
+another image.
 The backup PVC (`<release>-mongodb-mongodump`) name is stable across a provider
 switch and defaults to `helm.sh/resource-policy: keep`.
 
-**Bitnami → self-hosted migration** (automatic on the upgrade that selects it, non-destructive):
+**Bitnami → self-hosted migration** (automatic on upgrade, non-destructive):
 
-A release that runs the Bitnami sub-chart moves on the `helm upgrade` that sets the two values above:
+A release that still runs the Bitnami sub-chart moves on its next `helm upgrade` to a chart version with the
+self-hosted default, with no value change:
 
-1. A pre-upgrade hook Job (`<release>-helpdesk-mongodb-migrate-dump`) dumps the running Bitnami server onto the backup
-   volume, at `helpdesk-migration/bitnami.archive.gz`.
-2. The self-hosted StatefulSet starts on its own empty `<release>-mongodb-selfhosted` volume. Its bootstrap creates the
-   root user, restores the dump (excluding `admin`, `config` and `local`) and only then lets mongod serve, so the
-   backend never connects to an empty database. The dump is renamed `*.restored-<time>.gz` afterwards.
+1. A pre-upgrade hook creates the self-hosted StatefulSet's data claim (`data-[release]-mongodb-selfhosted-0`), and a
+   hook Job (`[release]-helpdesk-mongodb-migrate-dump`) dumps the running Bitnami server onto it, at
+   `helpdesk-migration/bitnami.archive.gz`. The Job runs with the self-hosted pod's scheduling, since on a
+   `WaitForFirstConsumer` storage class its zone becomes the volume's zone.
+2. The self-hosted StatefulSet starts on that claim. Its bootstrap creates the root user, restores the dump (excluding
+   `admin`, `config` and `local`) and only then lets mongod serve, so the backend never connects to an empty database.
+   It deletes the dump afterwards.
 3. The root password carries over from the Bitnami Secret, and `<release>-mongodb` keeps the `mongodb-root-password`
-   key, which tooling that manages the release may read. A `<release>-mongodb` Service points at the self-hosted
+   key, which tooling that manages the release reads before every run. A `<release>-mongodb` Service points at the self-hosted
    pod too, so a connection string kept in `secrets.existingSecret` still resolves.
 4. The Bitnami data volume stays (`mongodb.persistence.resourcePolicy: keep`), so a rollback is the reverse flip.
    Delete it by hand once the new server is verified.
 
-The first upgrade after the self-hosted pod is ready drops the dump volume from the StatefulSet, which restarts
-mongod once. An upgrade run while the restore is still going keeps the dump mounted, since the StatefulSet carries
-a `duplocloud.net/mongodb-restore-pending` annotation until then. Writes the backend makes
-between the dump and its own restart are not carried over, so run the upgrade in a quiet window. A dump from 7.0.14 or
-8.0.34 restores into the hardened 8.0 server, which starts at feature compatibility version 8.0, so there is nothing
-to raise afterwards. A rollback to Bitnami after the move cannot use the restored volume. It opens the kept Bitnami
-volume as it was at the dump.
+The dump never leaves the data volume, so a later upgrade renders the same StatefulSet whether or not the restore has
+finished, and the backup volume and its CronJob play no part. Writes the backend makes
+between the dump and its own restart are not carried over, so run the upgrade in a quiet window. A 7.0 dump restores
+into 8.0, which starts at feature compatibility version 8.0, so there is nothing to raise afterwards.
 
 What to plan for around the move:
 
@@ -1054,7 +1271,7 @@ What to plan for around the move:
   in the restore. The dump is a pre-upgrade hook, which Helm runs before it applies the upgrade's other changes, so
   `backend.replicaCount=0` on the move upgrade itself comes too late. For a window with no loss, first run an upgrade
   that stays on Bitnami (`mongodb.enabled=true`, `mongodb.selfHosted.enabled=false`) with `backend.replicaCount=0`,
-  `backend.hpa.enabled=false` and `collector.replicaCount=0` (the collector only when `collector.enabled` is on), which
+  `backend.hpa.enabled=false` and `collector.replicaCount=0`, which
   stops the only two workloads that write to MongoDB. With `backend.hpa.enabled=true` the Deployment leaves its replicas
   to the autoscaler, whose `minReplicas` floor keeps a backend pod writing, so the HPA has to be off for both upgrades.
   Then run the move with those values still set, and upgrade once more with the usual values after the
@@ -1067,14 +1284,9 @@ What to plan for around the move:
   upgrading a large database, and watch the init container's restarts.
 - **arm64-only nodes.** The hardened image is amd64 only. On a cluster with no amd64 nodes the StatefulSet and the dump
   Job stay Pending, and the upgrade fails on Helm's timeout. Set `mongodb.selfHosted.hardened: false` first.
-- **Argo CD and other client-side renders.** The move needs a cluster lookup, which a client-side render does not do, so
+- **ArgoCD and other client-side renders.** The move needs a cluster lookup, which a client-side render does not do, so
   the self-hosted server starts empty next to the kept Bitnami volume. Move the data by hand instead, as the paragraph
   on client-side renders below describes.
-- **The backup volume.** The dump Job mounts the backup PVC, which is ReadWriteOnce by default
-  (`mongodbBackup.storage.accessModes`). A backup pod or any other pod still holding it on another node leaves the Job
-  Pending, and the upgrade fails on Helm's timeout. Nothing is applied by then, so a rerun once the volume is free is
-  clean. Keep the move clear of `mongodbBackup.schedule`, and check that `kubectl describe pvc` lists no pod under
-  `Used By` before starting.
 - **A shell on the server.** The hardened server image is bare `mongod`, with no shell and no `mongosh`, so
   `kubectl exec` into the MongoDB pod finds nothing to run. A runbook that needs `mongosh` or the database tools runs
   them from the tools image (`mongodb.selfHosted.hardenedImage.toolsTag`, which carries `mongosh`, bash and the tools)
@@ -1089,17 +1301,26 @@ What to plan for around the move:
     --command -- mongosh "mongodb://<rootUser>:$PW@<release>-mongodb-selfhosted:27017/?authSource=admin"
   ```
 
-If the dump is waiting when the pod starts and its volume already holds data (a second move after a rollback), the
-bootstrap stops with "a newer Bitnami dump is waiting". Delete the StatefulSet's PVC
-(`data-<release>-mongodb-selfhosted-0`) so the dump is restored onto an empty volume, then restart the pod. A restore
-that is interrupted part way does not reach this stop: the marker file it left makes the next start clear the volume and
-restore again by itself. A rerun of a timed-out upgrade is safe too, since the chart keeps the dump mounted until the pod
-has restored it.
+The hook Job fails the upgrade, with Bitnami still serving and nothing moved, in two cases. Each one names the claim
+to delete before the upgrade is run again:
 
-Nothing prunes what the move leaves behind. The backup CronJob has no retention, so the `*.restored-<time>.gz` archive
-under `helpdesk-migration/` on the backup volume stays next to the nightly dumps until it is deleted by hand. The kept
-Bitnami volume (`datadir-<release>-mongodb-0` for a StatefulSet install, `<release>-mongodb` for a Deployment install)
-is removed with `kubectl delete pvc` once the rollback window has passed.
+- **Not enough room.** After the dump, the Job needs three times the archive's size free on the claim for the
+  restore, and deletes the archive when it falls short. Delete the claim, raise `mongodb.persistence.size`, then rerun.
+- **A second move after a rollback.** The claim still holds the earlier move's copy, and serving it would drop every
+  write Bitnami took since. Delete the claim so the dump lands on an empty volume, then rerun.
+
+The claim carries `helm.sh/resource-policy: keep` and an empty hook delete policy, so no Helm upgrade, rollback or
+uninstall deletes it, and a later upgrade's hook creates it only when no claim of that name exists. A restore that is
+interrupted part way restarts by itself. The marker file it left makes the next start clear the volume, all but the
+dump, and restore again.
+
+The kept Bitnami volume (`datadir-[release]-mongodb-0` for a StatefulSet install, `[release]-mongodb` for a
+Deployment install) is removed with `kubectl delete pvc` once the rollback window has passed.
+
+A release upgraded from a chart that wrote the dump onto the backup volume, while its pod has not restored that dump
+yet, keeps mounting the backup volume (`mongodbBackup.enabled` stays required) and the
+`duplocloud.net/mongodb-restore-pending` annotation until the pod is ready. Its restored dump is renamed
+`*.restored-[time].gz` there, and nothing prunes it.
 
 The move needs a cluster lookup, so `helm template | kubectl apply` and other client-side renders skip it: they
 would start the self-hosted server empty, next to the kept Bitnami volume. Set `mongodb.selfHosted.migrateFromBitnami:
@@ -1329,15 +1550,21 @@ DuploCloud surfaces that as the fault `Image '<image>' not found.`, which reads 
 tag — the tag is fine, the architecture isn't. The Job stays `Active` and retries forever, so
 backups silently stop.
 
-The backup CronJob therefore has its **own** image, `mongodbBackup.image`, defaulting to the
-multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:8.0.34-p1`, linux/amd64 +
-linux/arm64). It ships the same `mongodump` binary and takes the same flags, and the
-CronJob overrides the image entrypoint, so nothing else about the job changes.
+The backup CronJob therefore has its **own** image, `mongodbBackup.image`. Left empty, a Bitnami release uses the multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:7.0.14-p1`, linux/amd64 and linux/arm64). It ships `mongodump` and the CronJob overrides the image entrypoint.
 
-With `mongodbBackup.image: null` in self-hosted mode the job runs the provider's tools image
-(same major version as the server).
+In self-hosted mode the job runs the provider's tools image (same major version as the
+server). On the hardened images that build is linux/amd64 only, like the server, and the job
+carries the same amd64 node requirement. Setting any of `mongodbBackup.image.registry`,
+`repository` or `tag` pins the job to that image instead, with the unset fields taken from the
+multi-arch build:
 
-To pin the job back to the sub-chart image instead, unset the block:
+```yaml
+mongodbBackup:
+  image:
+    tag: 7.0.14   # quay.io/duplocloud/mongodb:7.0.14, on any architecture
+```
+
+To pin a Bitnami release's job back to the sub-chart image instead, unset the block:
 
 ```yaml
 mongodbBackup:

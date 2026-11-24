@@ -1,0 +1,98 @@
+{{- if include "duplo-ai-helpdesk.upgraderBootstrap.enabled" . }}
+{{- $b := .Values.upgrader.bootstrap }}
+{{- $name := include "duplo-ai-helpdesk.upgraderBootstrap.name" . }}
+{{- $ver := required "upgrader.bootstrap.bootstrapVersion is required" $b.bootstrapVersion | toString }}
+{{- /* get and default, not a field read, since a null image is a nil map. */}}
+{{- $img := get $b "image" | default dict }}
+{{- $repo := get $img "repository" | default "quay.io/duplocloud/duplo-helpdesk-upgrader" }}
+{{- $image := dict "repository" $repo "digest" (get $img "digest") "tag" $ver }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: upgrader-bootstrap
+  annotations:
+    "helm.sh/hook": {{ include "duplo-ai-helpdesk.upgraderBootstrap.hook" . }}
+    "helm.sh/hook-weight": "10"
+    {{- /* No hook-succeeded, so the pod log stays readable until ttlSecondsAfterFinished removes the Job. */}}
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  {{- /* The binary exits 0 on every outcome, so a retry would only repeat an image or scheduling failure. */}}
+  backoffLimit: 0
+  {{- /* null and 0 omit the bound. with treats both as empty. */}}
+  {{- with $b.activeDeadlineSeconds }}
+  activeDeadlineSeconds: {{ . }}
+  {{- end }}
+  {{- with $b.ttlSecondsAfterFinished }}
+  ttlSecondsAfterFinished: {{ . }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "duplo-ai-helpdesk.labels" . | nindent 8 }}
+        app.kubernetes.io/component: upgrader-bootstrap
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: true
+      {{- /* A hook pod that never schedules fails the release, so it goes wherever the release's pods go. */}}
+      {{- with include "duplo-ai-helpdesk.nodeSelector" (list . nil) | fromYaml }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: values
+          configMap:
+            name: {{ $name }}
+      containers:
+        - name: upgrader-bootstrap
+          image: {{ include "duplo-ai-helpdesk.imageRef" $image | quote }}
+          imagePullPolicy: {{ get $img "pullPolicy" | default "IfNotPresent" }}
+          args:
+            - -bootstrap
+          securityContext:
+            {{- include "duplo-ai-helpdesk.helperSecurityContext" . | nindent 12 }}
+          env:
+            - name: RELEASE_NAME
+              value: {{ .Release.Name | quote }}
+            - name: UPGRADER_RELEASE_NAME
+              value: {{ $b.releaseName | quote }}
+            - name: CHART_RELEASE_OCI_URL
+              value: {{ $b.chartRef | quote }}
+            - name: BOOTSTRAP_VERSION
+              value: {{ $ver | quote }}
+            - name: BOOTSTRAP_VALUES_FILE
+              value: /etc/upgrader-bootstrap/values.yaml
+            - name: NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- /* helm writes its cache and config under HOME, and the root filesystem is read-only. */}}
+            - name: HOME
+              value: /tmp
+          resources:
+            {{- toYaml $b.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: values
+              mountPath: /etc/upgrader-bootstrap
+              readOnly: true
+{{- end }}

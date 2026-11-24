@@ -1,5 +1,6 @@
 {{- if .Values.collector.enabled }}
 {{- $customCA := include "duplo-ai-helpdesk.customCA.enabled" (dict "root" . "component" "collector") }}
+{{- $licenseDir := "/var/run/secrets/duplo/license" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -47,6 +48,17 @@ spec:
             items:
               - key: bootstrap.yaml
                 path: bootstrap.yaml
+        {{- /* Only the license key of the Secret the backend reads, as a directory (never a subPath: the kubelet does
+               not refresh those) so a token the upgrader writes later, or rotates, reaches the collector without a
+               restart. Optional: a Secret without the key still starts the pod, and the collector then refuses to
+               start until the key appears (a tokenFile it cannot read fails bootstrap). */}}
+        - name: license
+          secret:
+            secretName: {{ include "duplo-ai-helpdesk.secretName" . }}
+            optional: true
+            items:
+              - key: Licensing__Token
+                path: Licensing__Token
         {{- with .Values.collector.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -117,6 +129,17 @@ spec:
                 secretKeyRef:
                   name: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
                   key: DuploCloud__PairingAudience
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: COLLECTOR_PRODUCT_INSTANCE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
+                  key: DuploCloud__CollectorInstance
+            - name: COLLECTOR_LICENSE_TOKEN_FILE
+              value: {{ printf "%s/Licensing__Token" $licenseDir | quote }}
             - name: COLLECTOR_BOOTSTRAP_CONFIG_PATH
               value: /mnt/bootstrap-config/bootstrap.yaml
             - name: DOCKER_IMAGE
@@ -133,6 +156,9 @@ spec:
             - name: bootstrap-config
               readOnly: true
               mountPath: /mnt/bootstrap-config/
+            - name: license
+              readOnly: true
+              mountPath: {{ $licenseDir }}
             {{- with .Values.collector.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

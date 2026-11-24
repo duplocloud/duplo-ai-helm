@@ -85,11 +85,11 @@ runs on a Debian 13 busybox shell that cannot start in that image, so the chart 
 your values to clear this warning; the README's upgrade notes show how for values Helm has stored.
 {{- end }}
 {{- end }}
-{{- /* Egress can be switched on from Agent Policies → Network Egress whatever this chart says,
-      so the docker caveat applies whenever dind is on. */}}
-{{- if and .Values.duploAgent.enabled .Values.duploAgent.dind.enabled }}
+{{- if and .Values.duploAgent.enabled .Values.duploAgent.dind.enabled (not .Values.duploAgent.dind.egress.enabled) }}
 
-NOTE: duploAgent.dind is on. If network egress control is turned on (here, or from
-Agent Policies → Network Egress), it bounds the agent's shell commands, not docker: containers,
-image pulls and builds run in the dind daemon, outside the sandbox, and can reach any host.
+WARNING: duploAgent.dind is on with duploAgent.dind.egress.enabled=false (the default). Every
+ticket drives one shared docker daemon: `docker run -v /data:/x` reads other tickets' files,
+`docker ps`/`exec` reach their containers, and containers, image pulls and builds can reach any
+host, even with network egress control turned on in Agent Policies → Network Egress. Set
+duploAgent.dind.egress.enabled=true to seal dind (needs an agent image that ships /opt/cca-dind).
 {{- end }}

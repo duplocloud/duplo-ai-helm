@@ -285,14 +285,17 @@ jobs:
           done
           echo "frontend port $name=$port, both probes target $name"
 
-      # The Bitnami sub-chart is the default provider. This step sets no provider flag, so it fails if the default
-      # moves.
-      - name: Helm template (Bitnami mongo path, default)
+      # The default `Helm template (values)` step above covers the self-hosted path on the hardened image, the
+      # default provider since DUPLOAI-4525. The Bitnami sub-chart is still selectable (mongodb.enabled=true,
+      # mongodb.selfHosted.enabled=false) for a release that stays on it.
+      - name: Helm template (Bitnami mongo path, opt-in)
         run: |
           helm template test . \
             -f ./values.yaml \
             --set secrets.existingSecret="ci-placeholder-secret" \
             --set backend.persistence.storageClass=standard \
+            --set mongodb.enabled=true \
+            --set mongodb.selfHosted.enabled=false \
             --set mongodb.auth.rootPassword=ci-placeholder-password > /tmp/bitnami.yaml
           grep -q 'name: test-mongodb$' /tmp/bitnami.yaml || { echo "::error::Bitnami render has no test-mongodb workload"; exit 1; }
           ! grep -q 'test-mongodb-selfhosted' /tmp/bitnami.yaml || { echo "::error::Bitnami render also rendered the self-hosted provider"; exit 1; }
@@ -318,9 +321,9 @@ jobs:
           done
           ! grep -q 'kubernetes.io/arch' /tmp/selfhosted-mongodb.yaml || { echo "::error::self-hosted mongodb render pins an architecture by default"; exit 1; }
 
-      # mongodb.selfHosted.hardened defaults on: the Docker Hardened Images tags and an amd64 node requirement, since
-      # those images are published for linux/amd64 only.
-      - name: Helm template (selfHosted mongo path, hardened)
+      # The default: the Docker Hardened Images tags and an amd64 node requirement, since those images are
+      # published for linux/amd64 only. This step sets no flag, so it fails if the default ever moves.
+      - name: Helm template (selfHosted mongo path, default)
         run: |
           helm template test . \
             -f ./values.yaml \
@@ -370,7 +373,12 @@ jobs:
       - name: Helm template (langfuse enabled)
         run: |
           set -euo pipefail
+          # DUPLOAI-4525 made the self-hosted StatefulSet the default provider. Pin back to the
+          # Bitnami sub-chart so the mongodb.nodeSelector isolation guard below still has a
+          # sub-chart to check (still a fully supported mongodb.enabled=true configuration).
           LF_FLAGS=(
+            --set mongodb.enabled=true
+            --set mongodb.selfHosted.enabled=false
             --set secrets.existingSecret="ci-placeholder-secret"
             --set backend.persistence.storageClass=standard
             --set config.authFrontendBaseUrl=https://helpdesk.ci.example.com
@@ -474,6 +482,7 @@ jobs:
       - name: Helm template (agent API auth enforcing)
         run: |
           set -euo pipefail
+          RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d)}"
           helm template test . \
             -f ./values.yaml \
             --set secrets.jwtSharedSecret="ci-placeholder-jwt" \
@@ -481,12 +490,8 @@ jobs:
             --set duploAgent.apiAuth.enforce=true \
             > "$RUNNER_TEMP/rendered.yaml"
 
-          BACKEND_TOKEN=$(yq eval-all \
-            'select(.kind == "Secret" and .metadata.name == "test-helpdesk-secrets") | .data.Agent__ApiAuthToken' \
-            "$RUNNER_TEMP/rendered.yaml" | grep -v '^null$' | head -1)
-          AGENT_TOKEN=$(yq eval-all \
-            'select(.kind == "Secret" and .metadata.name == "test-helpdesk-secrets") | .data.CCA_API_AUTH_TOKEN' \
-            "$RUNNER_TEMP/rendered.yaml" | grep -v '^null$' | head -1)
+          BACKEND_TOKEN=$(python3 -c "import sys,yaml; docs=[d for d in yaml.safe_load_all(open('$RUNNER_TEMP/rendered.yaml')) if isinstance(d,dict)]; [print((d.get('data') or {}).get('Agent__ApiAuthToken','')) or exit() for d in docs if d.get('kind')=='Secret' and (d.get('metadata') or {}).get('name')=='test-helpdesk-secrets']" | grep -v '^$\|^None$' | head -1)
+          AGENT_TOKEN=$(python3 -c "import sys,yaml; docs=[d for d in yaml.safe_load_all(open('$RUNNER_TEMP/rendered.yaml')) if isinstance(d,dict)]; [print((d.get('data') or {}).get('CCA_API_AUTH_TOKEN','')) or exit() for d in docs if d.get('kind')=='Secret' and (d.get('metadata') or {}).get('name')=='test-helpdesk-secrets']" | grep -v '^$\|^None$' | head -1)
 
           if [ -z "$BACKEND_TOKEN" ] || [ "$BACKEND_TOKEN" = "null" ]; then
             echo "Error: Agent__ApiAuthToken missing from Secret; the token must always be minted"
@@ -505,6 +510,7 @@ jobs:
       - name: Helm template (token minted by default, agent not enforcing)
         run: |
           set -euo pipefail
+          RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d)}"
           helm template test . \
             -f ./values.yaml \
             --set secrets.jwtSharedSecret="ci-placeholder-jwt" \
@@ -650,6 +656,7 @@ jobs:
       - name: Helm template (enforce with an external secret)
         run: |
           set -euo pipefail
+          RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d)}"
           # With secrets.existingSecret set the chart does not manage the Secret, so it
           # cannot mint the token. The guard checks the live Secret for CCA_API_AUTH_TOKEN
           # via lookup, which returns nothing under `helm template` (no cluster) -- so the
@@ -663,11 +670,7 @@ jobs:
             --set duploAgent.apiAuth.enforce=true \
             > "$RUNNER_TEMP/rendered-external.yaml"
 
-          AGENT_REF=$(yq eval-all \
-            'select(.kind == "Deployment" and .metadata.name == "test-helpdesk-duplo-agent")
-             | .spec.template.spec.containers[].env[]
-             | select(.name == "CCA_API_AUTH_TOKEN") | .valueFrom.secretKeyRef.name' \
-            "$RUNNER_TEMP/rendered-external.yaml" | grep -v '^null$' | head -1)
+          AGENT_REF=$(python3 -c "import sys,yaml; docs=[d for d in yaml.safe_load_all(open('$RUNNER_TEMP/rendered-external.yaml')) if isinstance(d,dict)]; [print((e.get('valueFrom') or {}).get('secretKeyRef',{}).get('name','')) or sys.exit(0) for d in docs if d.get('kind')=='Deployment' and (d.get('metadata') or {}).get('name')=='test-helpdesk-duplo-agent' for c in (d.get('spec') or {}).get('template',{}).get('spec',{}).get('containers',[]) for e in (c.get('env') or []) if e.get('name')=='CCA_API_AUTH_TOKEN']" | grep -v '^None$' | head -1)
 
           if [ "$AGENT_REF" != "ci-external-secret" ]; then
             echo "Error: agent CCA_API_AUTH_TOKEN should read from the external secret, got '${AGENT_REF:-<none>}'"

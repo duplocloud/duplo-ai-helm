@@ -1,9 +1,9 @@
 # The chart's hardened helper images on kind, on every PR that touches them. Renders the backend and collector
-# wait-for-mongo init containers and the Bedrock subscription job with the images straight from dhi.io (pull secret from
-# the organization credentials; the chart's default is the Quay mirror of the same tags). The waits must keep waiting
-# while nothing answers on the MongoDB Service and finish once something does. The job must run its script on the
-# busybox shell copied into the shell-less AWS CLI image, as a nonroot user, and finish: with no AWS credentials every
-# call fails, which the script tolerates. No real Bedrock call is made, so agreement acceptance itself is not covered.
+# wait-for-mongo init containers and the Bedrock subscription job with the chart's Quay mirrors of the hardened
+# busybox and AWS CLI images. The waits must keep waiting while nothing answers on the MongoDB Service and finish once
+# something does. The job must run its script on the busybox shell copied into the shell-less AWS CLI image, as a
+# nonroot user, and finish. With no AWS credentials every call fails, which the script tolerates. No real Bedrock call
+# is made, so agreement acceptance itself is not covered.
 name: Helper images (kind)
 
 on:
@@ -46,12 +46,8 @@ jobs:
             --namespace "$NS" \
             --set secrets.existingSecret=ci-placeholder-secret \
             --set backend.persistence.storageClass=standard \
-            --set busyboxImage.repository=dhi.io/busybox \
-            --set bedrockSubscription.image.repository=dhi.io/awscli \
-            --set 'imagePullSecrets[0].name=dhi-pull' \
             --set collector.enabled=true \
             --set collector.product.instance=ci \
-            --set collector.serviceAccount.irsaRoleArn=arn:aws:iam::123456789012:role/ci \
             --set collector.initContainer.maxAttempts=90 \
             --set collector.initContainer.retryDelaySeconds=2 \
             --show-only templates/backend/deployment.yaml \
@@ -66,19 +62,14 @@ jobs:
             jq -e .command "/tmp/$c.json" >/dev/null
             jq -n --arg ns "$NS" --arg name "$c" --slurpfile c "/tmp/$c.json" \
               '{apiVersion: "v1", kind: "Pod", metadata: {name: $name, namespace: $ns},
-                spec: {restartPolicy: "Never", imagePullSecrets: [{name: "dhi-pull"}], containers: $c}}' > "/tmp/$c-pod.json"
+                spec: {restartPolicy: "Never", containers: $c}}' > "/tmp/$c-pod.json"
           done
           yq eval-all 'select(.kind == "Job" or .kind == "ServiceAccount")' /tmp/render.yaml > /tmp/bedrock.yaml
 
-      - name: Namespace and pull secret
-        env:
-          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
-          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+      - name: Namespace
         run: |
           set -euo pipefail
           kubectl create namespace "$NS"
-          kubectl -n "$NS" create secret docker-registry dhi-pull --docker-server=dhi.io \
-            --docker-username="$DHI_USERNAME" --docker-password="$DHI_TOKEN"
 
       - name: The waits keep waiting while nothing answers
         run: |
@@ -90,27 +81,28 @@ jobs:
             phase=$(kubectl -n "$NS" get pod "$p" -o jsonpath='{.status.phase}')
             [[ "$phase" == "Running" ]] || { echo "::error::$p left the wait early (phase $phase)"; kubectl -n "$NS" logs "$p"; exit 1; }
           done
-          kubectl -n "$NS" logs wait-for-mongo | grep -q 'Waiting for MongoDB...'
-          kubectl -n "$NS" logs wait-for-mongodb | grep -q 'Checking MongoDB readiness'
+          # Not grep -q. It quits on the first match, and kubectl's next log write then dies of SIGPIPE (exit 141).
+          kubectl -n "$NS" logs wait-for-mongo | grep 'Waiting for MongoDB...' >/dev/null
+          kubectl -n "$NS" logs wait-for-mongodb | grep 'Checking MongoDB readiness' >/dev/null
           echo "both waits are still looping with no MongoDB Service"
 
       - name: The waits finish once the MongoDB Service answers
         run: |
           set -euo pipefail
           # A TCP listener standing in for mongod, on the same hardened busybox, as the same nonroot uid.
-          kubectl -n "$NS" run mongo-stub --image=dhi.io/busybox:1-debian13 --labels=app=mongo-stub --port=27017 \
-            --overrides='{"spec":{"imagePullSecrets":[{"name":"dhi-pull"}],"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"runAsGroup":65532}}}' \
+          kubectl -n "$NS" run mongo-stub --image=quay.io/duplocloud/dhi-busybox:1-debian13 --labels=app=mongo-stub --port=27017 \
+            --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"runAsGroup":65532}}}' \
             --command -- nc -ll -p 27017 -e sleep 30
-          # The waits target the default provider's Service, the Bitnami sub-chart's [release]-mongodb.
-          kubectl -n "$NS" create service clusterip "$RELEASE-mongodb" --tcp=27017:27017
-          kubectl -n "$NS" patch service "$RELEASE-mongodb" --type=merge -p '{"spec":{"selector":{"app":"mongo-stub"}}}'
+          # The waits target the default provider's Service, the self-hosted [release]-mongodb-selfhosted.
+          kubectl -n "$NS" create service clusterip "$RELEASE-mongodb-selfhosted" --tcp=27017:27017
+          kubectl -n "$NS" patch service "$RELEASE-mongodb-selfhosted" --type=merge -p '{"spec":{"selector":{"app":"mongo-stub"}}}'
           for p in wait-for-mongo wait-for-mongodb; do
             kubectl -n "$NS" wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$p" --timeout=180s
           done
           kubectl -n "$NS" logs wait-for-mongo | tail -3
           kubectl -n "$NS" logs wait-for-mongodb | tail -3
-          kubectl -n "$NS" logs wait-for-mongo | grep -q 'MongoDB is available.'
-          kubectl -n "$NS" logs wait-for-mongodb | grep -q 'MongoDB is ready!'
+          kubectl -n "$NS" logs wait-for-mongo | grep 'MongoDB is available.' >/dev/null
+          kubectl -n "$NS" logs wait-for-mongodb | grep 'MongoDB is ready!' >/dev/null
 
       - name: The Bedrock job runs its script on the copied shell and finishes
         run: |

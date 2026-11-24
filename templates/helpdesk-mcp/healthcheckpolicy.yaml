@@ -12,7 +12,7 @@ spec:
     config:
       type: HTTP
       httpHealthCheck:
-        port: {{ .Values.helpdeskMcp.service.port }}
+        port: {{ .Values.helpdeskMcp.service.targetPort }}
         requestPath: /health
     checkIntervalSec: 10
     timeoutSec: 5

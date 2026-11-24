@@ -1,0 +1,22 @@
+{{- if include "duplo-ai-helpdesk.upgraderBootstrap.enabled" . }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "duplo-ai-helpdesk.upgraderBootstrap.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: upgrader-bootstrap
+  annotations:
+    "helm.sh/hook": {{ include "duplo-ai-helpdesk.upgraderBootstrap.hook" . }}
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "duplo-ai-helpdesk.upgraderBootstrap.name" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "duplo-ai-helpdesk.upgraderBootstrap.name" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
