@@ -47,10 +47,11 @@ gitleaks_install() {
   tarball="$dir/gitleaks.tar.gz"
   curl -fsSL -o "$tarball" \
     "https://github.com/gitleaks/gitleaks/releases/download/v${gitleaks_version}/gitleaks_${gitleaks_version}_${platform}.tar.gz"
+  # set -e is ignored inside $(gitleaks_install).
   if command -v sha256sum >/dev/null 2>&1; then
-    printf '%s  %s\n' "$sum" "$tarball" | sha256sum -c - >/dev/null
+    printf '%s  %s\n' "$sum" "$tarball" | sha256sum -c - >/dev/null || return 1
   else
-    printf '%s  %s\n' "$sum" "$tarball" | shasum -a 256 -c - >/dev/null
+    printf '%s  %s\n' "$sum" "$tarball" | shasum -a 256 -c - >/dev/null || return 1
   fi
   tar -xzf "$tarball" -C "$dir" gitleaks
   chmod +x "$bin"
@@ -66,7 +67,8 @@ gitleaks_scan() {
   if [ -n "${GITLEAKS_REPORT:-}" ]; then
     report=(--report-format json --report-path "$GITLEAKS_REPORT")
   fi
-  "$bin" detect --config "$gitleaks_config" --source "$source" --redact --no-banner "${report[@]}"
+  # bash 3.2 set -u treats an empty "${report[@]}" as unbound.
+  "$bin" detect --config "$gitleaks_config" --source "$source" --redact --no-banner ${report[@]+"${report[@]}"}
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

@@ -85,6 +85,125 @@ assert_leak() {
   fi
 }
 
+assert_checksum_mismatch() {
+  local mode=$1
+  local stub=$work/stub-$mode
+  local tmp=$work/tmp-$mode
+  local tar_log=$work/tar-$mode
+  local cmd src
+  rm -rf "$stub" "$tmp"
+  mkdir -p "$stub" "$tmp"
+  for cmd in dirname pwd mkdir chmod rm uname; do
+    src=$(type -P "$cmd") || fail "missing $cmd"
+    ln -s "$src" "$stub/$cmd"
+  done
+  if [ "$mode" = sha256sum ]; then
+    src=$(type -P sha256sum) || fail "missing sha256sum"
+    ln -s "$src" "$stub/sha256sum"
+  else
+    src=$(type -P shasum) || fail "missing shasum"
+    ln -s "$src" "$stub/shasum"
+  fi
+  cat > "$stub/curl" <<'EOF'
+#!/bin/sh
+prev=
+out=
+for arg in "$@"; do
+  if [ "$prev" = "-o" ]; then
+    out=$arg
+  fi
+  prev=$arg
+done
+[ -n "$out" ] || exit 1
+printf 'not-a-tarball\n' > "$out"
+EOF
+  cat > "$stub/tar" <<'EOF'
+#!/bin/sh
+printf 'called\n' > "$TAR_LOG"
+exit 0
+EOF
+  chmod +x "$stub/curl" "$stub/tar"
+  if env PATH="$stub" TMPDIR="$tmp" TAR_LOG="$tar_log" "$BASH" --noprofile --norc -c '
+set -euo pipefail
+source "$1"
+bin="$(gitleaks_install)"
+echo SURVIVED
+' bash "$root/scripts/gitleaks-scan.sh" >"$tmp/out" 2>"$tmp/err"; then
+    printf '%s\n' "stdout: $(cat "$tmp/out")" "stderr: $(cat "$tmp/err")" >&2
+    fail "a checksum mismatch ($mode) must stop the install"
+  fi
+  [ -f "$tmp/gitleaks-${gitleaks_version}-$(gitleaks_platform)/gitleaks.tar.gz" ] || fail "$mode did not reach the checksum"
+  [ ! -e "$tar_log" ] || fail "a checksum mismatch ($mode) must not extract the tarball"
+}
+
+cat > "$work/report-args.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+root=$1
+tmp=$2
+mkdir -p "$tmp/src"
+export TMPDIR=$tmp
+export GITLEAKS_ARGV=$tmp/argv
+source "$root/scripts/gitleaks-scan.sh"
+platform=$(gitleaks_platform)
+cache="$TMPDIR/gitleaks-${gitleaks_version}-${platform}"
+mkdir -p "$cache"
+cat > "$cache/gitleaks" <<END
+#!/bin/sh
+if [ "\$1" = version ]; then
+  printf '%s\n' "$gitleaks_version"
+  exit 0
+fi
+printf '%s\n' "\$@" > "\$GITLEAKS_ARGV"
+exit 0
+END
+chmod +x "$cache/gitleaks"
+
+check_args() {
+  local name=$1
+  shift
+  local want=$tmp/want
+  printf '%s\n' "$@" > "$want"
+  if ! cmp -s "$want" "$GITLEAKS_ARGV"; then
+    echo "FAIL: $name" >&2
+    diff -u "$want" "$GITLEAKS_ARGV" >&2 || true
+    exit 1
+  fi
+}
+
+rm -f "$GITLEAKS_ARGV"
+unset GITLEAKS_REPORT
+gitleaks_scan "$tmp/src" >/dev/null
+check_args "an empty report adds no arguments" \
+  detect --config "$gitleaks_config" --source "$tmp/src" --redact --no-banner
+
+rm -f "$GITLEAKS_ARGV"
+export GITLEAKS_REPORT="$tmp/my report.json"
+gitleaks_scan "$tmp/src" >/dev/null
+check_args "a report path is its own argument" \
+  detect --config "$gitleaks_config" --source "$tmp/src" --redact --no-banner \
+  --report-format json --report-path "$GITLEAKS_REPORT"
+EOF
+
+run_report_args() {
+  local bashbin=$1
+  local tmp=$2
+  mkdir -p "$tmp"
+  if ! "$bashbin" --noprofile --norc "$work/report-args.sh" "$root" "$tmp"; then
+    fail "report arguments failed under $("$bashbin" --noprofile --norc -c 'echo $BASH_VERSION')"
+  fi
+}
+
+assert_checksum_mismatch sha256sum
+assert_checksum_mismatch shasum
+run_report_args "$BASH" "$work/report-current"
+if [ -x /bin/bash ]; then
+  sys_major=$(/bin/bash --noprofile --norc -c 'printf %s "${BASH_VERSINFO[0]}"')
+  if [ "$sys_major" -lt 4 ] && [ "$sys_major" -ne "${BASH_VERSINFO[0]}" ]; then
+    run_report_args /bin/bash "$work/report-system"
+  fi
+fi
+
 dir="$(new_repo clean)"
 printf 'no secrets here\n' > "$dir/README.md"
 git -C "$dir" add README.md
