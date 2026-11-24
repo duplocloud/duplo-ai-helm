@@ -39,14 +39,12 @@ jobs:
             repositoryKey: mongodb.selfHosted.hardenedImage.repository
             repository: quay.io/duplocloud/dhi-mongodb
             hardened: 'true'
-            clearDigests: 'false'
             toolsImage: quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-8b19fefa7e92
             backupImage: ''
           - name: upstream
             repositoryKey: mongodb.selfHosted.image.repository
             repository: quay.io/duplocloud/mongodb
             hardened: 'false'
-            clearDigests: 'false'
             toolsImage: quay.io/duplocloud/mongodb:7.0.14
             backupImage: ''
     env:
@@ -78,19 +76,10 @@ jobs:
           REPOSITORY_KEY: ${{ matrix.images.repositoryKey }}
           HARDENED: ${{ matrix.images.hardened }}
           BACKUP_IMAGE: ${{ matrix.images.backupImage }}
-          CLEAR_DIGESTS: ${{ matrix.images.clearDigests }}
         run: |
           set -euo pipefail
           backup=()
           [[ -n "$BACKUP_IMAGE" ]] && backup=(--set "mongodbBackup.image=$BACKUP_IMAGE")
-          digests=()
-          # The pinned tags are the Quay mirror's own, so dhi.io gets its floating tags.
-          [[ "$CLEAR_DIGESTS" == true ]] && digests=(
-            --set mongodb.selfHosted.hardenedImage.digest=
-            --set mongodb.selfHosted.hardenedImage.toolsDigest=
-            --set mongodb.selfHosted.hardenedImage.tag=8.0-debian13
-            --set mongodb.selfHosted.hardenedImage.toolsTag=8.0-debian13-compat
-          )
           helm template "$RELEASE" . \
             --namespace "$NS" \
             --set secrets.existingSecret=ci-placeholder-secret \
@@ -100,9 +89,7 @@ jobs:
             --set mongodb.selfHosted.hardened="$HARDENED" \
             --set "$REPOSITORY_KEY=$REPOSITORY" \
             --set mongodb.auth.rootPassword="$MONGO_PW" \
-            --set 'imagePullSecrets[0].name=dhi-pull' \
             "${backup[@]}" \
-            "${digests[@]}" \
             --show-only templates/mongodb/secret.yaml \
             --show-only templates/mongodb/service.yaml \
             --show-only templates/mongodb/statefulset.yaml \
@@ -117,22 +104,17 @@ jobs:
             echo "::error::the default image set must not pin an architecture"; exit 1
           fi
 
-      - name: Namespace, pull secret and the one-shot pod helper
-        env:
-          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
-          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+      - name: Namespace and the one-shot pod helper
         run: |
           set -euo pipefail
           kubectl create namespace "$NS"
-          kubectl -n "$NS" create secret docker-registry dhi-pull --docker-server=dhi.io \
-            --docker-username="$DHI_USERNAME" --docker-password="$DHI_TOKEN"
           # A one-shot pod on the tools image, as uid 999; its output is read from the pod log (an attached run
           # captures nothing reliably). tools_pod <name> <command...>; mongosh_pod <name> <mongosh args...>.
           cat > /tmp/pods.sh <<'SH'
           tools_pod() {
             local name=$1; shift
             kubectl -n "$NS" run "$name" --restart=Never --image="$TOOLS_IMAGE" \
-              --overrides='{"spec":{"imagePullSecrets":[{"name":"dhi-pull"}],"securityContext":{"runAsUser":999,"runAsGroup":999,"fsGroup":999,"runAsNonRoot":true}}}' \
+              --overrides='{"spec":{"securityContext":{"runAsUser":999,"runAsGroup":999,"fsGroup":999,"runAsNonRoot":true}}}' \
               --env=HOME=/tmp --command -- "$@" >/dev/null
             wait_pod "$name"
           }
@@ -253,8 +235,6 @@ jobs:
             name: restore-check
           spec:
             restartPolicy: Never
-            imagePullSecrets:
-              - name: dhi-pull
             securityContext:
               runAsUser: 999
               runAsGroup: 999
@@ -341,8 +321,6 @@ jobs:
           mongodb:
             auth:
               rootUser: authuser
-          imagePullSecrets:
-            - name: dhi-pull
           xterm:
             enabled: false
           duploAgent:
@@ -364,22 +342,17 @@ jobs:
               enabled: false
           EOF
 
-      - name: Namespace, pull secret and the one-shot pod helper
-        env:
-          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
-          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+      - name: Namespace and the one-shot pod helper
         run: |
           set -euo pipefail
           kubectl create namespace "$NS"
-          kubectl -n "$NS" create secret docker-registry dhi-pull --docker-server=dhi.io \
-            --docker-username="$DHI_USERNAME" --docker-password="$DHI_TOKEN"
           # A one-shot pod as uid 999 on a given tools image; its output is read from the pod log.
           # tools_pod <image> <name> <command...>; mongosh_pod <image> <name> <mongosh args...>.
           cat > /tmp/pods.sh <<'SH'
           tools_pod() {
             local image=$1 name=$2; shift 2
             kubectl -n "$NS" run "$name" --restart=Never --image="$image" \
-              --overrides='{"spec":{"imagePullSecrets":[{"name":"dhi-pull"}],"securityContext":{"runAsUser":999,"runAsGroup":999,"fsGroup":999,"runAsNonRoot":true}}}' \
+              --overrides='{"spec":{"securityContext":{"runAsUser":999,"runAsGroup":999,"fsGroup":999,"runAsNonRoot":true}}}' \
               --env=HOME=/tmp --command -- "$@" >/dev/null
             wait_pod "$name"
           }

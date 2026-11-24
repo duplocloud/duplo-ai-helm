@@ -46,7 +46,6 @@ jobs:
             --namespace "$NS" \
             --set secrets.existingSecret=ci-placeholder-secret \
             --set backend.persistence.storageClass=standard \
-            --set 'imagePullSecrets[0].name=dhi-pull' \
             --set collector.enabled=true \
             --set collector.product.instance=ci \
             --set collector.initContainer.maxAttempts=90 \
@@ -63,19 +62,14 @@ jobs:
             jq -e .command "/tmp/$c.json" >/dev/null
             jq -n --arg ns "$NS" --arg name "$c" --slurpfile c "/tmp/$c.json" \
               '{apiVersion: "v1", kind: "Pod", metadata: {name: $name, namespace: $ns},
-                spec: {restartPolicy: "Never", imagePullSecrets: [{name: "dhi-pull"}], containers: $c}}' > "/tmp/$c-pod.json"
+                spec: {restartPolicy: "Never", containers: $c}}' > "/tmp/$c-pod.json"
           done
           yq eval-all 'select(.kind == "Job" or .kind == "ServiceAccount")' /tmp/render.yaml > /tmp/bedrock.yaml
 
-      - name: Namespace and pull secret
-        env:
-          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
-          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+      - name: Namespace
         run: |
           set -euo pipefail
           kubectl create namespace "$NS"
-          kubectl -n "$NS" create secret docker-registry dhi-pull --docker-server=dhi.io \
-            --docker-username="$DHI_USERNAME" --docker-password="$DHI_TOKEN"
 
       - name: The waits keep waiting while nothing answers
         run: |
@@ -97,7 +91,7 @@ jobs:
           set -euo pipefail
           # A TCP listener standing in for mongod, on the same hardened busybox, as the same nonroot uid.
           kubectl -n "$NS" run mongo-stub --image=quay.io/duplocloud/dhi-busybox:1-debian13 --labels=app=mongo-stub --port=27017 \
-            --overrides='{"spec":{"imagePullSecrets":[{"name":"dhi-pull"}],"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"runAsGroup":65532}}}' \
+            --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"runAsGroup":65532}}}' \
             --command -- nc -ll -p 27017 -e sleep 30
           # The waits target the default provider's Service, the self-hosted <release>-mongodb-selfhosted.
           kubectl -n "$NS" create service clusterip "$RELEASE-mongodb-selfhosted" --tcp=27017:27017
