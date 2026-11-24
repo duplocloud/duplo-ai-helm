@@ -1,7 +1,8 @@
 {{- if and (include "duplo-ai-helpdesk.mongoInCluster" .) .Values.mongodbBackup.enabled }}
 {{- /*
 Backup CronJob supports both providers:
-  - Bitnami   (mongodb.enabled=true):            uses the Bitnami image + secret key "mongodb-root-password"
+  - Bitnami   (mongodb.enabled=true):            uses the Bitnami image + key "mongodb-root-password" of
+    mongodb.auth.existingSecret when set, else of the sub-chart's own Secret
   - self-hosted (mongodb.selfHosted.enabled=true): uses the provider's tools image (mongodump, bash; the hardened
     server image has neither; amd64 affinity when mongodb.selfHosted.hardened) + secret key "MONGO_INITDB_ROOT_PASSWORD"
 Both dump against the corresponding <release>-mongodb[-selfhosted] Service.
@@ -15,10 +16,27 @@ Both dump against the corresponding <release>-mongodb[-selfhosted] Service.
             "runAsUser" 999)
       (dict "image"     (printf "%s/%s:%s" .Values.mongodb.image.registry .Values.mongodb.image.repository .Values.mongodb.image.tag)
             "host"      (include "duplo-ai-helpdesk.mongodb.fullname" .)
-            "secret"    (include "duplo-ai-helpdesk.mongodb.fullname" .)
+            "secret"    (.Values.mongodb.auth.existingSecret | default (include "duplo-ai-helpdesk.mongodb.fullname" .))
             "secretKey" "mongodb-root-password"
             "runAsUser" 1001)
       $selfHosted -}}
+{{- /*
+The mongodump image. With no mongodbBackup.image registry, repository or tag set, the job runs its provider's default:
+the self-hosted tools image, from the same image set as the server, or on Bitnami the multi-arch MongoDB Inc build
+below. The tag the Bitnami sub-chart pins is linux/amd64 only, and this pod has no PVC anchoring it to a node, so on a
+mixed or Graviton cluster it would land on arm64 and fail the pull. Any of the three fields set pins that image, with
+the unset ones taken from the multi-arch build. `mongodbBackup.image: null` puts a Bitnami release on mongodb.image.
+*/}}
+{{- $multiArch := dict "registry" "quay.io" "repository" "duplocloud/mongodb" "tag" "7.0.14-p1" -}}
+{{- $backupImage := .Values.mongodbBackup.image | default dict -}}
+{{- $pinned := or $backupImage.registry $backupImage.repository $backupImage.tag -}}
+{{- $toolsImage := and $selfHosted (not $pinned) -}}
+{{- $image := $backup.image -}}
+{{- if $pinned -}}
+{{- $image = printf "%s/%s:%s" ($backupImage.registry | default $multiArch.registry) ($backupImage.repository | default $multiArch.repository) (toString ($backupImage.tag | default $multiArch.tag)) -}}
+{{- else if and (not $selfHosted) (kindIs "map" .Values.mongodbBackup.image) -}}
+{{- $image = printf "%s/%s:%s" $multiArch.registry $multiArch.repository $multiArch.tag -}}
+{{- end -}}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -64,14 +82,14 @@ spec:
           nodeSelector:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- $hardenedTools := and $selfHosted .Values.mongodb.selfHosted.hardened (not .Values.mongodbBackup.image) }}
+          {{- $hardenedTools := and $toolsImage .Values.mongodb.selfHosted.hardened }}
           {{- $affinity := deepCopy (default (dict) .Values.mongodbBackup.affinity) }}
           {{- if $hardenedTools }}
           {{- $affinity = include "duplo-ai-helpdesk.mongodb.amd64Affinity" .Values.mongodbBackup.affinity | fromYaml }}
           {{- end }}
           {{- /*
-          While a Bitnami release moves over, the mongod pod mounts the dump volume until an upgrade after the restore. On a
-          ReadWriteOnce volume a backup pod on another node would wait on the attach forever, so it joins the mongod pod.
+          A restorePending mongod pod mounts the dump volume. On a ReadWriteOnce volume a backup pod on another node would
+          wait on the attach forever, so it joins the mongod pod.
           */}}
           {{- if include "duplo-ai-helpdesk.mongodb.restorePending" . }}
           {{- $_ := set $affinity "podAffinity" (dict "requiredDuringSchedulingIgnoredDuringExecution" (list (dict
@@ -89,25 +107,7 @@ spec:
           {{- end }}
           containers:
             - name: mongodump
-              {{- /*
-              mongodbBackup.image, when set, overrides the provider default above — it is
-              the multi-arch MongoDB Inc build by default, which is correct for BOTH
-              providers. The Bitnami tag the sub-chart pins is linux/amd64 only, and this
-              pod (unlike mongod) has no PVC anchoring it to a node, so on a mixed or
-              Graviton cluster it lands on arm64 and the pull fails. Unset fields fall back
-              to mongodb.image.*; `mongodbBackup.image: null` falls back to the provider
-              default ($backup.image) entirely.
-              */}}
-              {{- $backupImage := .Values.mongodbBackup.image | default dict }}
-              {{- $toolsImage := and $selfHosted (not $backupImage) }}
-              {{- if $backupImage }}
-              {{- $registry := $backupImage.registry | default .Values.mongodb.image.registry }}
-              {{- $repository := $backupImage.repository | default .Values.mongodb.image.repository }}
-              {{- $tag := $backupImage.tag | default .Values.mongodb.image.tag }}
-              image: {{ printf "%s/%s:%s" $registry $repository $tag | quote }}
-              {{- else }}
-              image: {{ $backup.image | quote }}
-              {{- end }}
+              image: {{ $image | quote }}
               imagePullPolicy: {{ $backupImage.pullPolicy | default "IfNotPresent" }}
               env:
                 - name: MONGODB_ROOT_USER
@@ -115,8 +115,8 @@ spec:
                 - name: MONGODB_ROOT_PASSWORD
                   valueFrom:
                     secretKeyRef:
-                      name: {{ $backup.secret }}
-                      key: {{ $backup.secretKey }}
+                      name: {{ $backup.secret | quote }}
+                      key: {{ $backup.secretKey | quote }}
                 - name: MONGODB_SERVICE_NAME
                   value: {{ $backup.host }}
                 - name: MONGODB_PORT_NUMBER

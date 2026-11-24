@@ -12,7 +12,7 @@ spec:
     config:
       type: HTTP
       httpHealthCheck:
-        port: {{ .Values.frontend.service.port }}
+        port: {{ .Values.frontend.service.targetPort }}
         requestPath: /
     checkIntervalSec: 10
     timeoutSec: 5

@@ -46,6 +46,12 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if not .Values.xterm.privileged }}
+      # Every operator shell runs in bwrap, which creates its own user namespace and mounts a fresh /proc for its PID
+      # namespace. In a user-namespaced pod the kernel permits both without privileges: container ids map to an
+      # unprivileged host range, and an unmasked /proc is only allowed for such pods.
+      hostUsers: false
+      {{- end }}
       restartPolicy: Always
       terminationGracePeriodSeconds: 30
       dnsPolicy: ClusterFirst
@@ -73,7 +79,22 @@ spec:
           image: "{{ .Values.xterm.image.repository }}:{{ .Values.xterm.image.tag }}"
           imagePullPolicy: {{ .Values.xterm.image.pullPolicy }}
           securityContext:
+            {{- if .Values.xterm.privileged }}
             privileged: true
+            {{- else }}
+            runAsUser: 1001
+            runAsGroup: 1001
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            procMount: Unmasked
+            # RuntimeDefault refuses the user namespace bwrap creates. .github/workflows/xterm-sandbox.yml runs the
+            # sandbox under each of these settings.
+            seccompProfile:
+              type: Unconfined
+            {{- end }}
           resources:
             {{- toYaml .Values.xterm.resources | nindent 12 }}
         # The pod's ingress: auth_request against the app on loopback, then proxy_pass to backendUrl.
@@ -82,7 +103,7 @@ spec:
           imagePullPolicy: {{ $proxy.nginxImage.pullPolicy }}
           ports:
             - name: http
-              containerPort: {{ $proxy.port }}
+              containerPort: {{ .Values.xterm.service.targetPort }}
               protocol: TCP
           livenessProbe:
             httpGet:

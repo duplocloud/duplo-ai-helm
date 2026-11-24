@@ -39,22 +39,52 @@ spec:
         {{- include "duplo-ai-helpdesk.duploAgent.selectorLabels" . | nindent 8 }}
     spec:
       {{- /* Flag off: the agent's pre-feature grace period, hoisted to a value rather than
-             a magic literal (the backend omits the field instead — it never had one). */}}
+             a magic literal (the backend omits the field instead - it never had one). */}}
       terminationGracePeriodSeconds: {{ if .Values.gracefulDrain.enabled }}{{ .Values.duploAgent.terminationGracePeriodSeconds }}{{ else }}{{ int .Values.gracefulDrain.fallbackGracePeriodSeconds }}{{ end }}
       serviceAccountName: {{ include "duplo-ai-helpdesk.duploAgent.serviceAccountName" . }}
       # The SA token is projected into the duplo-agent container only (volume kube-api-access
       # below). The default automount would also put it in the dind sidecar, where a turn's
-      # `docker run -v /:/x` could read it — and this chart binds that token to a patch-pods Role.
+      # `docker run -v /:/x` could read it, and this chart binds that token to a patch-pods Role.
       automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       securityContext:
-        {{- toYaml .Values.duploAgent.podSecurityContext | nindent 8 }}
-      {{- if $customCA }}
+        {{- include "duplo-ai-helpdesk.podSecurityContext" (dict "ctx" . "podSecurityContext" .Values.duploAgent.podSecurityContext) | nindent 8 }}
+      {{- if or (and .Values.duploAgent.dind.enabled .Values.duploAgent.dind.egress.enabled) $customCA }}
       initContainers:
+        {{- if and .Values.duploAgent.dind.enabled .Values.duploAgent.dind.egress.enabled }}
+        {{- /* The sealed-dind start script and its static egress-helper ship in the agent image
+               (/opt/cca-dind), so stock docker:dind needs no custom build. Copied into an
+               emptyDir only dind mounts; the agent container never sees it, so a tenant cannot
+               swap the binary the privileged sidecar runs. */}}
+        - name: cca-dind-tools
+          image: "{{ .Values.duploAgent.image.repository }}:{{ .Values.duploAgent.image.tag }}"
+          imagePullPolicy: {{ .Values.duploAgent.image.pullPolicy }}
+          {{- /* An agent image older than the egress feature has no /opt/cca-dind; say how
+                 out rather than crash-looping on a bare "cp: cannot stat". cp -R, not -a: as
+                 uid 1001, preserving times on the root-owned emptyDir mount point is EPERM. */}}
+          command:
+            - sh
+            - -c
+            - |
+              if [ ! -d /opt/cca-dind ]; then
+                echo "cca-dind-tools: this agent image has no /opt/cca-dind; use an image that ships the dind egress tools, or set duploAgent.dind.egress.enabled=false" >&2
+                exit 1
+              fi
+              exec cp -R /opt/cca-dind/. /tools/
+          securityContext:
+            {{- toYaml .Values.duploAgent.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.duploAgent.dind.egress.toolsResources | nindent 12 }}
+          volumeMounts:
+            - name: cca-dind-tools
+              mountPath: /tools
+        {{- end }}
+        {{- if $customCA }}
         {{- include "duplo-ai-helpdesk.customCA.initContainer" (dict "root" $ "component" "duploAgent") | nindent 8 }}
+        {{- end }}
       {{- end }}
       containers:
         - name: duplo-agent
@@ -95,17 +125,17 @@ spec:
             {{- /* Two different hosts, deliberately.
 
                    AGENT_CALLBACK_BASE_URL is what the agent hands to skills as DUPLO_HOST, so on an
-                   integrated install it has to be the portal — skills call Duplo APIs with the
+                   integrated install it has to be the portal - skills call Duplo APIs with the
                    user's own duplo_token.
 
                    The agentCallback goes somewhere else: once apiAuth.enforce hands the agent
                    the secret, it goes straight to this release's backend Service, and to
                    AGENT_CALLBACK_BASE_URL until then (the agent half picks this host only when
-                   it holds the secret). So before enforce is
+                   it holds the secret - claude-code-generic-ai-agent#126). So before enforce is
                    on, do not look for the callback at the backend Service; it is not there yet.
                    Through the portal the request meets the frontdoor's auth adapter,
                    which trades any bearer that is not a JWT at OAuth and 401s when OAuth does not
-                   recognise it — and the shared token minted in secret.yaml is not a JWT, so it
+                   recognise it - and the shared token minted in secret.yaml is not a JWT, so it
                    would be rejected there before the backend's own check saw it. A 401 on a
                    callback is a fail-closed deny, so that would break every approval and
                    ask_human the moment apiAuth.enforce was set. In-cluster there is no auth layer
@@ -146,18 +176,8 @@ spec:
             # This pod's own image tag; reported on /version (images are retagged, not rebuilt).
             - name: RELEASE_TAG
               value: {{ .Values.duploAgent.image.tag | default "" | toString | quote }}
-            # Own pod identity for the busy note the agent writes to its pod annotations
-            # (core/utils/drain.py in the agent; RBAC in rbac.yaml).
-            - name: POD_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.name
-            - name: POD_NAMESPACE
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.namespace
             {{- if .Values.gracefulDrain.enabled }}
-            # Drain-budget arithmetic: bound uvicorn's graceful shutdown to
+            # Drain-budget arithmetic (DUPLOAI-225): bound uvicorn's graceful shutdown to
             # (terminationGracePeriodSeconds - preStopSleepSeconds - 30s margin) so chart
             # value changes can't silently exceed the pod's real drain budget.
             - name: CCA_GRACEFUL_SHUTDOWN_TIMEOUT
@@ -231,12 +251,12 @@ spec:
             {{- with .Values.duploAgent.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-            {{- /* Egress control is opt-in and its one switch is the admin's Global
+            {{- /* Egress control is opt-in (DUPLOAI-5259) and its one switch is the admin's Global
                    toggle on Agent Policies → Network Egress, which the backend seeds from
                    bootstrap.networkEgress.enabled and sends on every message; the agent follows it
                    both ways on the next message, no restart. CCA_SANDBOX_NETWORK is the agent's
                    local-testing fallback and is deliberately not set here. The rest of the
-                   deployment's policy — the floor beneath every admin-authored scope — always
+                   deployment's policy - the floor beneath every admin-authored scope - always
                    renders, so it is in force the moment an admin turns enforcement on.
                    An authored "on" works only because the image ships socat and the container always
                    gets SYS_ADMIN/NET_ADMIN and an Unconfined seccomp profile (securityContext
@@ -254,10 +274,25 @@ spec:
             - name: CCA_SANDBOX_DERIVE_HOSTS
               value: {{ ternary "1" "0" .Values.duploAgent.networkEgress.deriveHosts | quote }}
             {{- if .Values.duploAgent.dind.enabled }}
+            {{- if .Values.duploAgent.dind.egress.enabled }}
+            {{- /* No container-wide DOCKER_HOST: each turn gets its own ticket's checked socket
+                   under /run/cca-docker, and the real one is reached by cca-dockerproxy alone. */}}
+            - name: CCA_DIND_EGRESS
+              value: "1"
+            - name: CCA_DIND_CTL_DIR
+              value: /run/cca-dind-state/ctl
+            {{- /* cca-dockerproxy turns an unknown mode into enforce with one log line, so a
+                   typo meant as audit would 403 unlisted calls on the first rollout. */}}
+            {{- $apiMode := .Values.duploAgent.dind.egress.apiMode | toString | trim | lower }}
+            {{- if not (has $apiMode (list "audit" "enforce")) }}
+            {{- fail (printf "duploAgent.dind.egress.apiMode must be audit or enforce, got %q" (toString .Values.duploAgent.dind.egress.apiMode)) }}
+            {{- end }}
+            - name: CCA_DIND_DOCKER_API_MODE
+              value: {{ $apiMode | quote }}
+            {{- else }}
             - name: DOCKER_HOST
               value: "unix:///var/run/dind/docker.sock"
-            - name: CCA_ENABLE_DOCKER
-              value: "true"
+            {{- end }}
             {{- end }}
           volumeMounts:
             - name: kube-api-access
@@ -266,6 +301,19 @@ spec:
             {{- if .Values.duploAgent.dind.enabled }}
             - name: dind-socket
               mountPath: /var/run/dind
+            {{- if .Values.duploAgent.dind.egress.enabled }}
+            {{- /* Paths are fixed: dind's start script dials /run/egress/proxy.sock and serves
+                   /var/run/dind/docker.sock. dind-ctl (control sockets, policy state) is
+                   agent-only - a dind container binding / must not reach the policy. */}}
+            - name: dind-egress
+              mountPath: /run/egress
+            - name: dind-tickets
+              mountPath: /run/cca-docker
+            {{- /* One level above CCA_DIND_CTL_DIR: the agent and cca-dockerproxy chmod that dir
+                   0700, which only its owner may do, and an emptyDir's mount point is root's. */}}
+            - name: dind-ctl
+              mountPath: /run/cca-dind-state
+            {{- end }}
             {{- end }}
             {{- if .Values.duploAgent.persistence.enabled }}
             {{- if .Values.duploAgent.persistence.volumeMounts }}
@@ -303,6 +351,16 @@ spec:
           # empty network namespace has no route to the pod's 127.0.0.1. --group 1001 lets
           # the agent's uid open it. modprobe replicates the entrypoint's kernel-module
           # loading.
+          {{- if .Values.duploAgent.dind.egress.enabled }}
+          # Sealed dind: the start script (from the agent image) loads the same modules, runs
+          # dockerd in its own network namespace with only lo, and routes every container's TCP
+          # and DNS through the agent's per-ticket egress proxy. extraArgs go to dockerd.
+          command: ["/opt/cca-dind/start.sh"]
+          {{- with .Values.duploAgent.dind.extraArgs }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- else }}
           command: ["/bin/sh", "-c"]
           args:
             - |
@@ -311,6 +369,7 @@ spec:
               modprobe nf_tables || true
               modprobe overlay || true
               exec dockerd --host=unix:///var/run/dind/docker.sock --group=1001 {{ join " " .Values.duploAgent.dind.extraArgs }}
+          {{- end }}
           env:
             - name: DOCKER_HOST
               value: "unix:///var/run/dind/docker.sock"
@@ -321,11 +380,31 @@ spec:
               command: ["docker", "info"]
             initialDelaySeconds: 5
             periodSeconds: 10
+          {{- if .Values.duploAgent.dind.egress.enabled }}
+          {{- /* The start script waits up to 120s for the agent's egress proxy, then up to 60s
+                 for dockerd, and exits (restarting the container) if either never comes. */}}
+          startupProbe:
+            exec:
+              command: ["docker", "info"]
+            periodSeconds: 5
+            failureThreshold: 40
+          {{- end }}
           volumeMounts:
             - name: dind-socket
               mountPath: /var/run/dind
             - name: dind-storage
               mountPath: /var/lib/docker
+            {{- if .Values.duploAgent.dind.egress.enabled }}
+            - name: cca-dind-tools
+              mountPath: /opt/cca-dind
+              readOnly: true
+            - name: dind-egress
+              mountPath: /run/egress
+            {{- /* Same path as the agent: a container that mounts the docker socket is given its
+                   own ticket's socket, which dockerd must resolve on its side. */}}
+            - name: dind-tickets
+              mountPath: /run/cca-docker
+            {{- end }}
             {{- if .Values.duploAgent.persistence.enabled }}
             {{- if .Values.duploAgent.persistence.volumeMounts }}
             {{- toYaml .Values.duploAgent.persistence.volumeMounts | nindent 12 }}
@@ -340,7 +419,7 @@ spec:
         {{- end }}
       volumes:
         # Exactly what the kubelet automounts (token, cluster CA, namespace), mounted by hand so it
-        # reaches the duplo-agent container alone — see automountServiceAccountToken above.
+        # reaches the duplo-agent container alone. See automountServiceAccountToken above.
         - name: kube-api-access
           projected:
             defaultMode: 420
@@ -369,6 +448,16 @@ spec:
         - name: dind-storage
           emptyDir:
             sizeLimit: {{ .Values.duploAgent.dind.storage.sizeLimit }}
+        {{- if .Values.duploAgent.dind.egress.enabled }}
+        - name: cca-dind-tools
+          emptyDir: {}
+        - name: dind-egress
+          emptyDir: {}
+        - name: dind-tickets
+          emptyDir: {}
+        - name: dind-ctl
+          emptyDir: {}
+        {{- end }}
         {{- end }}
         {{- if $customCA }}
         {{- include "duplo-ai-helpdesk.customCA.volumes" (dict "root" $ "component" "duploAgent") | nindent 8 }}

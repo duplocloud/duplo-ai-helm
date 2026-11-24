@@ -1,0 +1,68 @@
+{{- if and .Values.filestore.enabled .Values.backend.persistence.enabled }}
+{{- $fs := .Values.filestore }}
+{{- if $fs.existingInstance.ip }}
+{{- /* Existing Filestore instance: static PV pre-bound to the chart's backend PVC. */}}
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ include "duplo-ai-helpdesk.filestore.pvName" . }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backend
+spec:
+  capacity:
+    storage: {{ $fs.size }}
+  accessModes:
+    {{- toYaml .Values.backend.persistence.accessModes | nindent 4 }}
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: {{ .Release.Namespace }}
+    name: {{ include "duplo-ai-helpdesk.fullname" . }}-backend
+  csi:
+    driver: filestore.csi.storage.gke.io
+    volumeHandle: {{ printf "modeInstance/%s/%s/%s" $fs.existingInstance.location $fs.existingInstance.instanceName $fs.existingInstance.shareName | quote }}
+    volumeAttributes:
+      ip: {{ $fs.existingInstance.ip | quote }}
+      volume: {{ $fs.existingInstance.shareName | quote }}
+{{- else if $fs.storageClass.create }}
+{{- /* Dynamic provisioning. Skip if a StorageClass with this name already exists outside this release. Only an
+       explicit filestore.storageClass.name can name one: the default is release-derived, so it is not looked up,
+       and an identity without cluster-wide get on storageclasses can still render it. */}}
+{{- $scName := include "duplo-ai-helpdesk.filestore.storageClassName" . }}
+{{- $existing := dict }}
+{{- if $fs.storageClass.name }}
+{{- $existing = lookup "storage.k8s.io/v1" "StorageClass" "" $scName }}
+{{- end }}
+{{- $ownedByUs := and $existing
+      (eq (dig "metadata" "annotations" "meta.helm.sh/release-name" "" $existing) .Release.Name)
+      (eq (dig "metadata" "annotations" "meta.helm.sh/release-namespace" "" $existing) .Release.Namespace) }}
+{{- if or (not $existing) $ownedByUs }}
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ $scName }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+  annotations:
+    # StorageClass parameters are immutable. Keep it on uninstall so bound PVs are not orphaned.
+    helm.sh/resource-policy: keep
+provisioner: filestore.csi.storage.gke.io
+parameters:
+  tier: {{ $fs.storageClass.tier | quote }}
+  network: {{ $fs.storageClass.network | quote }}
+  {{- with $fs.storageClass.connectMode }}
+  connect-mode: {{ . | quote }}
+  {{- end }}
+  {{- with $fs.storageClass.reservedIpRange }}
+  reserved-ip-range: {{ . | quote }}
+  {{- end }}
+  {{- range $k, $v := $fs.storageClass.parameters }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}
+reclaimPolicy: {{ $fs.storageClass.reclaimPolicy }}
+volumeBindingMode: {{ $fs.storageClass.volumeBindingMode }}
+allowVolumeExpansion: {{ $fs.storageClass.allowVolumeExpansion }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -40,14 +40,14 @@ spec:
     spec:
       {{- if .Values.gracefulDrain.enabled }}
       terminationGracePeriodSeconds: {{ .Values.backend.terminationGracePeriodSeconds }}
-      {{- end }}{{/* flag off: omitted entirely — the k8s default 30s, exactly the pre-feature render */}}
+      {{- end }}{{/* flag off: omitted entirely, the k8s default 30s, exactly the pre-feature render */}}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "duplo-ai-helpdesk.serviceAccountName" . }}
       securityContext:
-        {{- toYaml .Values.backend.podSecurityContext | nindent 8 }}
+        {{- include "duplo-ai-helpdesk.podSecurityContext" (dict "ctx" . "podSecurityContext" .Values.backend.podSecurityContext) | nindent 8 }}
       {{- $mongoInCluster := include "duplo-ai-helpdesk.mongoInCluster" . }}
       {{- if or $mongoInCluster .Values.backend.initContainer.enabled $customCA }}
       initContainers:
@@ -143,6 +143,12 @@ spec:
                 secretKeyRef:
                   name: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
                   key: DuploCloud__PairingAudience
+            # Deployment-scoped salt (HMAC key) for hashing data such as pseudonymized emails. Generated once by the chart and kept in the same Secret.
+            - name: Hashing__Salt
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
+                  key: Hashing__Salt
             {{- if $chSecretName }}
             # Read explicitly rather than through envFrom's Secret: when clickhouse.enabled, this
             # key only ever lands in the dedicated clickhouse-secret.yaml, not in secrets.existingSecret
