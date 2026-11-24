@@ -7,8 +7,25 @@ on:
   workflow_dispatch:
 
 jobs:
+  # This org cannot call the private ci-checks workflow, and this repo has no GITLEAKS_LICENSE secret.
+  gitleaks:
+    name: 'Gitleaks'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A depth-1 checkout only has the tip commit, so a secret added earlier is not in the scan.
+          fetch-depth: 0
+
+      - name: Test the secret scan
+        run: bash scripts/test-gitleaks-scan.sh
+
+      - name: Scan for secrets
+        run: bash scripts/gitleaks-scan.sh
+
   build:
     name: 'Build and Validate'
+    needs: gitleaks
     uses: ./.github/workflows/helm-build.yml
 
   publish-dev:
