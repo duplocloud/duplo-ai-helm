@@ -1,9 +1,9 @@
 # The chart's hardened helper images on kind, on every PR that touches them. Renders the backend and collector
-# wait-for-mongo init containers and the Bedrock subscription job with the images straight from dhi.io (pull secret from
-# the organization credentials; the chart's default is the Quay mirror of the same tags). The waits must keep waiting
-# while nothing answers on the MongoDB Service and finish once something does. The job must run its script on the
-# busybox shell copied into the shell-less AWS CLI image, as a nonroot user, and finish: with no AWS credentials every
-# call fails, which the script tolerates. No real Bedrock call is made, so agreement acceptance itself is not covered.
+# wait-for-mongo init containers and the Bedrock subscription job with the chart's Quay mirrors of the hardened
+# busybox and AWS CLI images. The waits must keep waiting while nothing answers on the MongoDB Service and finish once
+# something does. The job must run its script on the busybox shell copied into the shell-less AWS CLI image, as a
+# nonroot user, and finish. With no AWS credentials every call fails, which the script tolerates. No real Bedrock call
+# is made, so agreement acceptance itself is not covered.
 name: Helper images (kind)
 
 on:
@@ -46,8 +46,6 @@ jobs:
             --namespace "$NS" \
             --set secrets.existingSecret=ci-placeholder-secret \
             --set backend.persistence.storageClass=standard \
-            --set busyboxImage.repository=dhi.io/busybox \
-            --set bedrockSubscription.image.repository=dhi.io/awscli \
             --set 'imagePullSecrets[0].name=dhi-pull' \
             --set collector.enabled=true \
             --set collector.product.instance=ci \
@@ -98,7 +96,7 @@ jobs:
         run: |
           set -euo pipefail
           # A TCP listener standing in for mongod, on the same hardened busybox, as the same nonroot uid.
-          kubectl -n "$NS" run mongo-stub --image=dhi.io/busybox:1-debian13 --labels=app=mongo-stub --port=27017 \
+          kubectl -n "$NS" run mongo-stub --image=quay.io/duplocloud/dhi-busybox:1-debian13 --labels=app=mongo-stub --port=27017 \
             --overrides='{"spec":{"imagePullSecrets":[{"name":"dhi-pull"}],"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"runAsGroup":65532}}}' \
             --command -- nc -ll -p 27017 -e sleep 30
           # The waits target the default provider's Service, the self-hosted <release>-mongodb-selfhosted.

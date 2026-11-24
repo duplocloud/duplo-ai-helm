@@ -1,10 +1,9 @@
 # The chart's self-hosted MongoDB on kind, on every PR that touches it.
 # install: renders only the self-hosted mongodb objects, waits for the pod, checks root authentication through the tools
 #   image, restarts the pod and checks the bootstrap leaves the data alone, then runs the backup CronJob once and
-#   restores its dump into a scratch database. Two image sets run the same templates: the chart default, the Docker
-#   Hardened Images tags pulled straight from dhi.io (pull secret from the organization credentials; the chart points
-#   at the Quay mirror of the same tags) with the backup on the tools image, and the multi-arch upstream mirror that
-#   mongodb.selfHosted.hardened=false falls back to. Both set the flag explicitly.
+#   restores its dump into a scratch database. Two image sets run the same templates: the chart default, the Quay
+#   mirror of the Docker Hardened Images tags pinned by digest, with the backup on the tools image, and the multi-arch
+#   upstream mirror that mongodb.selfHosted.hardened=false falls back to. Both set the flag explicitly.
 # migrate: a release on the Bitnami provider moves to the default hardened self-hosted StatefulSet with a plain
 #   `helm upgrade` and no password: the pre-upgrade hook dumps the Bitnami server, the bootstrap restores the dump before
 #   mongod serves, the password carries over from the Bitnami Secret, and the Bitnami data volume stays. An upgrade run
@@ -35,14 +34,13 @@ jobs:
       fail-fast: false
       matrix:
         images:
-          # values.yaml pins the hardened images by digest, and those digests belong to the Quay mirror, so a row
-          # that repoints at the source registry clears them and pins by tag.
+          # values.yaml pins the hardened images by digest on the Quay mirror. This row installs that pin.
           - name: hardened
             repositoryKey: mongodb.selfHosted.hardenedImage.repository
-            repository: dhi.io/mongodb
+            repository: quay.io/duplocloud/dhi-mongodb
             hardened: 'true'
-            clearDigests: 'true'
-            toolsImage: dhi.io/mongodb:8.0-debian13-compat
+            clearDigests: 'false'
+            toolsImage: quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-8b19fefa7e92
             backupImage: ''
           - name: upstream
             repositoryKey: mongodb.selfHosted.image.repository
@@ -309,7 +307,7 @@ jobs:
       NS: mongo-migrate
       RELEASE: hd
       UPSTREAM_TOOLS: quay.io/duplocloud/mongodb:7.0.14
-      HARDENED_TOOLS: dhi.io/mongodb:8.0-debian13-compat
+      HARDENED_TOOLS: quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-8b19fefa7e92
     steps:
       - uses: actions/checkout@v4
 
@@ -459,12 +457,7 @@ jobs:
           set -euo pipefail
           # No provider flags and no password: the defaults select the hardened self-hosted provider, and the chart
           # finds the Bitnami workload, dumps it in a pre-upgrade hook and restores it in the bootstrap.
-          printf '%s\n' --set mongodb.selfHosted.hardenedImage.repository=dhi.io/mongodb \
-            --set mongodb.selfHosted.hardenedImage.digest= --set mongodb.selfHosted.hardenedImage.toolsDigest= \
-            --set mongodb.selfHosted.hardenedImage.tag=8.0-debian13 \
-            --set mongodb.selfHosted.hardenedImage.toolsTag=8.0-debian13-compat > /tmp/upgrade-args
-          mapfile -t args < /tmp/upgrade-args
-          helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml "${args[@]}" || {
+          helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml || {
             kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-migrate --tail=50 || true
             kubectl -n "$NS" describe job -l app.kubernetes.io/component=mongodb-migrate | tail -20 || true
             exit 1; }
@@ -485,7 +478,7 @@ jobs:
           }
           no_migration_mount "the moving upgrade"
           if [[ -z "$(kubectl -n "$NS" get statefulset "$sts" -o jsonpath='{.status.readyReplicas}')" ]]; then
-            helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml "${args[@]}"
+            helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml
             no_migration_mount "an upgrade during the restore"
             echo "- an upgrade run during the restore rendered the same StatefulSet" >> "$GITHUB_STEP_SUMMARY"
           else
@@ -549,8 +542,7 @@ jobs:
         run: |
           set -euo pipefail
           source /tmp/pods.sh
-          mapfile -t args < /tmp/upgrade-args
-          helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml "${args[@]}"
+          helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml
           claim=data-"$RELEASE"-mongodb-selfhosted-0
           [[ "$(kubectl -n "$NS" get pvc "$claim" -o jsonpath='{.metadata.uid}')" == "$(cat /tmp/claim-uid)" ]] || {
             echo "::error::$claim is not the claim the moving upgrade's hook created"; exit 1; }
@@ -578,7 +570,6 @@ jobs:
         run: |
           set -euo pipefail
           source /tmp/pods.sh
-          mapfile -t args < /tmp/upgrade-args
           # The reverse flip is the rollback. It brings Bitnami back on its kept volume and leaves the self-hosted data
           # claim, which holds the earlier move's copy.
           helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml \
@@ -589,7 +580,7 @@ jobs:
             --eval 'db.getSiblingDB("kindcheck").marker.updateOne({k: "migration-proof"}, {$set: {n: 43}}); print("marker updated")' \
             | tee /tmp/marker-update.txt
           grep -q 'marker updated' /tmp/marker-update.txt
-          if helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml "${args[@]}" > /tmp/remove.txt 2>&1; then
+          if helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml > /tmp/remove.txt 2>&1; then
             echo "::error::the move ran onto a data claim that holds the earlier copy"; exit 1
           fi
           kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-migrate --tail=-1 > /tmp/remove-hook.log 2>&1 || true
