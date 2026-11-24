@@ -79,5 +79,5 @@ The backend's and the collector's MongoDB waits are not part of this change; the
   tags every build `<tag>-<first 12 hex of its digest>`, before a refresh moves the floating tag, so a refresh no longer
   deletes a pinned build. `values.yaml` names that tag beside each digest. The kind proof pulls `dhi.io` directly with a
   pull secret.
-- The scheduled scan (`nightly-image-scan.yml`) reads the hardened server and tools tags and the backup image's tag
-  from `values.yaml` on `main` (DUPLOAI-4527), so it follows the released chart.
+- DuploCloud's scheduled image scan runs outside this repository. It reads the hardened server and tools tags and the
+  backup image's tag from `values.yaml` on `main`, so it follows the released chart.
