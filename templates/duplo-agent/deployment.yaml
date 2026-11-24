@@ -176,6 +176,16 @@ spec:
             # This pod's own image tag; reported on /version (images are retagged, not rebuilt).
             - name: RELEASE_TAG
               value: {{ .Values.duploAgent.image.tag | default "" | toString | quote }}
+            # Pod name and namespace for the busy note the agent writes on its annotations (core/utils/drain.py).
+            # The Role that allows the write is opt-in (rbac.yaml).
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
             {{- if .Values.gracefulDrain.enabled }}
             # Drain-budget arithmetic (DUPLOAI-225): bound uvicorn's graceful shutdown to
             # (terminationGracePeriodSeconds - preStopSleepSeconds - 30s margin) so chart
