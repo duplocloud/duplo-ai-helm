@@ -759,6 +759,11 @@ helm uninstall <RELEASE_NAME> --namespace <NAMESPACE>
 
 # Secrets are kept by default (helm.sh/resource-policy: keep). Delete manually if needed:
 kubectl delete secret <RELEASE_NAME>-helpdesk-secrets -n <NAMESPACE>
+
+# Bundled ClickHouse (on by default) also leaves its Secret and its data volume behind.
+# Deleting the PVC permanently deletes the stored Audit Logs:
+kubectl delete secret <RELEASE_NAME>-clickhouse-auth -n <NAMESPACE>
+kubectl delete pvc data-<RELEASE_NAME>-clickhouse-shard0-0 -n <NAMESPACE>
 ```
 
 Resource names are `<RELEASE_NAME>-helpdesk-<component>`. If the release name already contains `helpdesk`, the
@@ -1530,16 +1535,16 @@ A sub-chart `nodeSelector` given as a template string is checked the way the sub
 that sub-chart's own values, so `{{ toYaml .Values.primary.extraNodeLabels }}`-style values work.
 
 > ⚠️ **Tolerations are duplicated across sub-charts — keep them in sync.**
-> Helm sub-charts do **not** inherit parent values, so `mongodb.tolerations` and
-> `nfs-server.tolerations` are separate lists from the top-level `tolerations`. The chart
-> defaults keep all three identical via a YAML anchor (`tolerations: &hdTolerations` at the
-> top of `values.yaml`, aliased with `*hdTolerations` on the sub-charts), so editing the
-> default in one place updates everything.
+> Helm sub-charts do **not** inherit parent values, so `mongodb.tolerations`,
+> `nfs-server.tolerations` and `clickhouse.tolerations` are separate lists from the top-level
+> `tolerations`. The chart defaults keep them identical through a YAML anchor at the top of
+> `values.yaml`, aliased on each sub-chart, so editing the default in one place updates everything.
 >
 > **If you override `tolerations` in your own values file**, the anchor does not span files
-> — you must set the same list on `mongodb.tolerations` and `nfs-server.tolerations` too, or
-> those pods will stay `Pending` on tainted nodes. A `helm install/upgrade` prints a loud
-> **TOLERATION DRIFT DETECTED** warning (see `NOTES.txt`) whenever an override has diverged.
+> — you must set the same list on `mongodb.tolerations`, `nfs-server.tolerations` and
+> `clickhouse.tolerations` too (ClickHouse is on by default), or those pods will stay `Pending`
+> on tainted nodes. A `helm install/upgrade` prints a loud **TOLERATION DRIFT DETECTED**
+> warning (see `NOTES.txt`) whenever an override has diverged.
 
 Example — retaint your nodes with a different key and keep the sub-charts aligned:
 
@@ -1552,6 +1557,8 @@ tolerations: &hdTolerations
 mongodb:
   tolerations: *hdTolerations
 nfs-server:
+  tolerations: *hdTolerations
+clickhouse:
   tolerations: *hdTolerations
 ```
 
