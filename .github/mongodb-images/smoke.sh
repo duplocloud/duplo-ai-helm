@@ -29,8 +29,10 @@ mongosh_on() { # image, server, script
 start() { # official|bitnami, image
   local name=$RUN-$1 marker
   if [ "$1" = official ]; then
-    # As the chart's selfHosted StatefulSet runs it: uid 999, every capability dropped.
+    # As the chart's selfHosted StatefulSet runs it: uid 999, every capability dropped. The image sets rseq=0, which
+    # turns on TCMalloc's per-CPU caches, and mongod refuses to start with those on kernels 6.19 to 7.0.13.
     docker run -d --name "$name" --network "$RUN" --user 999:999 --cap-drop ALL --security-opt no-new-privileges \
+      -e GLIBC_TUNABLES=glibc.pthread.rseq=1 \
       -e MONGO_INITDB_ROOT_USERNAME=root -e MONGO_INITDB_ROOT_PASSWORD="$PW" "$2" >/dev/null
     marker='MongoDB init process complete'
   else

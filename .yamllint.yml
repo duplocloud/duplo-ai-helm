@@ -7,8 +7,8 @@ ignore: |
   charts/
 
 rules:
-  # Off on purpose. Wrapping a long line inside a `|` block changes the value, and that is how PR #106 shipped a
-  # ClickHouse config value as "\n 2\n " (fixed in #113/#114). scripts/check-embedded-config.py guards that case.
+  # Off on purpose. Wrapping a long line inside a `|` block changes the value, and that is how a past change shipped a
+  # ClickHouse config value as "\n 2\n " scripts/check-embedded-config.py guards that case.
   line-length: disable
   # values.yaml is rewritten by the tag-bump pipelines, which emit no `---` and indent sequences flush with the key.
   document-start: disable

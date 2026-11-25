@@ -1,4 +1,5 @@
 {{- if .Values.teamsBackend.enabled -}}
+{{- $customCA := include "duplo-ai-helpdesk.customCA.enabled" (dict "root" . "component" "teamsBackend") }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -25,6 +26,11 @@ spec:
         {{- with .Values.teamsBackend.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+        {{- if $customCA }}
+        {{- with include "duplo-ai-helpdesk.customCA.podAnnotations" (dict "root" $ "component" "teamsBackend") }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- end }}
       labels:
         {{- include "duplo-ai-helpdesk.teamsBackend.selectorLabels" . | nindent 8 }}
     spec:
@@ -34,6 +40,10 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.teamsBackend.podSecurityContext | nindent 8 }}
+      {{- if $customCA }}
+      initContainers:
+        {{- include "duplo-ai-helpdesk.customCA.initContainer" (dict "root" $ "component" "teamsBackend") | nindent 8 }}
+      {{- end }}
       containers:
         - name: teams-backend
           securityContext:
@@ -64,6 +74,9 @@ spec:
               value: {{ .Values.teamsBackend.env.helpdeskDefaultAgent | quote }}
             - name: HELPDESK_ALLOWED_SCOPE_IDS
               value: {{ .Values.teamsBackend.env.helpdeskAllowedScopeIds | quote }}
+            {{- if $customCA }}
+            {{- include "duplo-ai-helpdesk.customCA.env" (dict "root" $ "component" "teamsBackend") | nindent 12 }}
+            {{- end }}
           livenessProbe:
             {{- toYaml .Values.teamsBackend.livenessProbe | nindent 12 }}
           readinessProbe:
@@ -72,6 +85,14 @@ spec:
             {{- toYaml .Values.teamsBackend.startupProbe | nindent 12 }}
           resources:
             {{- toYaml .Values.teamsBackend.resources | nindent 12 }}
+          {{- if $customCA }}
+          volumeMounts:
+            {{- include "duplo-ai-helpdesk.customCA.volumeMount" (dict "root" $ "component" "teamsBackend") | nindent 12 }}
+          {{- end }}
+      {{- if $customCA }}
+      volumes:
+        {{- include "duplo-ai-helpdesk.customCA.volumes" (dict "root" $ "component" "teamsBackend") | nindent 8 }}
+      {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.teamsBackend.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:

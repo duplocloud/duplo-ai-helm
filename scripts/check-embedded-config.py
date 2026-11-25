@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Parses the XML configs embedded as strings in values files and fails on values a strict parser would reject.
 
-yamllint can't see inside a block scalar. PR #106 wrapped a ClickHouse merge_tree number over three lines in a `|`
+yamllint can't see inside a block scalar. A past change wrapped a ClickHouse merge_tree number over three lines in a `|`
 block, which kept the line breaks: the ConfigMap held "\\n      2\\n    " and the pod crash-looped with Code: 27
-(fixed in #113/#114). This check fails on any XML leaf element or attribute value with leading or trailing whitespace.
+This check fails on any XML leaf element or attribute value with leading or trailing whitespace.
 
 A string counts as XML when its key ends in `.xml` (a mounted config file) or it starts with an XML declaration or an
 element that is closed later in the string, so `<your-token-here>`-style placeholders are left alone. Malformed XML

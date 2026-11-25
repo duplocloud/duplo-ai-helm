@@ -1,4 +1,5 @@
 {{- if and .Values.coreMcp.enabled .Values.config.duploMasterUrl }}
+{{- $customCA := include "duplo-ai-helpdesk.customCA.enabled" (dict "root" . "component" "coreMcp") }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,6 +20,11 @@ spec:
         {{- with .Values.coreMcp.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+        {{- if $customCA }}
+        {{- with include "duplo-ai-helpdesk.customCA.podAnnotations" (dict "root" $ "component" "coreMcp") }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- end }}
       labels:
         {{- include "duplo-ai-helpdesk.coreMcp.selectorLabels" . | nindent 8 }}
     spec:
@@ -28,6 +34,10 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.coreMcp.podSecurityContext | nindent 8 }}
+      {{- if $customCA }}
+      initContainers:
+        {{- include "duplo-ai-helpdesk.customCA.initContainer" (dict "root" $ "component" "coreMcp") | nindent 8 }}
+      {{- end }}
       containers:
         - name: core-mcp
           securityContext:
@@ -54,9 +64,20 @@ spec:
               value: {{ .Values.config.duploMasterUrl | quote }}
             - name: DUPLO_MCP_TRANSPORT
               value: "http"
+            {{- if $customCA }}
+            {{- include "duplo-ai-helpdesk.customCA.env" (dict "root" $ "component" "coreMcp") | nindent 12 }}
+            {{- end }}
             {{- with .Values.coreMcp.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          {{- if $customCA }}
+          volumeMounts:
+            {{- include "duplo-ai-helpdesk.customCA.volumeMount" (dict "root" $ "component" "coreMcp") | nindent 12 }}
+          {{- end }}
+      {{- if $customCA }}
+      volumes:
+        {{- include "duplo-ai-helpdesk.customCA.volumes" (dict "root" $ "component" "coreMcp") | nindent 8 }}
+      {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.coreMcp.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:

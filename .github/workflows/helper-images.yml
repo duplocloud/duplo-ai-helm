@@ -93,7 +93,7 @@ jobs:
           kubectl -n "$NS" run mongo-stub --image=quay.io/duplocloud/dhi-busybox:1-debian13 --labels=app=mongo-stub --port=27017 \
             --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"runAsGroup":65532}}}' \
             --command -- nc -ll -p 27017 -e sleep 30
-          # The waits target the default provider's Service, the self-hosted <release>-mongodb-selfhosted.
+          # The waits target the default provider's Service, the self-hosted [release]-mongodb-selfhosted.
           kubectl -n "$NS" create service clusterip "$RELEASE-mongodb-selfhosted" --tcp=27017:27017
           kubectl -n "$NS" patch service "$RELEASE-mongodb-selfhosted" --type=merge -p '{"spec":{"selector":{"app":"mongo-stub"}}}'
           for p in wait-for-mongo wait-for-mongodb; do
