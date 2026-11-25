@@ -321,6 +321,8 @@ jobs:
           mongodb:
             auth:
               rootUser: authuser
+          clickhouse:
+            enabled: false
           xterm:
             enabled: false
           duploAgent:

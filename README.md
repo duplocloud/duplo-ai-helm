@@ -134,6 +134,25 @@ For detailed release process documentation, see [RELEASE_PROCESS.md](docs/RELEAS
 
 ### Upgrade notes
 
+**Bundled ClickHouse and Audit Logs are enabled by default.** ClickHouse requests 500m CPU
+and 1Gi memory and uses a 20Gi PVC. Make sure a usable StorageClass is available. To skip the
+bundled instance, set `clickhouse.enabled: false`. This also disables Audit Logs unless an
+external Audit Logs ClickHouse is configured. Langfuse requires the bundled instance.
+
+- **Placement.** ClickHouse inherits `global.nodeSelector`. Releases pinned only through the
+  top-level `nodeSelector` need a matching `clickhouse.nodeSelector` before enabling ClickHouse.
+  An explicit ClickHouse selector replaces the inherited selector, even if it is empty. On a
+  pinned release it must carry every required label pair.
+- **Upgrades.** A stored `clickhouse.enabled: false` takes precedence over the new default.
+  Helm's `--reuse-values` can also carry forward the old default. To enable ClickHouse on an
+  existing release, set `clickhouse.enabled: true` in the effective upgrade values and check placement.
+- **External ClickHouse.** With bundled ClickHouse enabled, the backend uses it even when an
+  external connection is configured. Set `clickhouse.enabled: false` to keep using an external
+  Audit Logs store. Use `externalClickhouse.existingSecret` with a shared application Secret,
+  or `externalClickhouse.connectionUrl` when the chart creates the application Secret.
+- **Argo CD.** Supply a stable `clickhouse.auth.password` before enabling the bundled instance.
+  See [Argo CD and other GitOps tools](#argo-cd-and-other-gitops-tools).
+
 **Network egress control is off by default and has one switch.** Enforcement is
 the admin's Global toggle on Agent Policies → Network Egress. On startup the backend writes that
 setting from `bootstrap.networkEgress.enabled` (default `false`) only when none is stored yet;
@@ -264,9 +283,10 @@ mongodb:
     rootPassword: <DB_PASSWORD>
   useStatefulSet: true
 
-nodeSelector:
-  kubernetes.io/os: linux
-  tenantname: <NAMESPACE>
+global:
+  nodeSelector:               # every pod inherits this, including the ClickHouse sub-chart
+    kubernetes.io/os: linux
+    tenantname: <NAMESPACE>
 
 secrets:
   # jwtSharedSecret: <RANDOM_SECRET>  # optional — auto-generated and persisted across upgrades if omitted
@@ -350,8 +370,9 @@ mongodb:
     rootPassword: <DB_PASSWORD>
   useStatefulSet: true
 
-nodeSelector:
-  kubernetes.io/os: linux
+global:
+  nodeSelector:               # every pod inherits this, including the ClickHouse sub-chart
+    kubernetes.io/os: linux
 
 secrets:
   # jwtSharedSecret: <RANDOM_SECRET>  # optional — auto-generated and persisted across upgrades if omitted
@@ -449,8 +470,9 @@ mongodb:
     rootPassword: <DB_PASSWORD>
   useStatefulSet: true
 
-nodeSelector:
-  kubernetes.io/os: linux
+global:
+  nodeSelector:               # every pod inherits this, including the ClickHouse sub-chart
+    kubernetes.io/os: linux
 
 secrets:
   # jwtSharedSecret: <RANDOM_SECRET>  # optional — auto-generated and persisted across upgrades if omitted
@@ -737,6 +759,11 @@ helm uninstall <RELEASE_NAME> --namespace <NAMESPACE>
 
 # Secrets are kept by default (helm.sh/resource-policy: keep). Delete manually if needed:
 kubectl delete secret <RELEASE_NAME>-helpdesk-secrets -n <NAMESPACE>
+
+# Bundled ClickHouse (on by default) also leaves its Secret and its data volume behind.
+# Deleting the PVC permanently deletes the stored Audit Logs:
+kubectl delete secret <RELEASE_NAME>-clickhouse-auth -n <NAMESPACE>
+kubectl delete pvc data-<RELEASE_NAME>-clickhouse-shard0-0 -n <NAMESPACE>
 ```
 
 Resource names are `<RELEASE_NAME>-helpdesk-<component>`. If the release name already contains `helpdesk`, the
@@ -814,7 +841,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `mongodb.selfHosted.hardenedImage.toolsTag` | `8.0-debian13-compat-8b19fefa7e92` | Its compat flavor (`mongosh`, database tools, bash), by the same kind of tag |
 | `mongodb.selfHosted.hardenedImage.digest` / `toolsDigest` | the 8.0.34 builds | Digest pins for the two images. A digest replaces its tag when both are set, so a private mirror has to keep the same digests, or these two values have to be set to the mirror's. A mirror also needs `imagePullSecrets` for its registry |
 | `mongodb.selfHosted.extraArgs` | `[]` | Extra `mongod` arguments |
-| `clickhouse.enabled` | `false` | Deploy the shared ClickHouse instance. **Required** (along with `clickhouse.auth.password`) when Audit Logs is used, and always when `langfuse-stack.enabled=true` — Langfuse stores its traces in this same instance rather than bundling its own (enforced at render time) |
+| `clickhouse.enabled` | `true` | Deploy bundled ClickHouse and enable Audit Logs. Set to `false` to omit the bundled instance or to use an external audit store. Must be `true` when `langfuse-stack.enabled=true` |
 | `clickhouse.auth.password` | `""` | ClickHouse admin password. Auto-generated and persisted across upgrades if left empty |
 | `clickhouse.image.repository` | `duplocloud/langfuse-clickhouse` | Mirrored to `quay.io/duplocloud/` (`clickhouse.image.registry`), same pattern as MongoDB — the sub-chart's own default `bitnami/clickhouse` repository on Docker Hub is empty (Bitnami moved free-tier images to the archived, no-longer-updated `bitnamilegacy/` in 2025) |
 | `clickhouse.global.security.allowInsecureImages` | `true` | Required for the mirrored image above to render: this Bitnami sub-chart version refuses to render an image repository it doesn't recognize as its own. Scoped to this sub-chart only |
@@ -1508,16 +1535,16 @@ A sub-chart `nodeSelector` given as a template string is checked the way the sub
 that sub-chart's own values, so `{{ toYaml .Values.primary.extraNodeLabels }}`-style values work.
 
 > ⚠️ **Tolerations are duplicated across sub-charts — keep them in sync.**
-> Helm sub-charts do **not** inherit parent values, so `mongodb.tolerations` and
-> `nfs-server.tolerations` are separate lists from the top-level `tolerations`. The chart
-> defaults keep all three identical via a YAML anchor (`tolerations: &hdTolerations` at the
-> top of `values.yaml`, aliased with `*hdTolerations` on the sub-charts), so editing the
-> default in one place updates everything.
+> Helm sub-charts do **not** inherit parent values, so `mongodb.tolerations`,
+> `nfs-server.tolerations` and `clickhouse.tolerations` are separate lists from the top-level
+> `tolerations`. The chart defaults keep them identical through a YAML anchor at the top of
+> `values.yaml`, aliased on each sub-chart, so editing the default in one place updates everything.
 >
 > **If you override `tolerations` in your own values file**, the anchor does not span files
-> — you must set the same list on `mongodb.tolerations` and `nfs-server.tolerations` too, or
-> those pods will stay `Pending` on tainted nodes. A `helm install/upgrade` prints a loud
-> **TOLERATION DRIFT DETECTED** warning (see `NOTES.txt`) whenever an override has diverged.
+> — you must set the same list on `mongodb.tolerations`, `nfs-server.tolerations` and
+> `clickhouse.tolerations` too (ClickHouse is on by default), or those pods will stay `Pending`
+> on tainted nodes. A `helm install/upgrade` prints a loud **TOLERATION DRIFT DETECTED**
+> warning (see `NOTES.txt`) whenever an override has diverged.
 
 Example — retaint your nodes with a different key and keep the sub-charts aligned:
 
@@ -1530,6 +1557,8 @@ tolerations: &hdTolerations
 mongodb:
   tolerations: *hdTolerations
 nfs-server:
+  tolerations: *hdTolerations
+clickhouse:
   tolerations: *hdTolerations
 ```
 

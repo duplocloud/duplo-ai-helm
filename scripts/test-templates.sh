@@ -444,7 +444,9 @@ assert_has "without existingSecret, reads the chart's own Secret" installer-char
             secretName: test-helpdesk-secrets
 "
 
+# Exercise root-only placement for the installer without the bundled dependency.
 render installer-placed "$INSTALLER_DIR/statefulset.yaml" \
+  --set clickhouse.enabled=false \
   --set nodeSelector.tenantname=duploservices-t1 \
   --set nodeSelector.pool=global \
   --set installer.nodeSelector.pool=installer \
@@ -1661,6 +1663,77 @@ helm template "$long_release" "$CHART_DIR" "${BASE_ARGS[@]}" "${DHI[@]}" --show-
 assert_contains "a 43-character release name keeps the self-hosted StatefulSet name to 52 characters" \
   "  name: a-release-name-of-thirty-three-ch-mongodb-selfhosted" mongo-long-release
 echo
+echo "default ClickHouse and Audit Logs"
+
+CLICKHOUSE_STATEFULSET=charts/clickhouse/templates/statefulset.yaml
+render_all audit-default
+assert_has "default installs render the bundled ClickHouse StatefulSet" audit-default \
+  '# Source: helpdesk/charts/clickhouse/templates/statefulset.yaml'
+assert_has "default installs enable Audit Logs" audit-default 'Audit__ClickHouse__Enabled: "true"'
+assert_has "default installs reference the bundled Secret even with a shared application Secret" audit-default \
+  $'name: test-clickhouse-auth\n                  key: Audit__ClickHouse__ConnectionString'
+
+render_all audit-disabled --set clickhouse.enabled=false
+assert_lacks "explicit opt-out omits all bundled ClickHouse resources" audit-disabled \
+  '^# Source: helpdesk/(charts/clickhouse/|templates/clickhouse-secret\.yaml)'
+assert_has "explicit opt-out disables Audit Logs without an external store" audit-disabled \
+  'Audit__ClickHouse__Enabled: "false"'
+
+render_all audit-external-secret --set clickhouse.enabled=false \
+  --set externalClickhouse.existingSecret=external-audit --set externalClickhouse.existingSecretKey=connection
+assert_lacks "external Secret with opt-out omits the bundled ClickHouse StatefulSet" audit-external-secret \
+  '^# Source: helpdesk/charts/clickhouse/'
+assert_has "external Secret with opt-out keeps Audit Logs enabled" audit-external-secret \
+  'Audit__ClickHouse__Enabled: "true"'
+assert_has "external audit connection uses the configured Secret and key" audit-external-secret \
+  $'name: external-audit\n                  key: connection'
+
+# The connection URL is supported when the chart creates the application Secret.
+render_all audit-external-url --set secrets.existingSecret= --set clickhouse.enabled=false \
+  --set-string 'externalClickhouse.connectionUrl=Host=audit.example.test;Database=audit'
+assert_has "external URL with opt-out keeps Audit Logs enabled" audit-external-url \
+  'Audit__ClickHouse__Enabled: "true"'
+assert_has "external URL is stored in the chart-managed application Secret" audit-external-url \
+  "Audit__ClickHouse__ConnectionString: \"$(printf '%s' 'Host=audit.example.test;Database=audit' | base64)\""
+
+render audit-bundled-precedence templates/backend/deployment.yaml \
+  --set externalClickhouse.existingSecret=external-audit --set externalClickhouse.existingSecretKey=connection
+assert_has "bundled ClickHouse retains precedence over an external configuration" audit-bundled-precedence \
+  $'name: test-clickhouse-auth\n                  key: Audit__ClickHouse__ConnectionString'
+
+render audit-shared-pin "$CLICKHOUSE_STATEFULSET" --set global.nodeSelector.tenantname=shared
+assert_has "default ClickHouse inherits a shared pin" audit-shared-pin 'tenantname: shared'
+
+render_fails "default ClickHouse rejects an unmatched legacy root-only pin" \
+  "clickhouse.nodeSelector (missing tenantname: legacy)" "$CLICKHOUSE_STATEFULSET" \
+  --set nodeSelector.tenantname=legacy
+render audit-legacy-pin "$CLICKHOUSE_STATEFULSET" \
+  --set nodeSelector.tenantname=legacy --set clickhouse.nodeSelector.tenantname=legacy
+assert_has "an explicit matching selector satisfies the legacy root-only guard" audit-legacy-pin 'tenantname: legacy'
+
+render_fails "default ClickHouse rejects conflicting global and root pins" \
+  "clickhouse.nodeSelector (missing tenantname: root)" "$CLICKHOUSE_STATEFULSET" \
+  --set global.nodeSelector.tenantname=global --set nodeSelector.tenantname=root
+render audit-conflict-resolved "$CLICKHOUSE_STATEFULSET" \
+  --set global.nodeSelector.tenantname=global --set nodeSelector.tenantname=root \
+  --set clickhouse.nodeSelector.tenantname=root
+assert_has "an explicit selector matching the effective root pin resolves the conflict" audit-conflict-resolved \
+  'tenantname: root'
+render_fails "an explicitly empty ClickHouse selector overrides the global pin and fails" \
+  "clickhouse.nodeSelector (missing tenantname: shared)" "$CLICKHOUSE_STATEFULSET" \
+  --set global.nodeSelector.tenantname=shared --set-json 'clickhouse.nodeSelector={}'
+
+# A backend-only selector is not a release pin: the guard is skipped and ClickHouse stays unpinned
+# unless it gets a selector of its own.
+render audit-backend-only-pin "$CLICKHOUSE_STATEFULSET" --set backend.nodeSelector.tenantname=backend
+assert_has "a backend-only pin leaves default ClickHouse with an empty node selector" audit-backend-only-pin \
+  $'nodeSelector:\n        {}'
+render audit-backend-only-explicit "$CLICKHOUSE_STATEFULSET" --set backend.nodeSelector.tenantname=backend \
+  --set clickhouse.nodeSelector.tenantname=audit
+assert_has "with a backend-only pin, an explicit ClickHouse selector is applied as written" \
+  audit-backend-only-explicit $'nodeSelector:\n        tenantname: audit'
+
+echo
 echo "tenant nodeSelector inheritance"
 
 # Sub-charts cannot read the parent's top-level nodeSelector, only global. global.nodeSelector
@@ -1869,10 +1942,9 @@ assert_lacks() {
   if grep -qF -- "$3" "$RENDER_DIR/$2.yaml"; then fail "$1" "must not contain: $3"; else pass "$1"; fi
 }
 
-CLICKHOUSE_ONLY=(--set clickhouse.enabled=true)
-render lf-off-cm templates/configmap.yaml "${CLICKHOUSE_ONLY[@]}"
-render lf-off-chsecret templates/clickhouse-secret.yaml "${CLICKHOUSE_ONLY[@]}"
-render lf-off-backend templates/backend/deployment.yaml "${CLICKHOUSE_ONLY[@]}"
+render lf-off-cm templates/configmap.yaml
+render lf-off-chsecret templates/clickhouse-secret.yaml
+render lf-off-backend templates/backend/deployment.yaml
 assert_contains "ClickHouse without Langfuse: session search is disabled" lf-off-cm \
   'Langfuse__ClickHouse__Enabled: "false"'
 assert_lacks "ClickHouse without Langfuse: no Langfuse connection string in the ClickHouse Secret" \
