@@ -46,7 +46,8 @@ spec:
         - name: tmp
           emptyDir: {}
       # The hardened AWS CLI image has no shell, so the script runs on busybox copied in from the busybox image. Both
-      # images are Debian 13, so the binary finds the libc it was linked against.
+      # images are Debian 13, so the binary finds the libc it was linked against. An official AWS CLI image is Amazon
+      # Linux, where it cannot, so duplo-ai-helpdesk.bedrockSubscription.image runs the chart default in its place.
       initContainers:
         - name: shell
           image: {{ include "duplo-ai-helpdesk.imageRef" .Values.busyboxImage | quote }}
@@ -64,7 +65,7 @@ spec:
               mountPath: /shell
       containers:
         - name: bedrock-subscription
-          image: {{ include "duplo-ai-helpdesk.imageRef" .Values.bedrockSubscription.image | quote }}
+          image: {{ include "duplo-ai-helpdesk.bedrockSubscription.image" . | quote }}
           imagePullPolicy: {{ .Values.bedrockSubscription.image.pullPolicy }}
           securityContext:
             {{- include "duplo-ai-helpdesk.helperSecurityContext" . | nindent 12 }}

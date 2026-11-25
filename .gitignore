@@ -21,3 +21,6 @@ values.local.yaml
 *.bak
 *.orig
 *~
+
+# Git worktrees for feature branches. Contents are full checkouts — never track them.
+/.worktrees/

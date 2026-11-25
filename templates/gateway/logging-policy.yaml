@@ -15,7 +15,7 @@
 {{- range $services }}
 ---
 # HTTP request logging for this Service's load balancer backend. Off unless
-# gateway.logging.enabled; sampleRate is in millionths.
+# gateway.logging.enabled. SampleRate is in millionths.
 apiVersion: networking.gke.io/v1
 kind: GCPBackendPolicy
 metadata:

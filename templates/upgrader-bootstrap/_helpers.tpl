@@ -48,6 +48,7 @@ cannot cover it and it needs namespaceScopeExtensions.subchartRbac. Gates mirror
 {{- if or
   (and $v.installer.enabled $v.installer.rbac.create)
   (and $v.collector.enabled $v.collector.rbac.namespaced.rules)
+  (and $v.duploAgent.enabled $v.duploAgent.rbac.create)
   (and $v.mongodb.enabled (dig "rbac" "create" false $v.mongodb))
   (and $lf.enabled (or $pg $redis)) }}true{{ end }}
 {{- end }}

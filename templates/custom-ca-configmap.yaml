@@ -1,0 +1,15 @@
+{{- include "duplo-ai-helpdesk.customCA.validate" . }}
+{{- $ca := (.Values.global).customCA | default dict }}
+{{- if and $ca.enabled $ca.pem }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "duplo-ai-helpdesk.customCA.configMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: custom-ca
+data:
+  {{ $ca.key }}: |
+    {{- $ca.pem | trim | nindent 4 }}
+{{- end }}

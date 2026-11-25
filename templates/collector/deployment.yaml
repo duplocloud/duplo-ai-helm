@@ -1,4 +1,5 @@
 {{- if .Values.collector.enabled }}
+{{- $customCA := include "duplo-ai-helpdesk.customCA.enabled" (dict "root" . "component" "collector") }}
 {{- $licenseDir := "/var/run/secrets/duplo/license" }}
 apiVersion: apps/v1
 kind: Deployment
@@ -23,6 +24,11 @@ spec:
         {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
         {{- with .Values.collector.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if $customCA }}
+        {{- with include "duplo-ai-helpdesk.customCA.podAnnotations" (dict "root" $ "component" "collector") }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- end }}
       labels:
         {{- include "duplo-ai-helpdesk.collector.selectorLabels" . | nindent 8 }}
@@ -56,8 +62,13 @@ spec:
         {{- with .Values.collector.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- if and .Values.collector.initContainer.enabled (include "duplo-ai-helpdesk.mongoInCluster" .) }}
+        {{- if $customCA }}
+        {{- include "duplo-ai-helpdesk.customCA.volumes" (dict "root" $ "component" "collector") | nindent 8 }}
+        {{- end }}
+      {{- $waitForMongo := and .Values.collector.initContainer.enabled (include "duplo-ai-helpdesk.mongoInCluster" .) }}
+      {{- if or $waitForMongo $customCA }}
       initContainers:
+        {{- if $waitForMongo }}
         - name: wait-for-mongodb
           image: {{ include "duplo-ai-helpdesk.imageRef" .Values.busyboxImage | quote }}
           imagePullPolicy: {{ .Values.busyboxImage.pullPolicy }}
@@ -86,6 +97,10 @@ spec:
               exit 1
           resources:
             {{- toYaml .Values.collector.initContainer.resources | nindent 12 }}
+        {{- end }}
+        {{- if $customCA }}
+        {{- include "duplo-ai-helpdesk.customCA.initContainer" (dict "root" $ "component" "collector") | nindent 8 }}
+        {{- end }}
       {{- end }}
       containers:
         - name: collector
@@ -129,6 +144,9 @@ spec:
               value: /mnt/bootstrap-config/bootstrap.yaml
             - name: DOCKER_IMAGE
               value: "{{ .Values.collector.image.repository }}:{{ .Values.collector.image.tag }}"
+            {{- if $customCA }}
+            {{- include "duplo-ai-helpdesk.customCA.env" (dict "root" $ "component" "collector") | nindent 12 }}
+            {{- end }}
             {{- with .Values.collector.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -143,6 +161,9 @@ spec:
               mountPath: {{ $licenseDir }}
             {{- with .Values.collector.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- if $customCA }}
+            {{- include "duplo-ai-helpdesk.customCA.volumeMount" (dict "root" $ "component" "collector") | nindent 12 }}
             {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.collector.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}

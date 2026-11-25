@@ -38,6 +38,20 @@
    'helm.sh/resource-policy: keep' and will NOT be deleted by 'helm uninstall'.
    To remove it manually:
    kubectl delete secret -n {{ .Release.Namespace }} {{ include "duplo-ai-helpdesk.fullname" . }}-secrets
+{{- if .Values.qdrant.enabled }}
+
+5. Qdrant vector database (Knowledge Base):
+   Register it under Providers -> IT -> Knowledge Base with this URL and API key.
+   URL:     http://{{ include "duplo-ai-helpdesk.fullname" . }}-qdrant.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.qdrant.service.port }}
+   API key:
+   kubectl -n {{ .Release.Namespace }} get secret {{ include "duplo-ai-helpdesk.qdrant.secretName" . }} \
+     -o jsonpath='{.data.{{ include "duplo-ai-helpdesk.qdrant.secretKey" . }}}' | base64 -d
+   {{- if not .Values.qdrant.auth.existingSecret }}
+   The Secret '{{ include "duplo-ai-helpdesk.qdrant.secretName" . }}' and the PVC
+   'qdrant-storage-{{ include "duplo-ai-helpdesk.fullname" . }}-qdrant-0' are both kept on
+   'helm uninstall'. Delete them by hand to remove the knowledge base for good.
+   {{- end }}
+{{- end }}
 
 {{- $global := .Values.tolerations | default list }}
 {{- $nfs := index .Values "nfs-server" }}
@@ -60,6 +74,16 @@
    `tolerations` in your own values file, you MUST set the same list on the
    sub-chart(s) above, or their pods will stay Pending on tainted nodes. The chart defaults keep these in sync via a YAML anchor
    (`&hdTolerations`); this warning means an override has diverged from the global list.
+{{- end }}
+{{- if .Values.bedrockSubscription.enabled }}
+{{- with include "duplo-ai-helpdesk.bedrockSubscription.ignoredImage" . }}
+
+WARNING: bedrockSubscription.image is set to {{ . }}, an Amazon Linux AWS CLI image
+(amazon/aws-cli:latest was the default before chart 0.2.25). The Bedrock subscription job's script
+runs on a Debian 13 busybox shell that cannot start in that image, so the chart runs the job on
+{{ include "duplo-ai-helpdesk.bedrockSubscription.image" $ }} instead. Remove bedrockSubscription.image from
+your values to clear this warning; the README's upgrade notes show how for values Helm has stored.
+{{- end }}
 {{- end }}
 {{- if and .Values.duploAgent.enabled .Values.duploAgent.dind.enabled (not .Values.duploAgent.dind.egress.enabled) }}
 

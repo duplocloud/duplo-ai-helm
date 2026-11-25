@@ -45,7 +45,7 @@ metadata:
   labels:
     {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
   annotations:
-    # StorageClass parameters are immutable; keep it on uninstall so bound PVs are not orphaned.
+    # StorageClass parameters are immutable. Keep it on uninstall so bound PVs are not orphaned.
     helm.sh/resource-policy: keep
 provisioner: filestore.csi.storage.gke.io
 parameters:

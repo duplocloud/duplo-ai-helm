@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the xterm server's bwrap command line (src/terminal.js) with bash -c in place of bash -i, as the pod's user.
 # $1: "fresh" mounts a new /proc like the server does; "bind" binds the container's /proc instead.
-# A second process outside the sandbox carries a marker in its environment; the sandbox reports whether any
+# A second process outside the sandbox carries a marker in its environment. The sandbox reports whether any
 # /proc/<pid>/environ it can see exposes that marker.
 set -u
 mode="${1:-fresh}"

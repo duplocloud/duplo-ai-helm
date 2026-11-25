@@ -67,6 +67,32 @@ jobs:
             --set backend.persistence.storageClass=standard \
             > /dev/null
 
+      # Qdrant is opt-in (qdrant.enabled=false), so the render above never touches its
+      # templates. Render it on, and assert each guard still refuses its misconfiguration --
+      # a happy-path render alone would let a broken guard ship green.
+      - name: Helm template (qdrant)
+        run: |
+          set -euo pipefail
+          base=(-f ./values.yaml --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard --set qdrant.enabled=true)
+          out=$(helm template test . "${base[@]}")
+          grep -q 'kind: StatefulSet' <<<"$out"
+          grep -q 'name: test-helpdesk-qdrant$' <<<"$out"
+          ext=$(helm template test . "${base[@]}" --set qdrant.auth.existingSecret=ext \
+            --set qdrant.auth.existingSecretKey=QKEY --show-only templates/qdrant/statefulset.yaml)
+          grep -q 'name: ext$' <<<"$ext" && grep -q 'key: QKEY$' <<<"$ext"
+          expect_fail() {
+            local want=$1; shift
+            if msg=$(helm template test . "${base[@]}" "$@" 2>&1 >/dev/null); then
+              echo "::error::render with $* should have failed"; exit 1
+            fi
+            grep -q -- "$want" <<<"$msg" || { echo "::error::wrong failure for $*: $msg"; exit 1; }
+          }
+          expect_fail 'qdrant.persistence.enabled=false' --set qdrant.persistence.enabled=false
+          expect_fail 'qdrant.replicaCount must be 1' --set qdrant.replicaCount=2
+          expect_fail 'mutually exclusive' --set qdrant.auth.existingSecret=ext --set qdrant.auth.apiKey=k
+          expect_fail 'existingSecretKey must name' --set qdrant.auth.existingSecret=ext --set qdrant.auth.existingSecretKey=
+
       - name: Helm template (per-pod release tags)
         run: bash .github/scripts/check-release-tags.sh
 
@@ -106,9 +132,87 @@ jobs:
           grep -A1 'name: GracefulDrain__ShutdownTimeoutSeconds' /tmp/flag-on.yaml | grep -q 'value: "950"'
           grep -A1 'name: GracefulDrain__MaxWaitSeconds' /tmp/flag-on.yaml | grep -q 'value: "910"'
           grep -A1 'name: CCA_GRACEFUL_SHUTDOWN_TIMEOUT' /tmp/flag-on.yaml | grep -q 'value: "950"'
+          # Agent preStop: sleep, then wait for an idle pod with the "hook" budget (grace - preStop - 60).
+          grep -q 'deadline = time.monotonic() + 920' /tmp/flag-on.yaml
+          grep -q '/health/inflight' /tmp/flag-on.yaml
           # Count only this chart's PDBs — the mongodb subchart renders its own.
           test "$(grep -c '# Source: helpdesk/templates/pdb.yaml' /tmp/flag-on.yaml)" -eq 2
           grep -q 'topologySpreadConstraints' /tmp/flag-on.yaml
+
+      # gracefulDrain is ON by default (agent drain + PDB), so the plain values.yaml render must carry
+      # the drain shape; a default flip back to off fails here. The busy-note RBAC is opt-in.
+      - name: Helm template (defaults keep the agent drain on)
+        run: |
+          set -euo pipefail
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --show-only templates/duplo-agent/deployment.yaml \
+            --show-only templates/pdb.yaml \
+            > /tmp/defaults.yaml
+          grep -q 'terminationGracePeriodSeconds: 7200' /tmp/defaults.yaml
+          grep -qE '^ +sleep 30$' /tmp/defaults.yaml
+          grep -q 'deadline = time.monotonic() + 7110' /tmp/defaults.yaml
+          grep -q 'touch /tmp/cca-draining' /tmp/defaults.yaml
+          # The SA token reaches the agent container only: no automount, one explicit projection.
+          grep -q 'automountServiceAccountToken: false' /tmp/defaults.yaml
+          grep -q 'name: kube-root-ca.crt' /tmp/defaults.yaml
+          test "$(grep -c 'mountPath: /var/run/secrets/kubernetes.io/serviceaccount' /tmp/defaults.yaml)" -eq 1
+          grep -A1 'name: CCA_GRACEFUL_SHUTDOWN_TIMEOUT' /tmp/defaults.yaml | grep -q 'value: "7140"'
+          # Only the agent PDB is on by default; the backend's stays opt-in.
+          test "$(grep -c 'kind: PodDisruptionBudget' /tmp/defaults.yaml)" -eq 1
+          grep -q 'app.kubernetes.io/component: duplo-agent' /tmp/defaults.yaml
+          # Busy note: the agent's own pod identity is always there; the Role that lets it write is opt-in.
+          grep -A3 'name: POD_NAME$' /tmp/defaults.yaml | grep -q 'fieldPath: metadata.name'
+          grep -A3 'name: POD_NAMESPACE$' /tmp/defaults.yaml | grep -q 'fieldPath: metadata.namespace'
+          helm template test . -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set duploAgent.rbac.create=true \
+            --show-only templates/duplo-agent/rbac.yaml > /tmp/rbac.yaml
+          grep -q '^kind: Role$' /tmp/rbac.yaml
+          grep -q '^kind: RoleBinding$' /tmp/rbac.yaml
+          # Annotations go through pods/status; patch on pods itself (image swaps) is never granted.
+          grep -A2 'resources: \["pods/status"\]' /tmp/rbac.yaml | grep -q 'verbs: \["patch"\]'
+          if grep -q 'resources: \["pods"\]' /tmp/rbac.yaml; then echo "Role must not grant patch on pods" >&2; exit 1; fi
+          # The dind sidecar gets its own hook (waits for the agent + `docker ps`), and only with the drain on.
+          helm template test . -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set duploAgent.dind.enabled=true \
+            --show-only templates/duplo-agent/deployment.yaml > /tmp/dind.yaml
+          grep -q 'docker ps -q' /tmp/dind.yaml
+          test "$(grep -c '/health/inflight' /tmp/dind.yaml)" -eq 2
+          # Two containers, but the SA token is mounted in exactly one of them.
+          test "$(grep -c 'mountPath: /var/run/secrets/kubernetes.io/serviceaccount' /tmp/dind.yaml)" -eq 1
+          if helm template test . -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set duploAgent.dind.enabled=true \
+            --set gracefulDrain.enabled=false \
+            --show-only templates/duplo-agent/deployment.yaml | grep -q 'docker ps -q'; then
+            echo "dind preStop must not render with gracefulDrain.enabled=false" >&2; exit 1
+          fi
+          # The default render has no RBAC objects. Only "could not find template" proves that: any
+          # other render error (a validateRequired fail, say) must fail this check, not pass it.
+          if helm template test . -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --show-only templates/duplo-agent/rbac.yaml > /dev/null 2>/tmp/no-rbac.err; then
+            echo "expected no rbac.yaml objects with the default duploAgent.rbac.create=false" >&2; exit 1
+          fi
+          grep -q 'could not find template' /tmp/no-rbac.err || { cat /tmp/no-rbac.err >&2; exit 1; }
+          # Bound to the shared "default" service account, the Role would reach other pods: refuse it.
+          if helm template test . -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set duploAgent.rbac.create=true \
+            --set duploAgent.serviceAccount.create=false \
+            > /dev/null 2>/tmp/default-sa.err; then
+            echo "expected duploAgent.rbac.create=true with the default service account to fail" >&2; exit 1
+          fi
+          grep -q 'to the "default" service account' /tmp/default-sa.err
 
       # An undersized grace period must FAIL the render (validateRequired floor), not
       # silently emit a zero/negative drain budget.
@@ -138,6 +242,7 @@ jobs:
             -f ./values.yaml \
             --set secrets.existingSecret="ci-placeholder-secret" \
             --set backend.persistence.storageClass=standard \
+            --set gracefulDrain.enabled=false \
             --set duploAgent.terminationGracePeriodSeconds=300 \
             > /dev/null 2>/tmp/ignored-grace.err; then
             echo "expected the flag-off agent grace override to fail, but it succeeded" >&2
@@ -148,11 +253,20 @@ jobs:
             -f ./values.yaml \
             --set secrets.existingSecret="ci-placeholder-secret" \
             --set backend.persistence.storageClass=standard \
+            --set gracefulDrain.enabled=false \
             --set gracefulDrain.fallbackGracePeriodSeconds=300 \
             > /tmp/flag-off-fallback.yaml
           grep -q 'terminationGracePeriodSeconds: 300' /tmp/flag-off-fallback.yaml
+          # Values files from the previous chart carry its default (1800): not an override, so it renders.
+          helm template test . \
+            -f ./values.yaml \
+            --set secrets.existingSecret="ci-placeholder-secret" \
+            --set backend.persistence.storageClass=standard \
+            --set gracefulDrain.enabled=false \
+            --set duploAgent.terminationGracePeriodSeconds=1800 \
+            > /dev/null
 
-      # DUPLOAI-3676: Kubernetes merges a container's ports array on containerPort, so an upgrade that moves the
+      # Kubernetes merges a container's ports array on containerPort, so an upgrade that moves the
       # port can leave the old entry behind, and two entries sharing a name are rejected. The frontend port name
       # therefore carries its number, and both probes must reference that same name.
       - name: Frontend container port name carries its number and the probes match
@@ -259,7 +373,7 @@ jobs:
       - name: Helm template (langfuse enabled)
         run: |
           set -euo pipefail
-          # DUPLOAI-4525 made the self-hosted StatefulSet the default provider; pin back to the
+          # DUPLOAI-4525 made the self-hosted StatefulSet the default provider. Pin back to the
           # Bitnami sub-chart so the mongodb.nodeSelector isolation guard below still has a
           # sub-chart to check (still a fully supported mongodb.enabled=true configuration).
           LF_FLAGS=(
@@ -333,7 +447,7 @@ jobs:
 
       # Audit Logs alone -- clickhouse.enabled=true with langfuse-stack.enabled=false -- is a SHIPPED path
       # that neither render above covers: the default render has no ClickHouse and the Langfuse render has
-      # both. The clickhouse.nodeSelector guard now applies here too (PR #58 I1 follow-up), so this render
+      # both. The clickhouse.nodeSelector guard now applies here too, so this render
       # must (a) succeed with the key set, (b) produce zero Langfuse objects, and (c) fail with the guard's
       # own message when the key is missing -- the upgrade regression the README's upgrade note documents.
       - name: Helm template (audit logs only, no langfuse)
