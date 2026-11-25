@@ -8,28 +8,14 @@ busyboxImage:
   pullPolicy: IfNotPresent
 global:
   nodeSelector: {}
-  # Trust an extra CA (internal PKI such as Vault, or a TLS-inspecting egress proxy such as Zscaler) in
-  # the main application workloads. An init container appends the CA to the system bundle
-  # (it does NOT replace it, so public endpoints keep working) and SSL_CERT_FILE, REQUESTS_CA_BUNDLE,
-  # CURL_CA_BUNDLE, GIT_SSL_CAINFO and NODE_EXTRA_CA_CERTS point at the combined file.
-  # Applies to backend, duploAgent, helpdeskMcp, coreMcp, collector, slackBackend and teamsBackend.
-  # Not covered: frontend, xterm, langfuse-proxy, langfuse, the bedrockSubscription Job, installer,
-  # mongodbBackup and the duploAgent dind sidecar.
   customCA:
     enabled: false
-    # Exactly one source: an existing ConfigMap, an existing Secret, or inline PEM (the chart then
-    # creates ConfigMap <fullname>-custom-ca). Several certificates may be concatenated in one key.
     existingConfigMap: ''
     existingSecret: ''
     pem: ''
-    # Key in the ConfigMap/Secret that holds the PEM certificate(s).
     key: ca.crt
-    # Values keys of components that must NOT get the bundle, e.g. [collector].
     excludeComponents: []
-    # Where the combined bundle (ca-bundle.crt) is mounted in the application containers.
     bundleMountPath: /etc/ssl/custom-ca
-    # The init container that builds the bundle runs busyboxImage (above), and takes the system roots
-    # from that image's /etc/ssl/certs/ca-certificates.crt.
     resources:
       requests:
         cpu: 10m
@@ -69,7 +55,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.2.2-a21235bce
+    tag: dev-1.2.2-46e3cc488
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -113,7 +99,6 @@ backend:
     initialDelaySeconds: 15
     periodSeconds: 10
     failureThreshold: 3
-  # 90 x 10s. A cold start replaying extensions ran past the previous 300s budget.
   startupProbe:
     httpGet:
       path: /healthz
@@ -174,7 +159,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 980c322feeb91644d64468856c83265cdafb0e63-linux-amd64
+    tag: 0e7c28fa7015a45f68b87f43d337ef66d330aa91-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -452,7 +437,7 @@ xterm:
     targetPort: 8080
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: dev-0.1.2-5512b84
+    tag: dev-0.1.2-80ed647
     pullPolicy: IfNotPresent
   privileged: false
   resources: {}
@@ -750,10 +735,9 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-1594d23
+    tag: dev-0.1.2-2200a40
     pullPolicy: IfNotPresent
   replicaCount: 1
-  # 2 h: the agent's turn limit (CLAUDE_CODE_STREAM_CLOSE_TIMEOUT), so a busy pod is held as long as a turn can run.
   terminationGracePeriodSeconds: 7200
   preStopSleepSeconds: 30
   podDisruptionBudget:
@@ -838,11 +822,6 @@ duploAgent:
     irsaRoleArn: ''
     annotations: {}
   rbac:
-    # Role + RoleBinding so the agent can annotate its own pod with how busy it is
-    # (controller.kubernetes.io/pod-deletion-cost, karpenter.sh/do-not-disrupt). See templates/duplo-agent/rbac.yaml.
-    # Off by default: an installer may only grant what it holds, and one without patch on pods/status
-    # (for example the DuploCloud upgrader's Role) fails the upgrade and rolls back. The drain protects in-flight
-    # work without it; only the scale-down and Karpenter hints are lost.
     create: false
   podAnnotations: {}
   podSecurityContext: {}
@@ -895,7 +874,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: dev-0.1.5-54399a5
+    tag: dev-0.1.5-4199206
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -946,7 +925,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: dev-0.1.5-54399a5
+    tag: dev-0.1.5-4199206
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1008,7 +987,7 @@ helpdeskMcp:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: dev-0.1.0-46adb1d
+    tag: dev-0.1.0-d0f85a8
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1263,89 +1242,28 @@ installer:
   nodeSelector: {}
   tolerations: []
   affinity: {}
-
-# -----------------------------------------------------------------------------
-# Qdrant Vector Database
-# Optional vector DB backing the Knowledge Base. Opt-in. Existing installs are
-# unaffected on upgrade.
-#
-# The chart does NOT wire the backend or duplo-agent to Qdrant. The backend reads
-# the connection from a per-provider record (Providers -> IT -> Knowledge Base)
-# whose Account ID is the Qdrant URL and whose 'apiKey' credential is the master
-# API key below.
-#
-# The in-cluster URL is the rendered Service name plus the port. That name follows
-# the chart's fullname helper, which collapses the chart-name suffix when the
-# release name already contains it, so it is NOT always [release]-helpdesk-qdrant:
-#   release "dev01"    -> http://dev01-helpdesk-qdrant:6333
-#   release "helpdesk" -> http://helpdesk-qdrant:6333
-# fullnameOverride changes it entirely. Confirm with:
-#   kubectl -n <namespace> get svc -l app.kubernetes.io/component=qdrant
-# -----------------------------------------------------------------------------
 qdrant:
-  # -- Enable the Qdrant StatefulSet, Service and Secret
   enabled: false
-
   image:
-    # -- Qdrant container image repository. Override for a mirror, e.g. quay.io/duplocloud/qdrant
     repository: qdrant/qdrant
-    # -- Image tag
     tag: v1.18.2
-    # -- Image pull policy
     pullPolicy: IfNotPresent
-
-  # -- Number of Qdrant pod replicas. Multi-node clustering is not supported by this chart.
   replicaCount: 1
-
   auth:
-    # -- Qdrant master API key. Leave empty and the chart generates one and preserves it
-    #    across upgrades, so connected clients are never rotated out from under.
-    apiKey: ""
-    # -- Use a pre-existing Secret instead of the chart-managed one. When set, the chart
-    #    creates no Secret and reads the key from this Secret.
-    existingSecret: ""
-    # -- Key within `existingSecret` holding the API key. Applies ONLY when existingSecret
-    #    is set. The chart-managed Secret always uses the fixed key "api-key", so that
-    #    changing this value can never make the chart regenerate and silently rotate it.
+    apiKey: ''
+    existingSecret: ''
     existingSecretKey: api-key
-    # -- Run Qdrant with JWT RBAC so the backend can mint read-only, per-collection tokens.
-    #    Required by the Knowledge Base; do not disable.
     jwtRbac: true
-
   service:
-    # -- Kubernetes Service type for Qdrant
     type: ClusterIP
-    # -- Service port exposed to other cluster services (REST)
     port: 6333
-    # -- Container port Qdrant listens on for REST
     targetPort: 6333
-
   persistence:
-    # -- Provision a dedicated volume for the Qdrant index via volumeClaimTemplate.
-    #    UPGRADE NOTE: the generated claim is qdrant-storage-<fullname>-qdrant-0, not the
-    #    hand-rolled test environment's `qdrant-storage`. Adopting data from an existing
-    #    out-of-chart Qdrant requires manually rebinding the PV to the new claim name;
-    #    the chart does not automate this.
     enabled: true
-    # -- StorageClass for the Qdrant volume. Empty uses the cluster default.
-    #    Use BLOCK storage (EBS/PD/Azure Disk), never NFS/EFS/Filestore/Azure Files.
-    #    Qdrant relies on mmap and POSIX file locking, and NFS-family mounts are a known
-    #    source of RocksDB corruption and "storage folder is already locked" failures.
-    storageClass: ""
-    # -- Access modes for the Qdrant volume
+    storageClass: ''
     accessModes:
-      - ReadWriteOnce
-    # -- Size of the Qdrant volume.
-    #    IMMUTABLE after first install: this renders into the StatefulSet's
-    #    volumeClaimTemplate, and Kubernetes rejects changes to that field. A later
-    #    `helm upgrade` with a different size fails with a forbidden-field error.
-    #    To grow an existing volume, expand the PVC directly (requires a StorageClass
-    #    with allowVolumeExpansion) and leave this value matching the result.
+    - ReadWriteOnce
     size: 25Gi
-
-  # -- CPU/memory resource requests and limits for the Qdrant container.
-  #    Qdrant holds its index in memory; empty resources means BestEffort QoS and
-  #    first eviction under node memory pressure.
   resources:
     requests:
       cpu: 200m
@@ -1353,28 +1271,13 @@ qdrant:
     limits:
       cpu: 1000m
       memory: 2Gi
-
-  # -- Additional raw environment variables injected into the Qdrant container
   extraEnv: []
-  # - name: QDRANT__LOG_LEVEL
-  #   value: "INFO"
-
-  # -- Annotations added to Qdrant pods
   podAnnotations: {}
-
-  # -- Pod-level security context for the Qdrant pod
   podSecurityContext: {}
-
-  # -- Container-level security context for the Qdrant container
   securityContext: {}
-
-  # -- nodeSelector for Qdrant pods (merged with global nodeSelector)
   nodeSelector: {}
-  # -- Tolerations for Qdrant pods
   tolerations: []
-  # -- Affinity rules for Qdrant pods
   affinity: {}
-
 upgrader:
   bootstrap:
     enabled: false
