@@ -445,9 +445,9 @@ jobs:
           grep -A1 'name: BACKEND_CSP' /tmp/langfuse-render.yaml | grep -v 'frame-ancestors' | grep -q "default-src 'self'"
           grep -A1 'name: CORS_ENABLED' /tmp/langfuse-render.yaml | grep -q 'value: "false"'
 
-      # Audit Logs alone -- clickhouse.enabled=true with langfuse-stack.enabled=false -- is a SHIPPED path
-      # that neither render above covers: the default render has no ClickHouse and the Langfuse render has
-      # both. The clickhouse.nodeSelector guard now applies here too, so this render
+      # Audit Logs alone -- clickhouse.enabled=true (the chart default) with langfuse-stack.enabled=false --
+      # is the SHIPPED default path. The default render above has it without a release pin, and the Langfuse
+      # render has both features. The clickhouse.nodeSelector guard applies to a pinned release, so this render
       # must (a) succeed with the key set, (b) produce zero Langfuse objects, and (c) fail with the guard's
       # own message when the key is missing -- the upgrade regression the README's upgrade note documents.
       - name: Helm template (audit logs only, no langfuse)

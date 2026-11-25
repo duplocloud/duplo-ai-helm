@@ -375,7 +375,7 @@ clickhouse:
   image:
     registry: quay.io
     repository: duplocloud/langfuse-clickhouse
-  enabled: false
+  enabled: true
   tolerations: *id001
   nodeSelector: '{{- toYaml .Values.global.nodeSelector }}'
   resourcesPreset: medium
