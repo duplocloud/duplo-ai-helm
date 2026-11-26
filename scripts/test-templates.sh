@@ -3010,6 +3010,25 @@ assert_render_fails "a misspelled excludeComponents entry fails the render" 'unk
   --set global.customCA.enabled=true --set global.customCA.existingConfigMap=corp-ca \
   --set 'global.customCA.excludeComponents={slack-backend}'
 
+echo "first-run setup: provisioning token (DUPLOAI-5822)"
+
+# helm template sees no cluster, so a generated token would change on every render (Argo CD). None is generated.
+render prov-secret-none templates/chart-managed-shared-secrets.yaml
+render prov-backend-none templates/backend/deployment.yaml
+assert_lacks "no cluster: the managed Secret carries no provisioning token" prov-secret-none 'Authentication__ProvisioningToken'
+assert_lacks "no cluster: the backend reads no provisioning token from the managed Secret" prov-backend-none 'key: Authentication__ProvisioningToken'
+
+# An explicit token always wins, and the backend reads it from the managed Secret (works with existingSecret too).
+render prov-secret-explicit templates/chart-managed-shared-secrets.yaml --set secrets.authProvisioningToken=dahp_test123
+render prov-backend-explicit templates/backend/deployment.yaml --set secrets.authProvisioningToken=dahp_test123
+assert_has "explicit token: stored in the managed Secret" prov-secret-explicit \
+  "Authentication__ProvisioningToken: \"$(printf dahp_test123 | base64)\""
+if tr -d ' \n' < "$RENDER_DIR/prov-backend-explicit.yaml" | grep -Fq 'name:Authentication__ProvisioningTokenvalueFrom:secretKeyRef:name:test-helpdesk-chart-managed-shared-secretskey:Authentication__ProvisioningToken'; then
+  pass "explicit token: the backend reads it from the managed Secret"
+else
+  fail "explicit token: the backend reads it from the managed Secret"
+fi
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1

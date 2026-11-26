@@ -1558,6 +1558,44 @@ Call it from chart-managed-shared-secrets.yaml only: a second call in one render
 {{- end }}
 
 {{/*
+First-run setup's provisioning token (DUPLOAI-5822): the backend stores it at startup as a 24 h Administrator API token
+for the first authSuperUsers email, and the first-run-setup Job seeds the install with it. Must start with dahp_, or the
+backend never treats it as an API token. Precedence: an explicit secrets.authProvisioningToken; else the value already
+stored (the chart-managed Secret, then secrets.existingSecret); else a fresh one, but ONLY on a fresh install that can
+see the cluster. An upgrade must not gain a new Administrator token, and under helm template / Argo CD (no lookup) a
+fresh value would change on every render. Empty when none applies.
+Call it from chart-managed-shared-secrets.yaml only: a second call in one render would mint a second fresh value.
+Everything else uses provisioningTokenPresent.
+*/}}
+{{- define "duplo-ai-helpdesk.provisioningToken" -}}
+{{- $legacy := list -}}
+{{- if .Values.secrets.existingSecret }}{{ $legacy = list .Values.secrets.existingSecret }}{{ end -}}
+{{- $fresh := "" -}}
+{{- if include "duplo-ai-helpdesk.provisioningTokenFreshAllowed" . }}{{ $fresh = printf "dahp_%s" (randAlphaNum 48) }}{{ end -}}
+{{- include "duplo-ai-helpdesk.managedSecretValue" (dict "root" . "key" "Authentication__ProvisioningToken" "explicit" (.Values.secrets.authProvisioningToken | default "" | toString | trim) "fresh" $fresh "legacy" $legacy) -}}
+{{- end }}
+
+{{/* "true" when a fresh provisioning token may be generated: a fresh install that can see the cluster. */}}
+{{- define "duplo-ai-helpdesk.provisioningTokenFreshAllowed" -}}
+{{- if and .Release.IsInstall (lookup "v1" "Namespace" "" "kube-system") }}true{{ end -}}
+{{- end }}
+
+{{/*
+"true" when the chart-managed Secret carries a provisioning token in this render. Mirrors provisioningToken without
+minting one: explicit, or already stored, or a fresh install that can see the cluster.
+*/}}
+{{- define "duplo-ai-helpdesk.provisioningTokenPresent" -}}
+{{- $root := . -}}
+{{- $stored := "" -}}
+{{- $names := list (include "duplo-ai-helpdesk.managedSecretName" .) -}}
+{{- if .Values.secrets.existingSecret }}{{ $names = append $names .Values.secrets.existingSecret }}{{ end -}}
+{{- range $names -}}
+{{- if not $stored }}{{ $stored = (lookup "v1" "Secret" $root.Release.Namespace .) | dig "data" "Authentication__ProvisioningToken" "" }}{{ end -}}
+{{- end -}}
+{{- if or (.Values.secrets.authProvisioningToken | default "" | toString | trim) $stored (include "duplo-ai-helpdesk.provisioningTokenFreshAllowed" .) }}true{{ end -}}
+{{- end }}
+
+{{/*
 Authority for service-to-service token validation (JWKS at {Authority}/.well-known/jwks.json): the control plane base URL without trailing slashes.
 */}}
 {{- define "duplo-ai-helpdesk.duploCloudAuthority" -}}
