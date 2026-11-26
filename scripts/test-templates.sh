@@ -3029,6 +3029,60 @@ else
   fail "explicit token: the backend reads it from the managed Secret"
 fi
 
+echo "first-run setup: hook Job (DUPLOAI-5822)"
+
+FRS_JOB=templates/first-run-setup/job.yaml
+FRS_ARGS=(
+  --set secrets.authProvisioningToken=dahp_x
+  --set firstRunSetup.llm.bedrock.iamRoleArn=arn:aws:iam::1:role/r
+  --set config.infraRegion=eu-west-1
+)
+
+# frs_full <name> [args...] — the whole chart, for "renders nothing" cases (--show-only errors on an empty template).
+frs_full() { local name="$1"; shift; helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "$@" > "$RENDER_DIR/$name.yaml"; }
+
+# No token (helm template, upgrades): nothing to seed with, so no Job and no script ConfigMap.
+frs_full frs-none
+assert_lacks "no token: no first-run setup Job or ConfigMap" frs-none 'name: test-helpdesk-first-run-setup'
+
+render frs-job "$FRS_JOB" "${FRS_ARGS[@]}"
+render frs-cm templates/configmap.yaml "${FRS_ARGS[@]}"
+if grep -Eq '^ *"helm.sh/hook": post-install$' "$RENDER_DIR/frs-job.yaml"; then
+  pass "Job is a post-install hook only"
+else
+  fail "Job is a post-install hook only" "$(grep 'helm.sh/hook"' "$RENDER_DIR/frs-job.yaml")"
+fi
+assert_has "Job runs on the bundled agent image" frs-job \
+  "image: \"$(sed -n 's/^    repository: \(quay.io\/duplocloud\/duplo-agent\)$/\1/p' "$CHART_DIR/values.yaml"):"
+assert_has "Job passes the Bedrock role" frs-job 'value: "arn:aws:iam::1:role/r"'
+assert_has "Job passes the Bedrock region (defaults to config.infraRegion)" frs-job 'value: "eu-west-1"'
+if grep -A1 'name: MODELS_JSON' "$RENDER_DIR/frs-job.yaml" | grep -Fq '[{\"displayName\":\"Claude Sonnet 5.5\",\"modelId\":\"eu.anthropic.claude-sonnet-5-5\"}'; then
+  pass "models are region-prefixed (eu.) with Sonnet 5.5 first"
+else
+  fail "models are region-prefixed (eu.) with Sonnet 5.5 first" "$(grep -A1 'name: MODELS_JSON' "$RENDER_DIR/frs-job.yaml")"
+fi
+agent_base="$(sed -n 's/^  AgentBaseUrl: //p' "$RENDER_DIR/frs-cm.yaml")"
+assert_has "Job points at the backend's AgentBaseUrl ($agent_base)" frs-job "value: $agent_base"
+if tr -d ' \n' < "$RENDER_DIR/frs-job.yaml" | grep -Fq 'secret:secretName:test-helpdesk-chart-managed-shared-secretsitems:-key:Authentication__ProvisioningToken'; then
+  pass "Job mounts the token from the managed Secret"
+else
+  fail "Job mounts the token from the managed Secret"
+fi
+
+render frs-us "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=us-west-2
+assert_has "us-* regions use the us. prefix" frs-us 'us.anthropic.claude-sonnet-5-5'
+render frs-ap "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=ap-southeast-2
+assert_has "ap-* regions use the apac. prefix" frs-ap 'apac.anthropic.claude-sonnet-5-5'
+render frs-other "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=ca-central-1
+assert_has "other regions use the global. prefix" frs-other 'global.anthropic.claude-sonnet-5-5'
+
+frs_full frs-off "${FRS_ARGS[@]}" --set firstRunSetup.enabled=false
+assert_lacks "firstRunSetup.enabled=false: no Job or ConfigMap" frs-off 'name: test-helpdesk-first-run-setup'
+
+render frs-script templates/first-run-setup/configmap.yaml "${FRS_ARGS[@]}"
+assert_has "ConfigMap carries the setup script" frs-script 'def ensure_agent(api, url):'
+assert_lacks "ConfigMap does not ship the tests" frs-script 'class FakeBackend'
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1

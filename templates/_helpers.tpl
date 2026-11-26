@@ -1595,6 +1595,34 @@ minting one: explicit, or already stored, or a fresh install that can see the cl
 {{- if or (.Values.secrets.authProvisioningToken | default "" | toString | trim) $stored (include "duplo-ai-helpdesk.provisioningTokenFreshAllowed" .) }}true{{ end -}}
 {{- end }}
 
+{{/* "true" when the first-run setup Job and its ConfigMap render: enabled, and a provisioning token to seed with. */}}
+{{- define "duplo-ai-helpdesk.firstRunSetup.enabled" -}}
+{{- if and .Values.firstRunSetup.enabled (include "duplo-ai-helpdesk.provisioningTokenPresent" .) }}true{{ end -}}
+{{- end }}
+
+{{/* Bedrock region for first-run setup: firstRunSetup.llm.bedrock.region, else config.infraRegion. */}}
+{{- define "duplo-ai-helpdesk.firstRunSetup.region" -}}
+{{- .Values.firstRunSetup.llm.bedrock.region | default .Values.config.infraRegion | toString | trim -}}
+{{- end }}
+
+{{/*
+firstRunSetup.llm.models as the MODELS_JSON the setup script reads: [{"modelId","displayName"}], each base id given the
+Bedrock cross-region inference-profile prefix of the region's family (us-* -> us., eu-* -> eu., ap-* -> apac., else
+global.). An id that already carries a prefix is kept as is.
+*/}}
+{{- define "duplo-ai-helpdesk.firstRunSetup.models" -}}
+{{- $region := include "duplo-ai-helpdesk.firstRunSetup.region" . -}}
+{{- $prefix := "global." -}}
+{{- if hasPrefix "us-" $region }}{{ $prefix = "us." }}{{ else if hasPrefix "eu-" $region }}{{ $prefix = "eu." }}{{ else if hasPrefix "ap-" $region }}{{ $prefix = "apac." }}{{ end -}}
+{{- $out := list -}}
+{{- range .Values.firstRunSetup.llm.models -}}
+{{- $id := required "firstRunSetup.llm.models[].id is required" .id | toString -}}
+{{- $p := ternary $prefix "" (hasPrefix "anthropic." $id) -}}
+{{- $out = append $out (dict "modelId" (printf "%s%s" $p $id) "displayName" (.displayName | default $id | toString)) -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end }}
+
 {{/*
 Authority for service-to-service token validation (JWKS at {Authority}/.well-known/jwks.json): the control plane base URL without trailing slashes.
 */}}

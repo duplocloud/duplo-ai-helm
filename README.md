@@ -5,6 +5,7 @@ and is published to `oci://quay.io/duplocloud/helpdesk`.
 
 - [Overview](#overview)
 - [Install](#deploy)
+- [First-run setup](#first-run-setup)
 - [Argo CD and other GitOps tools](#argo-cd-and-other-gitops-tools)
 - [Versioning and Releases](#versioning-and-releases)
 - [Cloud-Specific Configuration](#cloud-specific-configuration)
@@ -191,6 +192,45 @@ Use `--reset-then-reuse-values` or pass your values with `-f`.
 
 ---
 
+## First-run setup
+
+On a fresh install the chart seeds what a first ticket needs, so the admin can log in and create a ticket straight
+away. A `post-install` hook Job (`<release>-first-run-setup`) calls the backend's admin API and creates:
+
+- the bundled agent (at the backend's `AgentBaseUrl`);
+- a Bedrock **LLM provider** named `bedrock`, with an IAM-role credential and an LLM scope. The backend assumes the
+  role each ticket turn and hands the agent short-lived credentials;
+- the models in `firstRunSetup.llm.models` (Sonnet 5.5, Opus 5.5, Haiku 4.5 by default), given the region's
+  cross-region inference-profile prefix (`us.`, `eu.`, `apac.`, else `global.`);
+- the System model mapping, with the first model as the default;
+- a starter `devops` skill and persona;
+- a workspace named `firstRunSetup.workspaceName` (`default`) with that persona. It has no cloud scope: add scopes
+  under AI Admin when the agent should reach your cloud accounts.
+
+| Value | Default | Meaning |
+|---|---|---|
+| `firstRunSetup.enabled` | `true` | Set `false` to skip setup. |
+| `firstRunSetup.llm.bedrock.iamRoleArn` | `''` | Role the backend assumes for Bedrock. Its trust must allow the backend's IRSA role. Empty skips the LLM provider, models and mapping. |
+| `firstRunSetup.llm.bedrock.region` | `''` | Bedrock region; empty uses `config.infraRegion`. |
+| `firstRunSetup.llm.models` | see `values.yaml` | Base model ids and display names, default first. |
+| `firstRunSetup.workspaceName` | `default` | Name of the starter workspace. |
+
+How it authenticates: the chart generates a provisioning token (`dahp_…`) and keeps it in the chart-managed Secret.
+The backend stores it at startup as an Administrator API token for the first `config.authSuperUsers` email, valid
+for 24 hours. That user must exist, so set `Authentication__LocalAdminPassword` (local login) or have them sign in
+first. An explicit `secrets.authProvisioningToken` wins over a generated one.
+
+When it runs:
+
+- Only on a fresh `helm install`. An upgrade never generates a token and never runs the Job, so existing installs are
+  left alone.
+- Under `helm template` / Argo CD the chart cannot see the cluster, so it generates no token and the Job does not
+  render. Set `secrets.authProvisioningToken` to run it there. Argo runs `post-install` hooks on every sync; that is
+  safe because the Job never changes a record that already exists, and after 24 hours the token is rejected and the
+  Job exits.
+- The Job never fails the release. Read its log for what it created or skipped:
+  `kubectl logs -n <namespace> job/<release>-first-run-setup`.
+
 ## Argo CD and other GitOps tools
 
 Argo CD renders charts with `helm template` and applies the result itself. That works for this chart, with one
@@ -208,6 +248,8 @@ and the ClickHouse admin password. To deploy through Argo CD:
 - Set explicit passwords (for example `clickhouse.auth.password` and `mongodb.auth.rootPassword`) rather than relying
   on generated ones.
 - Check the result after the first two syncs: if any chart-managed Secret changes between syncs, pin its values.
+- First-run setup only runs with a token: set `secrets.authProvisioningToken` (it must start with `dahp_`) to seed
+  a fresh install, or leave it empty to skip setup. See [First-run setup](#first-run-setup).
 - The MongoDB move from the Bitnami subchart to the self-hosted StatefulSet needs a cluster lookup. Move the data by
   hand, as [Self-hosted MongoDB](#self-hosted-mongodb) describes.
 
