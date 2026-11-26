@@ -1,0 +1,254 @@
+"""Tests for setup.py against an in-process fake of the backend's admin data API.
+
+Run: python3 -m unittest files/first-run-setup/test_setup.py -v
+"""
+import copy
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import setup  # noqa: E402
+
+PREFIX = "/v1/aiservicedesk/admin/data/"
+ROLE = "arn:aws:iam::123456789012:role/llm"
+MODELS = [
+    {"modelId": "us.anthropic.claude-sonnet-5-5", "displayName": "Claude Sonnet 5.5"},
+    {"modelId": "us.anthropic.claude-opus-5-5", "displayName": "Claude Opus 5.5"},
+    {"modelId": "us.anthropic.claude-haiku-4-5-20251001-v1:0", "displayName": "Claude Haiku 4.5"},
+]
+
+
+class FakeBackend:
+    """Collections keyed by lowercase name, names lowercased on create, like the real backend."""
+
+    def __init__(self):
+        self.data = {}
+        self.calls = []  # (method, path)
+        self.reject = False
+
+    def coll(self, name):
+        return self.data.setdefault(name.lower(), {})
+
+    def seed(self, collection, entity):
+        entity = dict(entity)
+        entity.setdefault("id", uuid.uuid4().hex)
+        entity.setdefault("isActive", True)
+        self.coll(collection)[entity["id"]] = entity
+        return entity
+
+    def items(self, collection):
+        return list(self.coll(collection).values())
+
+    def writes(self):
+        return [c for c in self.calls if c[0] in ("POST", "PUT", "PATCH", "DELETE")]
+
+
+def make_handler(fake):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _send(self, status, body=None):
+            raw = b"" if body is None else json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _body(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            return json.loads(self.rfile.read(n) or b"{}")
+
+        def _route(self, method):
+            path = self.path.split("?", 1)[0]
+            fake.calls.append((method, path))
+            if path == "/healthz":
+                return self._send(200, {"status": "ok"})
+            if fake.reject or self.headers.get("Authorization") != "Bearer dahp_test":
+                return self._send(401, {"message": "unauthorized"})
+            if not path.startswith(PREFIX):
+                return self._send(404, {"message": "not found"})
+            parts = path[len(PREFIX):].split("/")
+            coll = parts[0]
+            if method == "GET" and len(parts) == 1:
+                return self._send(200, {"data": {"items": fake.items(coll)}})
+            if method == "POST" and len(parts) == 1:
+                body = self._body()
+                if "name" in body:
+                    body["name"] = body["name"].lower()
+                    if any(e.get("name") == body["name"] for e in fake.items(coll)):
+                        return self._send(400, {"message": "name must be unique"})
+                return self._send(201, {"data": fake.seed(coll, body)})
+            entity = fake.coll(coll).get(parts[1]) if len(parts) > 1 else None
+            if entity is None:
+                return self._send(404, {"message": "not found"})
+            if method == "GET" and len(parts) == 2:
+                return self._send(200, {"data": entity})
+            if method == "PUT" and len(parts) == 2:
+                body = self._body()
+                body["id"] = entity["id"]
+                fake.coll(coll)[entity["id"]] = body
+                return self._send(200, {"data": body})
+            if coll.lower() == "providers" and len(parts) >= 3 and parts[2] == "credentials":
+                creds = entity.setdefault("credentials", [])
+                if method == "GET" and len(parts) == 4:
+                    found = next((c for c in creds if c["name"].lower() == parts[3].lower()), None)
+                    return self._send(200, {"data": found}) if found else self._send(404, {"message": "no"})
+                if method == "POST" and len(parts) == 3:
+                    body = self._body()
+                    if any(c["name"].lower() == body["name"].lower() for c in creds):
+                        return self._send(409, {"message": "exists"})
+                    creds.append(body)
+                    return self._send(201, {"data": body})
+            if coll.lower() == "workspaces" and method == "POST" and len(parts) == 4 and parts[2] == "agents":
+                entity.setdefault("agentIds", []).append(parts[3])
+                return self._send(200)
+            return self._send(404, {"message": "no route"})
+
+        def do_GET(self):
+            self._route("GET")
+
+        def do_POST(self):
+            self._route("POST")
+
+        def do_PUT(self):
+            self._route("PUT")
+
+    return Handler
+
+
+class SetupTest(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeBackend()
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.fake))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.tmp = tempfile.TemporaryDirectory()
+        token = os.path.join(self.tmp.name, "token")
+        with open(token, "w") as f:
+            f.write("dahp_test\n")
+        skill = os.path.join(self.tmp.name, "skill.md")
+        with open(skill, "w") as f:
+            f.write("---\nname: devops\n---\nStarter skill.\n")
+        self.env = {
+            "HD_API_BASE": "http://127.0.0.1:%d" % self.server.server_address[1],
+            "HD_TOKEN_FILE": token,
+            "AGENT_URL": "http://test-helpdesk-duplo-agent:8000",
+            "WORKSPACE_NAME": "default",
+            "BEDROCK_ROLE_ARN": ROLE,
+            "BEDROCK_REGION": "us-west-2",
+            "MODELS_JSON": json.dumps(MODELS),
+            "SKILL_MD_FILE": skill,
+        }
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def run_main(self):
+        return setup.main(env=self.env, sleep=lambda s: None)
+
+    def test_fresh_install_seeds_everything(self):
+        self.assertEqual(self.run_main(), 0)
+        f = self.fake
+
+        agents = f.items("AIAgents")
+        self.assertEqual(len(agents), 1)
+        self.assertEqual(agents[0]["endpoint"], self.env["AGENT_URL"])
+        self.assertEqual(agents[0]["endpointDetails"]["path"], "api/sendMessage")
+        self.assertTrue(agents[0]["doesSupportStreaming"])
+
+        providers = f.items("Providers")
+        self.assertEqual(len(providers), 1)
+        self.assertEqual((providers[0]["categoryId"], providers[0]["type"]), ("llm", "bedrock"))
+        cred = providers[0]["credentials"][0]
+        self.assertEqual(cred["name"], "default")
+        self.assertEqual({d["key"]: d["value"] for d in cred["dataEx"]},
+                         {"region": "us-west-2", "iamRoleArn": ROLE})
+
+        scopes = f.items("Scopes")
+        self.assertEqual(len(scopes), 1)
+        self.assertEqual((scopes[0]["providerId"], scopes[0]["credentialName"]), (providers[0]["id"], "default"))
+
+        models = f.items("Models")
+        self.assertEqual(sorted(m["modelId"] for m in models), sorted(m["modelId"] for m in MODELS))
+        self.assertTrue(all(m["providerType"] == "bedrock" and m["agentIds"] == [agents[0]["id"]] for m in models))
+
+        mappings = f.items("ModelMappings")
+        self.assertEqual(len(mappings), 1)
+        self.assertEqual(mappings[0]["scope"], "System")
+        self.assertEqual(len(mappings[0]["models"]), 3)
+        self.assertTrue(all(p["llmScopeId"] == scopes[0]["id"] and p["agentId"] == agents[0]["id"]
+                            for p in mappings[0]["models"]))
+        sonnet = next(m for m in models if m["modelId"] == MODELS[0]["modelId"])
+        self.assertEqual(mappings[0]["defaultModelId"], sonnet["id"])
+
+        skills = f.items("skills")
+        personas = f.items("personas")
+        self.assertEqual([s["name"] for s in skills], ["devops"])
+        self.assertEqual([p["name"] for p in personas], ["devops"])
+        self.assertEqual(personas[0]["skillIds"], [skills[0]["id"]])
+
+        workspaces = f.items("Workspaces")
+        self.assertEqual([w["name"] for w in workspaces], ["default"])
+        self.assertEqual(workspaces[0]["personaIds"], [personas[0]["id"]])
+        self.assertEqual(workspaces[0]["agentIds"], [agents[0]["id"]])
+
+    def test_rerun_changes_nothing(self):
+        self.run_main()
+        before = copy.deepcopy(self.fake.data)
+        self.fake.calls.clear()
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.fake.writes(), [])
+        self.assertEqual(self.fake.data, before)
+
+    def test_replaces_seeder_mapping(self):
+        # The backend's LlmModelSeeder: models without a providerType, a System mapping with no LLM scope.
+        agent = self.fake.seed("AIAgents", {"name": "duplo-agent", "endpoint": self.env["AGENT_URL"]})
+        seeded = self.fake.seed("Models", {"modelId": MODELS[0]["modelId"], "agentIds": [agent["id"]]})
+        mapping = self.fake.seed("ModelMappings", {
+            "name": "default models", "scope": "System",
+            "models": [{"modelId": seeded["id"], "agentId": agent["id"]}], "defaultModelId": seeded["id"]})
+        self.assertEqual(self.run_main(), 0)
+        mappings = self.fake.items("ModelMappings")
+        self.assertEqual([m["id"] for m in mappings], [mapping["id"]])
+        scope_id = self.fake.items("Scopes")[0]["id"]
+        ours = {m["id"] for m in self.fake.items("Models") if m.get("providerType") == "bedrock"}
+        self.assertEqual({p["modelId"] for p in mappings[0]["models"]}, ours)
+        self.assertTrue(all(p["llmScopeId"] == scope_id for p in mappings[0]["models"]))
+        self.assertIn(mappings[0]["defaultModelId"], ours)
+
+    def test_keeps_admin_mapping(self):
+        agent = self.fake.seed("AIAgents", {"name": "custom", "endpoint": self.env["AGENT_URL"]})
+        mapping = self.fake.seed("ModelMappings", {
+            "name": "mine", "scope": "System",
+            "models": [{"modelId": "m1", "agentId": agent["id"], "llmScopeId": "s1"}], "defaultModelId": "m1"})
+        before = copy.deepcopy(mapping)
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.fake.items("ModelMappings"), [before])
+        self.assertNotIn(("PUT", PREFIX + "ModelMappings/" + mapping["id"]), self.fake.calls)
+
+    def test_token_rejected_exits_zero(self):
+        self.fake.reject = True
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.fake.writes(), [])
+
+    def test_no_role_skips_llm(self):
+        self.env["BEDROCK_ROLE_ARN"] = ""
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(len(self.fake.items("AIAgents")), 1)
+        self.assertEqual(len(self.fake.items("personas")), 1)
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+        for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
+            self.assertEqual(self.fake.items(coll), [], coll)
+
+
+if __name__ == "__main__":
+    unittest.main()
