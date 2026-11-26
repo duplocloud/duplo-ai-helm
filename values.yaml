@@ -817,12 +817,14 @@ duploAgent:
     mountPath: /data
     subPath: ''
   serviceAccount:
+    # Set create=false with a name to use an existing account. A blank name always creates one.
     create: true
     name: ''
     irsaRoleArn: ''
     annotations: {}
   rbac:
-    create: false
+    # null grants pods/status patch to chart-managed accounts. Set true or false to override.
+    create: null
   podAnnotations: {}
   podSecurityContext: {}
   securityContext:

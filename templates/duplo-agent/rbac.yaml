@@ -1,4 +1,4 @@
-{{- if and .Values.duploAgent.enabled .Values.duploAgent.rbac.create }}
+{{- if include "duplo-ai-helpdesk.duploAgent.rbacCreate" . }}
 {{- /*
 The agent annotates its OWN pod while it holds work (in-flight turns, detached background
 processes, dind containers): controller.kubernetes.io/pod-deletion-cost, so a scale-down
@@ -20,9 +20,7 @@ metadata:
     {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
     app.kubernetes.io/component: duplo-agent
 rules:
-  - apiGroups: [""]
-    resources: ["pods/status"]
-    verbs: ["patch"]
+  {{- include "duplo-ai-helpdesk.duploAgent.podStatusRules" . | nindent 2 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

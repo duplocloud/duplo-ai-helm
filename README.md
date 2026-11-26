@@ -793,6 +793,33 @@ prefix is just `<RELEASE_NAME>-` (for example `deploy/helpdesk-backend` for a re
 > which silently changes every hash derived from it (for example pseudonymized identities). Pin it
 > with `secrets.hashingSalt`.
 
+### Agent pod annotation permissions
+
+The agent's Role grants `patch` on `pods/status` across the release namespace because replica pod names
+change and Kubernetes RBAC has no annotation-level rules. Kubernetes preserves the pod spec on this
+endpoint, and the agent uses it to write its own scheduling annotations. Without the grant, graceful shutdown
+still works and the annotation updates retry. Keep `duploAgent.rbac.create=false` if you use the agent's
+break-glass `CCA_DISABLE_BWRAP=true` setting, which exposes the service account token to tenant commands.
+
+A busy agent can drain for up to `duploAgent.terminationGracePeriodSeconds`. Set the Karpenter NodePool's
+`terminationGracePeriod` to bound disruption delays, and account for the shorter drain window during
+EKS managed node group updates.
+
+The Helm identity needs permission to manage Roles and RoleBindings and grant `patch` on `pods/status`.
+The optional bootstrap hook includes these permissions for a new upgrader. Before an existing direct-mode
+upgrader applies this release, an administrator must enable `rbac.namespaceScopeExtensions.subchartRbac`
+on the upgrader chart and add this namespaced rule to its `rbac.extraRules`, preserving existing entries:
+
+```yaml
+- apiGroups: [""]
+  resources: ["pods/status"]
+  verbs: ["patch"]
+```
+
+Helm's `--reuse-values` can carry forward the old `duploAgent.rbac.create=false` default. Use
+`--reset-then-reuse-values` to pick up the new default, or set `duploAgent.rbac.create=true` explicitly
+after verifying the Helm identity can grant the permission.
+
 ### Upgrader bootstrap hook cleanup
 
 `helm uninstall` leaves hook objects in place. The bootstrap Job goes after `upgrader.bootstrap.ttlSecondsAfterFinished`.
@@ -870,7 +897,8 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `backend.terminationGracePeriodSeconds` / `duploAgent.terminationGracePeriodSeconds` | `1800` / `7200` | Drain grace per component (the agent's matches its 2 h turn limit, `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT`) — consumed only when `gracefulDrain.enabled`. With the flag off, an agent value that is neither the chart default nor `fallbackGracePeriodSeconds` fails the render (see the upgrade note under [Deploy](#deploy)) |
 | `backend.preStopSleepSeconds` / `duploAgent.preStopSleepSeconds` | `30` | preStop endpoint-propagation sleep (only when `gracefulDrain.enabled`) |
 | `backend.podDisruptionBudget.enabled` / `duploAgent.podDisruptionBudget.enabled` | `false` / `true` | PDBs (`maxUnavailable: 1`): a node drain evicts one pod at a time. The agent's is on by default (a no-op at one replica); the backend's is opt-in |
-| `duploAgent.rbac.create` | `false` | Role + RoleBinding (`patch` on `pods/status` in the namespace — RBAC cannot be narrowed to the pod's own annotations, but the status subresource keeps annotations and discards spec changes, so the Role cannot swap another pod's image) so the agent can annotate its own pod with how busy it is (`controller.kubernetes.io/pod-deletion-cost`; `karpenter.sh/do-not-disrupt` while a turn runs): a scale-down removes idle pods first and Karpenter leaves pods mid-turn alone. Without it the agent logs one warning and still drains on SIGTERM. Off by default because Kubernetes lets an installer grant only what it holds itself: if the identity running `helm upgrade` lacks `patch` on `pods/status`, turning this on fails the upgrade and rolls it back. Turn it on where the installer holds that permission. It needs the agent's own service account: the render fails if the binding would go to `default`. The SA token is projected into the agent container only (never the dind sidecar) and the agent hides it from tenant commands; note that the agent's documented break-glass `CCA_DISABLE_BWRAP=true` removes that hiding, so pair it with `rbac.create=false`. A busy pod is held for up to `terminationGracePeriodSeconds` on every removal and keeps `do-not-disrupt` on its node for as long as its work runs: set the Karpenter NodePool `terminationGracePeriod`, and expect EKS managed node group updates (15-minute drain limit) to need a longer window or `force` while agents are mid-turn |
+| `duploAgent.serviceAccount.create` / `duploAgent.serviceAccount.name` | `true` / `""` | A blank name creates a dedicated release-named account. To use an existing account, set `create=false` and supply its name |
+| `duploAgent.rbac.create` | `null` | Grants a chart-managed account `patch` on `pods/status` in the release namespace. The agent annotates its pod with its deletion cost and asks Karpenter to avoid voluntary disruption while a turn is active. For an existing account, provision the permission outside the chart or explicitly set `true` to have Helm bind it. Set `false` to omit the Role and RoleBinding. The chart rejects a binding to the shared `default` account. See [Agent pod annotation permissions](#agent-pod-annotation-permissions) |
 | `backend.topologySpreadConstraints` / `duploAgent.topologySpreadConstraints` | `[]` | Optional pod spread (raw k8s syntax); recommended with gracefulDrain + `replicaCount >= 2` |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
 | `config.googleCloudProject` | `""` | GCP project ID for Vertex AI calls. Required when `config.cloudProvider=GCP` |

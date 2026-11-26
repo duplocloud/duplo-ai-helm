@@ -48,7 +48,7 @@ cannot cover it and it needs namespaceScopeExtensions.subchartRbac. Gates mirror
 {{- if or
   (and $v.installer.enabled $v.installer.rbac.create)
   (and $v.collector.enabled $v.collector.rbac.namespaced.rules)
-  (and $v.duploAgent.enabled $v.duploAgent.rbac.create)
+  (include "duplo-ai-helpdesk.duploAgent.rbacCreate" .)
   (and $v.mongodb.enabled (dig "rbac" "create" false $v.mongodb))
   (and $lf.enabled (or $pg $redis)) }}true{{ end }}
 {{- end }}
@@ -74,7 +74,21 @@ keeps the pin off the `tenantname: ` lines the nodeSelector tests count. rbac.cl
 {{- $v := dict "releaseName" .Release.Name "provenance" "chart-bootstrap" "rbac" (dict "namespaceScopeExtensions" $exts) }}
 {{- with include "duplo-ai-helpdesk.releaseNodeSelector" . | fromYaml }}{{ $_ := set $v "nodeSelector" . }}{{ end }}
 {{- with .Values.tolerations }}{{ $_ := set $v "tolerations" . }}{{ end }}
-{{- mergeOverwrite $v (deepCopy (default (dict) .Values.upgrader.bootstrap.values)) | toJson }}
+{{- $v = mergeOverwrite $v (deepCopy (default (dict) .Values.upgrader.bootstrap.values)) }}
+{{- if include "duplo-ai-helpdesk.duploAgent.rbacCreate" . }}
+{{- /* Kubernetes requires the upgrader to hold the agent permission before it can grant it. */}}
+{{- $rbac := get $v "rbac" | default dict }}
+{{- $namespaceScope := get $rbac "namespaceScopeExtensions" | default dict }}
+{{- if not (hasKey $namespaceScope "subchartRbac") }}
+{{- $_ := set $namespaceScope "subchartRbac" true }}
+{{- end }}
+{{- $_ := set $rbac "namespaceScopeExtensions" $namespaceScope }}
+{{- $extraRules := get $rbac "extraRules" | default list }}
+{{- $agentRules := include "duplo-ai-helpdesk.duploAgent.podStatusRules" . | fromYamlArray }}
+{{- $_ := set $rbac "extraRules" (concat $extraRules $agentRules | uniq) }}
+{{- $_ := set $v "rbac" $rbac }}
+{{- end }}
+{{- toJson $v }}
 {{- end }}
 
 {{/*

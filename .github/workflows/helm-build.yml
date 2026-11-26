@@ -140,7 +140,7 @@ jobs:
           grep -q 'topologySpreadConstraints' /tmp/flag-on.yaml
 
       # gracefulDrain is ON by default (agent drain + PDB), so the plain values.yaml render must carry
-      # the drain shape; a default flip back to off fails here. The busy-note RBAC is opt-in.
+      # the drain shape and grant the chart-managed agent account its busy-note RBAC.
       - name: Helm template (defaults keep the agent drain on)
         run: |
           set -euo pipefail
@@ -163,16 +163,23 @@ jobs:
           # Only the agent PDB is on by default; the backend's stays opt-in.
           test "$(grep -c 'kind: PodDisruptionBudget' /tmp/defaults.yaml)" -eq 1
           grep -q 'app.kubernetes.io/component: duplo-agent' /tmp/defaults.yaml
-          # Busy note: the agent's own pod identity is always there; the Role that lets it write is opt-in.
+          # Busy note: the Deployment, ServiceAccount and RoleBinding must use the same account.
           grep -A3 'name: POD_NAME$' /tmp/defaults.yaml | grep -q 'fieldPath: metadata.name'
           grep -A3 'name: POD_NAMESPACE$' /tmp/defaults.yaml | grep -q 'fieldPath: metadata.namespace'
-          helm template test . -f ./values.yaml \
-            --set secrets.existingSecret="ci-placeholder-secret" \
-            --set backend.persistence.storageClass=standard \
-            --set duploAgent.rbac.create=true \
+          grep -q 'serviceAccountName: test-helpdesk-duplo-agent$' /tmp/defaults.yaml
+          agent_values=(
+            --set secrets.existingSecret="ci-placeholder-secret"
+            --set backend.persistence.storageClass=standard
+          )
+          helm template test . "${agent_values[@]}" \
+            --show-only templates/duplo-agent/serviceaccount.yaml > /tmp/agent-sa.yaml
+          grep -q '^kind: ServiceAccount$' /tmp/agent-sa.yaml
+          grep -q '^  name: test-helpdesk-duplo-agent$' /tmp/agent-sa.yaml
+          helm template test . "${agent_values[@]}" \
             --show-only templates/duplo-agent/rbac.yaml > /tmp/rbac.yaml
           grep -q '^kind: Role$' /tmp/rbac.yaml
           grep -q '^kind: RoleBinding$' /tmp/rbac.yaml
+          grep -A2 '  - kind: ServiceAccount$' /tmp/rbac.yaml | grep -q 'name: test-helpdesk-duplo-agent$'
           # Annotations go through pods/status; patch on pods itself (image swaps) is never granted.
           grep -A2 'resources: \["pods/status"\]' /tmp/rbac.yaml | grep -q 'verbs: \["patch"\]'
           if grep -q 'resources: \["pods"\]' /tmp/rbac.yaml; then echo "Role must not grant patch on pods" >&2; exit 1; fi
@@ -194,21 +201,31 @@ jobs:
             --show-only templates/duplo-agent/deployment.yaml | grep -q 'docker ps -q'; then
             echo "dind preStop must not render with gracefulDrain.enabled=false" >&2; exit 1
           fi
-          # The default render has no RBAC objects. Only "could not find template" proves that: any
-          # other render error (a validateRequired fail, say) must fail this check, not pass it.
-          if helm template test . -f ./values.yaml \
-            --set secrets.existingSecret="ci-placeholder-secret" \
-            --set backend.persistence.storageClass=standard \
-            --show-only templates/duplo-agent/rbac.yaml > /dev/null 2>/tmp/no-rbac.err; then
-            echo "expected no rbac.yaml objects with the default duploAgent.rbac.create=false" >&2; exit 1
+          # A blank name selects the managed account even with the legacy create=false.
+          helm template test . "${agent_values[@]}" --set duploAgent.serviceAccount.create=false \
+            --show-only templates/duplo-agent/serviceaccount.yaml \
+            --show-only templates/duplo-agent/rbac.yaml > /tmp/fallback-sa.yaml
+          grep -q '^kind: ServiceAccount$' /tmp/fallback-sa.yaml
+          grep -A2 '  - kind: ServiceAccount$' /tmp/fallback-sa.yaml | grep -q 'name: test-helpdesk-duplo-agent$'
+          # An existing named account is used as-is unless the caller requests a grant.
+          external_sa=(--set duploAgent.serviceAccount.create=false --set duploAgent.serviceAccount.name=external-agent)
+          helm template test . "${agent_values[@]}" "${external_sa[@]}" > /tmp/external-sa.yaml
+          grep -q 'serviceAccountName: external-agent$' /tmp/external-sa.yaml
+          if grep -Eq '^# Source: helpdesk/templates/duplo-agent/(serviceaccount|rbac).yaml$' /tmp/external-sa.yaml; then
+            echo "expected the external service account and its grants to be managed outside the chart" >&2; exit 1
           fi
-          grep -q 'could not find template' /tmp/no-rbac.err || { cat /tmp/no-rbac.err >&2; exit 1; }
+          helm template test . "${agent_values[@]}" "${external_sa[@]}" --set duploAgent.rbac.create=true \
+            --show-only templates/duplo-agent/rbac.yaml > /tmp/external-rbac.yaml
+          grep -A2 '  - kind: ServiceAccount$' /tmp/external-rbac.yaml | grep -q 'name: external-agent$'
+          helm template test . "${agent_values[@]}" --set duploAgent.rbac.create=false > /tmp/no-agent-rbac.yaml
+          grep -q '^# Source: helpdesk/templates/duplo-agent/serviceaccount.yaml$' /tmp/no-agent-rbac.yaml
+          if grep -q '^# Source: helpdesk/templates/duplo-agent/rbac.yaml$' /tmp/no-agent-rbac.yaml; then
+            echo "expected no agent RBAC with duploAgent.rbac.create=false" >&2; exit 1
+          fi
           # Bound to the shared "default" service account, the Role would reach other pods: refuse it.
-          if helm template test . -f ./values.yaml \
-            --set secrets.existingSecret="ci-placeholder-secret" \
-            --set backend.persistence.storageClass=standard \
+          if helm template test . "${agent_values[@]}" \
             --set duploAgent.rbac.create=true \
-            --set duploAgent.serviceAccount.create=false \
+            --set duploAgent.serviceAccount.name=default \
             > /dev/null 2>/tmp/default-sa.err; then
             echo "expected duploAgent.rbac.create=true with the default service account to fail" >&2; exit 1
           fi

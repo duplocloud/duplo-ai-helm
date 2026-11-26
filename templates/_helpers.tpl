@@ -641,8 +641,8 @@ Fail at render time instead. */}}
 {{- /* The agent's Role grants patch on pods/status across the namespace. Bound to "default", it would
        reach every pod that runs as "default" with its token mounted (frontend, xterm, the Slack and
        Teams backends). */}}
-{{- if and .Values.duploAgent.enabled .Values.duploAgent.rbac.create (eq (include "duplo-ai-helpdesk.duploAgent.serviceAccountName" .) "default") }}
-{{- fail "duploAgent.rbac.create=true would bind patch on pods/status to the \"default\" service account, which other pods in the namespace run as. Set duploAgent.serviceAccount.create=true or a dedicated duploAgent.serviceAccount.name, or set duploAgent.rbac.create=false." }}
+{{- if and (include "duplo-ai-helpdesk.duploAgent.rbacCreate" .) (eq (include "duplo-ai-helpdesk.duploAgent.serviceAccountName" .) "default") }}
+{{- fail "Agent RBAC would bind patch on pods/status to the \"default\" service account. Set duploAgent.serviceAccount.name to a dedicated account or leave it blank to use the chart-generated name." }}
 {{- end }}
 {{- /* A PDB with maxUnavailable 0 blocks ALL voluntary evictions (deadlocking node drains
        against the drain grace period), and nil renders a PDB the API server rejects. */}}
@@ -1224,11 +1224,25 @@ app.kubernetes.io/component: analytics-collector
 ServiceAccount name for the duploAgent
 */}}
 {{- define "duplo-ai-helpdesk.duploAgent.serviceAccountName" -}}
-{{- if .Values.duploAgent.serviceAccount.create }}
 {{- default (printf "%s-duplo-agent" (include "duplo-ai-helpdesk.fullname" .)) .Values.duploAgent.serviceAccount.name }}
-{{- else }}
-{{- default "default" .Values.duploAgent.serviceAccount.name }}
 {{- end }}
+
+{{- define "duplo-ai-helpdesk.duploAgent.serviceAccountCreate" -}}
+{{- if or .Values.duploAgent.serviceAccount.create (not .Values.duploAgent.serviceAccount.name) }}true{{ end }}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.duploAgent.rbacCreate" -}}
+{{- $create := .Values.duploAgent.rbac.create -}}
+{{- if eq $create nil -}}
+{{- $create = include "duplo-ai-helpdesk.duploAgent.serviceAccountCreate" . -}}
+{{- end }}
+{{- if and .Values.duploAgent.enabled $create }}true{{ end }}
+{{- end }}
+
+{{- define "duplo-ai-helpdesk.duploAgent.podStatusRules" -}}
+- apiGroups: [""]
+  resources: ["pods/status"]
+  verbs: ["patch"]
 {{- end }}
 
 {{/*
