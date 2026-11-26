@@ -70,7 +70,14 @@ def make_handler(fake):
             path = self.path.split("?", 1)[0]
             fake.calls.append((method, path))
             if path == "/healthz":
-                return self._send(200, {"status": "ok"})
+                # The real backend answers text/plain "Healthy", not JSON.
+                raw = b"Healthy"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
             if fake.reject or self.headers.get("Authorization") != "Bearer dahp_test":
                 return self._send(401, {"message": "unauthorized"})
             if not path.startswith(PREFIX):

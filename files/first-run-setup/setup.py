@@ -61,7 +61,10 @@ class Api:
             try:
                 with urllib.request.urlopen(req, timeout=30) as resp:
                     raw = resp.read()
-                    return json.loads(raw) if raw else {}
+                    try:
+                        return json.loads(raw) if raw else {}
+                    except ValueError:
+                        return {}  # e.g. /healthz answers text/plain
             except urllib.error.HTTPError as e:
                 raw = e.read()
                 e.close()
