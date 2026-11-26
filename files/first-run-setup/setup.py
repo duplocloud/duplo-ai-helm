@@ -44,22 +44,29 @@ class ApiError(Exception):
 class Api:
     """Minimal client for the backend's admin data API. Retries connection errors and 5xx."""
 
-    def __init__(self, base, token, sleep=time.sleep, attempts=5):
+    def __init__(self, base, token, sleep=time.sleep, attempts=5, clock=time.monotonic, deadline=None):
         self.base = base.rstrip("/")
         self.token = token
         self.sleep = sleep
         self.attempts = attempts
+        self.clock = clock
+        self.deadline = float("inf") if deadline is None else deadline
+
+    def remaining(self):
+        return self.deadline - self.clock()
 
     def _call(self, method, path, body=None):
         url = self.base + (path if path.startswith("/") else DATA + path)
         data = None if body is None else json.dumps(body).encode()
         for attempt in range(1, self.attempts + 1):
+            if self.remaining() <= 0:
+                raise ApiError(0, "run budget exhausted")
             req = urllib.request.Request(url, data=data, method=method)
             req.add_header("Authorization", "Bearer " + self.token)
             if data is not None:
                 req.add_header("Content-Type", "application/json")
             try:
-                with urllib.request.urlopen(req, timeout=30) as resp:
+                with urllib.request.urlopen(req, timeout=max(1, min(30, self.remaining()))) as resp:
                     raw = resp.read()
                     try:
                         return json.loads(raw) if raw else {}
@@ -78,7 +85,10 @@ class Api:
             except (urllib.error.URLError, OSError) as e:
                 if attempt == self.attempts:
                     raise ApiError(0, str(e))
-            self.sleep(min(2 ** attempt, 30))
+            pause = min(2 ** attempt, 30, self.remaining())
+            if pause <= 0:
+                raise ApiError(0, "run budget exhausted")
+            self.sleep(pause)
 
     def list(self, collection):
         data = (self._call("GET", collection) or {}).get("data") or {}
@@ -231,21 +241,24 @@ def ensure_workspace(api, name, persona_id, agent_id):
 
 
 def wait_healthy(api, sleep, timeout=300):
-    deadline = time.monotonic() + timeout
+    deadline = api.clock() + timeout
     while True:
         try:
             api._call("GET", "/healthz")
             return True
         except ApiError:
-            if time.monotonic() > deadline:
+            if api.clock() > deadline or api.remaining() <= 5:
                 return False
             sleep(5)
 
 
-def run(env, sleep):
+def run(env, sleep, clock):
     with open(env["HD_TOKEN_FILE"]) as f:
         token = f.read().strip()
-    api = Api(env["HD_API_BASE"], token, sleep=sleep)
+    # One budget for the whole run, under the Job's activeDeadlineSeconds: a Job killed at its deadline fails the
+    # post-install hook, and with it the Helm release.
+    budget = float(env.get("RUN_BUDGET_SECONDS") or 540)
+    api = Api(env["HD_API_BASE"], token, sleep=sleep, clock=clock, deadline=clock() + budget)
     log("First-run setup against %s" % env["HD_API_BASE"])
     if not wait_healthy(api, sleep):
         log("backend never became healthy; nothing seeded")
@@ -286,10 +299,10 @@ def run(env, sleep):
     log("First-run setup finished%s" % (" with failures: " + ", ".join(failures) if failures else ""))
 
 
-def main(env=None, sleep=time.sleep):
+def main(env=None, sleep=time.sleep, clock=time.monotonic):
     env = os.environ if env is None else env
     try:
-        run(env, sleep)
+        run(env, sleep, clock)
     except Exception as e:  # noqa: BLE001 - never fail the Helm release
         log("First-run setup stopped: %s" % e)
     return 0

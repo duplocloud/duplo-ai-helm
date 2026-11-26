@@ -223,7 +223,10 @@ first. An explicit `secrets.authProvisioningToken` wins over a generated one.
 When it runs:
 
 - Only on a fresh `helm install`. An upgrade never generates a token and never runs the Job, so existing installs are
-  left alone.
+  left alone. The first upgrade after install also drops the token from the chart-managed Secret and the backend's
+  environment, so it cannot come back as a new Administrator token later.
+- The Job keeps to a time budget under its `activeDeadlineSeconds` (deadline minus 60 s), so a slow backend ends the
+  setup early instead of failing the release.
 - Under `helm template` / Argo CD the chart cannot see the cluster, so it generates no token and the Job does not
   render. Set `secrets.authProvisioningToken` to run it there. Argo runs `post-install` hooks on every sync; that is
   safe because the Job never changes a record that already exists, and after 24 hours the token is rejected and the

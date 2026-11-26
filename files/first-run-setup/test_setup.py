@@ -31,6 +31,7 @@ class FakeBackend:
         self.data = {}
         self.calls = []  # (method, path)
         self.reject = False
+        self.fail_5xx = False
 
     def coll(self, name):
         return self.data.setdefault(name.lower(), {})
@@ -78,6 +79,8 @@ def make_handler(fake):
                 self.end_headers()
                 self.wfile.write(raw)
                 return
+            if fake.fail_5xx:
+                return self._send(503, {"message": "degraded"})
             if fake.reject or self.headers.get("Authorization") != "Bearer dahp_test":
                 return self._send(401, {"message": "unauthorized"})
             if not path.startswith(PREFIX):
@@ -246,6 +249,18 @@ class SetupTest(unittest.TestCase):
         self.fake.reject = True
         self.assertEqual(self.run_main(), 0)
         self.assertEqual(self.fake.writes(), [])
+
+    def test_stops_within_budget(self):
+        # A backend that is up but answers 5xx must not run the Job past its deadline (that fails the Helm hook).
+        self.fake.fail_5xx = True
+        self.env["RUN_BUDGET_SECONDS"] = "20"
+        clock = {"now": 0.0}
+
+        def fake_sleep(seconds):
+            clock["now"] += seconds
+
+        self.assertEqual(setup.main(env=self.env, sleep=fake_sleep, clock=lambda: clock["now"]), 0)
+        self.assertLessEqual(clock["now"], 20)
 
     def test_no_role_skips_llm(self):
         self.env["BEDROCK_ROLE_ARN"] = ""

@@ -3069,6 +3069,12 @@ else
   fail "Job mounts the token from the managed Secret"
 fi
 
+if grep -A1 'name: RUN_BUDGET_SECONDS' "$RENDER_DIR/frs-job.yaml" | grep -Fq 'value: "540"'; then
+  pass "the script's run budget is the Job deadline (600) minus 60s"
+else
+  fail "the script's run budget is the Job deadline (600) minus 60s" "$(grep -A1 'name: RUN_BUDGET_SECONDS' "$RENDER_DIR/frs-job.yaml")"
+fi
+
 render frs-us "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=us-west-2
 assert_has "us-* regions use the us. prefix" frs-us 'us.anthropic.claude-sonnet-5-5'
 render frs-ap "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=ap-southeast-2

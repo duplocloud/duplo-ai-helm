@@ -65,8 +65,10 @@ same key. The `dahp_` prefix is required: the backend only treats bearers starti
 
 *Builder's call — fresh installs only.* The token is generated only on a fresh install (`.Release.IsInstall` and no
 key in the managed Secret yet). An upgrade of an existing install never gains a token, so it never gains a new
-24 h Administrator token and is never seeded (matches the non-goal). Once generated the value is kept, so backend
-restarts do not mint new tokens (the backend skips a hash it already stored) and the 24 h window does close.
+24 h Administrator token and is never seeded (matches the non-goal). Within the install the value is kept, so backend
+restarts do not mint new tokens (the backend skips a hash it already stored) and the 24 h window does close. The
+first upgrade drops the token from the Secret and the backend env (final review I1: a hard-deleted token record would
+otherwise come back as a fresh 24 h token on the next restart).
 
 *Builder's call — Argo CD and other `helm template` renderers.* `lookup` returns nothing there, so a generated value
 would change on every sync, restart the backend and reopen the window each time. So when the chart cannot see the
