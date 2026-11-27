@@ -24,7 +24,7 @@ permissions:
 
 env:
   REPO: quay.io/duplocloud/docker
-  TAG: 29.9.3-dind-p1
+  TAG: 29.9.3-dind-p2
   GRYPE: anchore/grype:v0.121.3@sha256:13113eeceab017260370cf540e1d25442c59665fd07d1b09b66d63bb0c282887
   TRIVY: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
 
