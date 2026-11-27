@@ -242,8 +242,10 @@ When it runs:
   Job exits. Unset `secrets.authProvisioningToken` after the first successful sync: while it stays set the backend
   keeps it in its environment, and a deleted token record would come back as a new 24-hour Administrator token on
   the next restart.
-- The Job never fails the release. Read its log for what it created or skipped:
-  `kubectl logs -n <namespace> job/<release>-first-run-setup`.
+- The setup script exits 0 on every outcome it reaches, so a failed or partial seed does not fail the release. Read
+  the Job's log for what it created or skipped: `kubectl logs -n <namespace> job/<release>-first-run-setup`. A pod
+  that never starts within `activeDeadlineSeconds` (an image pull or scheduling stall) still fails the Job, and with it
+  the post-install hook and the release.
 
 ## Argo CD and other GitOps tools
 

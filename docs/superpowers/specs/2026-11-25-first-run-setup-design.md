@@ -29,7 +29,7 @@ This first pass covers **AWS only**, to prove the approach. Azure and GCP follow
   scopes later. (Whether the UI then lets them edit that workspace is an open item, see below.)
 - Setting up existing installs on upgrade.
 - Bedrock's first-time Anthropic use-case form (`bedrock put-use-case-for-model-access`). It is needed once per AWS
-  account on a brand-new account. Tracked separately; test21 has it already.
+  account on a brand-new account. Tracked separately; the test account has it already.
 
 ## Anti-goals
 
@@ -105,7 +105,7 @@ under Terraform's 900 s `helm_release` timeout. Steps, each "find by name, else 
 5. **Skill + persona:** `devops`, same as DevKit `register-persona.sh`.
 6. **Workspace** `default` with the persona, no scopes; attach the agent.
 7. ~~**UI access:** permission set + group~~ Dropped at implementation: the backend refuses permission sets for
-   Administrators, and the admin sees the workspace without one (verified in test21). Non-admin users still need access
+   Administrators, and the admin sees the workspace without one (verified in the test account). Non-admin users still need access
    granted.
 
 Model ids: Bedrock cross-region profiles by region family (`us.` for `us-*`, `eu.` for `eu-*`, `apac.` for `ap-*`).
@@ -130,9 +130,9 @@ Model ids: Bedrock cross-region profiles by region family (`us.` for `us-*`, `eu
 
 ## Testing (end to end, by the builder)
 
-In test21 (805863115079), us-west-2, deployment `ab-bootstrap`, portal `ab-bootstrap.test21-apps.duplocloud.net`,
-xterm `ab-bootstrap-xterm.test21-apps.duplocloud.net`, state in `duplo-helpdesk-tfstate-805863115079`, admin role,
-license from the user (bound to that host; passed by env only).
+In a DuploCloud test AWS account, us-west-2, deployment `<deployment>`, portal `<deployment>.<apps-zone>`, xterm
+`<deployment>-xterm.<apps-zone>`, state in `duplo-helpdesk-tfstate-<account-id>`, admin role, license from the user
+(bound to that host; passed by env only).
 
 1. Chart: `helm lint` and `scripts/test-templates.sh`; push the branch so the dev chart
    `0.2.25-DUPLOAI-5822-first-run-setup` publishes.

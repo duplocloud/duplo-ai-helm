@@ -204,21 +204,20 @@ provider.
   `tflint` per `.tflint.hcl` — expect PASS.
 - [ ] **Step 5:** Commit `feat: Bedrock LLM role for first-run setup (DUPLOAI-5822)`.
 
-### Task 5: End-to-end test in test21
+### Task 5: End-to-end test in a test AWS account
 
-- [ ] **Step 1: Deploy.** test21 admin role, us-west-2. tfvars in the scratchpad (no secrets): deployment
-  `ab-bootstrap`, host `ab-bootstrap.test21-apps.duplocloud.net`, xterm host
-  `ab-bootstrap-xterm.test21-apps.duplocloud.net`, `account_id` 805863115079, state bucket
-  `duplo-helpdesk-tfstate-805863115079` keys `deployments/ab-bootstrap/{platform,app}.tfstate`, dns `route53` zone
-  `test21-apps.duplocloud.net`, helpdesk `login_method local`, `local_admin_email` the license email,
+- [ ] **Step 1: Deploy.** Test account admin role, us-west-2. tfvars in the scratchpad (no secrets): deployment
+  `<deployment>`, host `<deployment>.<apps-zone>`, xterm host `<deployment>-xterm.<apps-zone>`, `account_id`
+  `<account-id>`, state bucket `duplo-helpdesk-tfstate-<account-id>` keys `deployments/<deployment>/{platform,app}.tfstate`,
+  dns `route53` zone `<apps-zone>`, helpdesk `login_method local`, `local_admin_email` the license email,
   `chart_version 0.2.25-DUPLOAI-5822-first-run-setup`. Secrets (license, generated admin password) via
   `TF_VAR_secrets` in the same process only. Apply `platform`, then `app`.
 - [ ] **Step 2: Job.** `kubectl logs job/<fullname>-first-run-setup` shows every step created, no `FAILED`.
 - [ ] **Step 3: UI.** Log in at the portal as the admin (password read from the cluster Secret at use time); the
   `default` workspace is listed; Add Ticket shows the LLM list with sonnet 5.5 default; create a ticket asking the
   agent a simple question; the agent replies.
-- [ ] **Step 4: Path proof.** Backend log has `Built llm_provider block type=bedrock authMode=iamRole`; CloudTrail in
-  test21 shows `AssumeRole` of `ab-bootstrap-helpdesk-llm-bedrock-role` by the backend role.
+- [ ] **Step 4: Path proof.** Backend log has `Built llm_provider block type=bedrock authMode=iamRole`; CloudTrail
+  shows `AssumeRole` of `<cluster>-helpdesk-llm-bedrock-role` by the backend role.
 - [ ] **Step 5: Idempotency.** Re-create the Job from its manifest; log shows only "exists" lines.
 - [ ] **Step 6:** If the admin did not see the workspace in Step 3, add the permission-set step to `setup.py`
   (with a test) and repeat. Record findings (including whether the UI lets you edit a scope-less workspace) on the

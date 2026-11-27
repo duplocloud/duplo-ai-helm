@@ -4,7 +4,8 @@
 # First-run setup (DUPLOAI-5822): seeds a fresh install through the backend's admin API with the provisioning token,
 # so the admin can create a ticket on first login. A post-install hook only, so an upgrade never runs it. Under Argo CD
 # it becomes PostSync and runs on every sync, which is why the script never changes a record that exists. The script
-# exits 0 on every outcome, so a failed seed never fails the release: read the Job's log.
+# exits 0 on every outcome it reaches, so a failed seed does not fail the release: read the Job's log. A pod that never
+# starts within activeDeadlineSeconds still fails the Job, and with it the hook and the release.
 apiVersion: batch/v1
 kind: Job
 metadata:

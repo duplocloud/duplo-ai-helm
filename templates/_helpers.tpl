@@ -1602,7 +1602,8 @@ Everything else uses provisioningTokenPresent.
 {{/*
 firstRunSetup.llm.models as the MODELS_JSON the setup script reads: [{"modelId","displayName"}], each base id given the
 Bedrock cross-region inference-profile prefix of the region's family (us-* -> us., eu-* -> eu., ap-* -> apac., else
-global.). An id that already carries a prefix is kept as is.
+global.). Only `anthropic.` ids are prefixed, so an id that already carries a prefix is kept as is, and other providers'
+ids (e.g. amazon.nova-pro-v1:0) reach Bedrock bare: give those their inference-profile prefix in the value yourself.
 */}}
 {{- define "duplo-ai-helpdesk.firstRunSetup.models" -}}
 {{- $region := include "duplo-ai-helpdesk.firstRunSetup.region" . -}}
