@@ -404,6 +404,15 @@ The PVC's storage class and size must match what's already bound, since both are
 - Azure Files CSI Driver enabled (built-in on AKS >= 1.21)
 - Azure Blob Storage container for object storage
 - Azure Workload Identity or Pod Identity configured
+- Linux nodes on Azure Linux 3 (`--os-sku AzureLinux`), not Ubuntu. Ubuntu 24.04 nodes set
+  `kernel.apparmor_restrict_unprivileged_userns=1`, which denies the agent's bwrap sandbox its user namespace,
+  and every shell command a ticket runs fails with `bwrap: setting up uid map: Permission denied`. No pod
+  setting lifts it, `privileged: true` included.
+- `duploAgent.securityContext.appArmorProfile.type: Unconfined` (in the values below). AKS nodes run AppArmor,
+  Azure Linux included, and containerd's default profile denies the sandbox's mounts
+  (`bwrap: Failed to make / slave: Permission denied`). Helm merges the key into the chart's
+  `securityContext`, so the capabilities and seccomp profile stay. EKS nodes don't run AppArmor, so the chart
+  leaves it unset.
 
 ```yaml
 config:
@@ -442,6 +451,11 @@ backend:
   serviceAccount:
     annotations:
       azure.workload.identity/client-id: <MANAGED_IDENTITY_CLIENT_ID>
+
+duploAgent:
+  securityContext:
+    appArmorProfile:
+      type: Unconfined   # AKS AppArmor denies the bwrap sandbox's mounts; see the prerequisites
 
 mongodb:
   auth:
@@ -1147,6 +1161,12 @@ Requirements and caveats:
   and every sandboxed Bash command then fails before it runs with `bwrap: pivot_root: Operation
   not permitted`, which reads as a broken allowlist rather than a seccomp denial. `SYS_ADMIN` and
   `NET_ADMIN` are still required, and are already in `duploAgent.securityContext`.
+- **AppArmor and user namespaces on AKS.** The chart leaves AppArmor alone, which is right on EKS, whose
+  nodes don't run it. AKS nodes do, and containerd's default profile denies the sandbox's mounts
+  (`bwrap: Failed to make / slave: Permission denied`), so AKS installs set
+  `duploAgent.securityContext.appArmorProfile.type: Unconfined`. Separately, Ubuntu 24.04 nodes deny unprivileged
+  user namespaces through `kernel.apparmor_restrict_unprivileged_userns=1` (`bwrap: setting up uid map:
+  Permission denied`), which no pod setting lifts; run AKS on Azure Linux 3. See [Azure (AKS)](#azure-aks).
 - **Why that mattered, not just tidiness.** `hostUsers: false` put the whole pod in a user
   namespace, and a user namespace idmaps every volume mount. NFS and EFS have no idmap support, so
   the `/data` volume could not be mounted: both `duplo-agent` and `dind` failed at container create
