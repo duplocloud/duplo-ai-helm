@@ -101,11 +101,12 @@ under Terraform's 900 s `helm_release` timeout. Steps, each "find by name, else 
 4. **Models + System mapping:** register each model id (provider type `bedrock`). (a) If no System mapping exists,
    create one with pairs `{modelId, agentId, llmScopeId}` and the first model as default. (b) If one exists whose
    pairs have no `llmScopeId` (the backend's `LlmModelSeeder` can create "Default Models" if the backend restarts
-   after step 2), set our scope on those pairs. Otherwise leave it.
+   after step 2), replace its pairs with ours (as implemented). Otherwise leave it.
 5. **Skill + persona:** `devops`, same as DevKit `register-persona.sh`.
 6. **Workspace** `default` with the persona, no scopes; attach the agent.
-7. **UI access:** permission set + group for the first `authSuperUsers` email, as `run.sh` does (the UI's workspace
-   list is permission-set based, no SuperUser bypass).
+7. ~~**UI access:** permission set + group~~ Dropped at implementation: the backend refuses permission sets for
+   Administrators, and the admin sees the workspace without one (verified in test21). Non-admin users still need access
+   granted.
 
 Model ids: Bedrock cross-region profiles by region family (`us.` for `us-*`, `eu.` for `eu-*`, `apac.` for `ap-*`).
 

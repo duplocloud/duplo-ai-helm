@@ -1581,7 +1581,7 @@ Everything else uses provisioningTokenPresent.
 
 {{/* "true" when a fresh provisioning token may be generated: a fresh install that can see the cluster. */}}
 {{- define "duplo-ai-helpdesk.provisioningTokenFreshAllowed" -}}
-{{- if and .Release.IsInstall (lookup "v1" "Namespace" "" "kube-system") }}true{{ end -}}
+{{- if and .Values.firstRunSetup.enabled .Release.IsInstall (lookup "v1" "Namespace" "" "kube-system") }}true{{ end -}}
 {{- end }}
 
 {{/* "true" when the chart-managed Secret carries a provisioning token in this render. Mirrors provisioningToken without minting one. */}}

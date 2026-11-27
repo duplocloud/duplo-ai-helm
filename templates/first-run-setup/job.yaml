@@ -82,9 +82,10 @@ spec:
               value: {{ include "duplo-ai-helpdesk.firstRunSetup.region" . | quote }}
             - name: MODELS_JSON
               value: {{ include "duplo-ai-helpdesk.firstRunSetup.models" . | quote }}
-            {{- /* The script's own budget, under the Job deadline: a Job killed at its deadline fails the hook and the release. */}}
+            {{- /* The script's own budget, under the Job deadline: a Job killed at its deadline fails the hook and the release.
+                   The deadline counts from Job start, so the margin also covers scheduling and the image pull. */}}
             - name: RUN_BUDGET_SECONDS
-              value: {{ max 60 (sub (int ($f.activeDeadlineSeconds | default 600)) 60) | toString | quote }}
+              value: {{ max 30 (sub (int ($f.activeDeadlineSeconds | default 600)) 120) | toString | quote }}
             - name: SKILL_MD_FILE
               value: /setup/devops-skill.md
             - name: HOME

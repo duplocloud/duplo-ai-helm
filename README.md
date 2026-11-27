@@ -214,23 +214,33 @@ away. A `post-install` hook Job (`<release>-first-run-setup`) calls the backend'
 | `firstRunSetup.llm.bedrock.region` | `''` | Bedrock region; empty uses `config.infraRegion`. |
 | `firstRunSetup.llm.models` | see `values.yaml` | Base model ids and display names, default first. |
 | `firstRunSetup.workspaceName` | `default` | Name of the starter workspace. |
+| `firstRunSetup.activeDeadlineSeconds` | `600` | Job deadline; the script stops 120 s before it. Keep it under Helm's `--timeout`. |
+| `firstRunSetup.ttlSecondsAfterFinished` | `86400` | How long the finished Job (and its log) is kept. |
+| `firstRunSetup.resources`, `.nodeSelector`, `.tolerations` | see `values.yaml` | Scheduling for the Job's pod. |
+| `secrets.authProvisioningToken` | `''` | Explicit provisioning token (must start with `dahp_`). Needed to run setup under `helm template` / Argo CD. |
 
 How it authenticates: the chart generates a provisioning token (`dahp_…`) and keeps it in the chart-managed Secret.
 The backend stores it at startup as an Administrator API token for the first `config.authSuperUsers` email, valid
-for 24 hours. That user must exist, so set `Authentication__LocalAdminPassword` (local login) or have them sign in
-first. An explicit `secrets.authProvisioningToken` wins over a generated one.
+for 24 hours. That user must already exist when the Job runs, which today means local login: the first
+`config.authSuperUsers` email must be the local admin, with `Authentication__LocalAdminPassword` set. SSO-only
+installs are not seeded (the Job logs "setup window closed"). An explicit `secrets.authProvisioningToken` wins over a
+generated one. With `firstRunSetup.enabled=false` no token is generated.
 
 When it runs:
 
 - Only on a fresh `helm install`. An upgrade never generates a token and never runs the Job, so existing installs are
   left alone. The first upgrade after install also drops the token from the chart-managed Secret and the backend's
   environment, so it cannot come back as a new Administrator token later.
-- The Job keeps to a time budget under its `activeDeadlineSeconds` (deadline minus 60 s), so a slow backend ends the
-  setup early instead of failing the release.
+- The Job keeps to a time budget under its `activeDeadlineSeconds` (deadline minus 120 s, which also covers
+  scheduling and the image pull), so a slow backend ends the setup early instead of failing the release. Helm waits
+  for the hook only up to `--timeout` (default 5m), so install with a `--timeout` above `activeDeadlineSeconds`
+  (Terraform's `helm_release` uses 900 s), or lower `activeDeadlineSeconds`.
 - Under `helm template` / Argo CD the chart cannot see the cluster, so it generates no token and the Job does not
   render. Set `secrets.authProvisioningToken` to run it there. Argo runs `post-install` hooks on every sync; that is
   safe because the Job never changes a record that already exists, and after 24 hours the token is rejected and the
-  Job exits.
+  Job exits. Unset `secrets.authProvisioningToken` after the first successful sync: while it stays set the backend
+  keeps it in its environment, and a deleted token record would come back as a new 24-hour Administrator token on
+  the next restart.
 - The Job never fails the release. Read its log for what it created or skipped:
   `kubectl logs -n <namespace> job/<release>-first-run-setup`.
 
@@ -838,6 +848,8 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `secrets.jwtSharedSecret` | `""` | JWT signing secret. Auto-generated and persisted across upgrades if left empty (not applicable with `secrets.existingSecret`) |
 | `secrets.duploCloudPairingAudience` | `""` | Pairing audience shared by the backend (`DuploCloud__PairingAudience`) and the collector. Auto-generated once as `duplo-helpdesk-pairing:<namespace>:<32 random chars>` and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. An existing value is reused from `<fullname>-secrets` or from a `DuploCloud__PairingAudience` key already in `secrets.existingSecret` (checked first). Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new random value on every render, which restarts the backend and collector each time: set this value to pin it |
 | `secrets.hashingSalt` | `""` | General-purpose, deployment-scoped salt (HMAC key) the backend uses to hash data so it can be correlated without being readable (`Hashing__Salt`). Its first use is pseudonymizing user emails in the audit analytics stream. Auto-generated once as 48 random alphanumeric characters and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. Only the backend reads it. Losing or changing it changes every hash derived from it, so identities hashed before and after no longer match. Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new salt on every render and restart the backend each time: set this value to pin it |
+| `secrets.authProvisioningToken` | `""` | Deploy-time Administrator API token (`dahp_…`, valid 24 h) used only by [first-run setup](#first-run-setup). Generated on a fresh install when `firstRunSetup.enabled`, and dropped on the first upgrade. Set it only to run setup under `helm template` / Argo CD, and unset it after the first sync |
+| `firstRunSetup.*` | see [First-run setup](#first-run-setup) | Seeds the agent, Bedrock LLM provider, models, persona and a starter workspace on a fresh install |
 | `mongodb.enabled` | `false` | Bitnami sub-chart, opt-in. Mutually exclusive with `mongodb.selfHosted.enabled` |
 | `mongodb.image.tag` | `8.0.34-debian-12-p1` | Bitnami server image (`quay.io/duplocloud/mongodb`), linux/amd64 only |
 | `mongodb.updateStrategy` | `RollingUpdate`, `maxUnavailable: 1` | One pod holds the ReadWriteOnce volume, so the old pod stops before the new one starts. No `maxSurge`, since `mongodb.useStatefulSet` renders this onto a StatefulSet, which refuses that field |

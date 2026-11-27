@@ -230,11 +230,10 @@ def ensure_persona(api, skill_md):
 def ensure_workspace(api, name, persona_id, agent_id):
     ws = _by_name(api.list("Workspaces"), name)
     if ws:
-        _found("workspace", name, ws["id"])
-    else:
-        ws = api.create("Workspaces", {"name": name, "personaIds": [persona_id] if persona_id else []})
-        _made("workspace", name, ws["id"])
-    if agent_id and agent_id not in (ws.get("agentIds") or []):
+        return _found("workspace", name, ws["id"])
+    ws = api.create("Workspaces", {"name": name, "personaIds": [persona_id] if persona_id else []})
+    _made("workspace", name, ws["id"])
+    if agent_id:
         api.post("Workspaces/%s/agents/%s" % (ws["id"], agent_id))
         log("  attached the agent to workspace %r" % name)
     return ws["id"]
@@ -257,7 +256,7 @@ def run(env, sleep, clock):
         token = f.read().strip()
     # One budget for the whole run, under the Job's activeDeadlineSeconds: a Job killed at its deadline fails the
     # post-install hook, and with it the Helm release.
-    budget = float(env.get("RUN_BUDGET_SECONDS") or 540)
+    budget = float(env.get("RUN_BUDGET_SECONDS") or 480)
     api = Api(env["HD_API_BASE"], token, sleep=sleep, clock=clock, deadline=clock() + budget)
     log("First-run setup against %s" % env["HD_API_BASE"])
     if not wait_healthy(api, sleep):

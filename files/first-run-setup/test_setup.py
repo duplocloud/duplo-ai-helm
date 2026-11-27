@@ -245,6 +245,13 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.fake.items("ModelMappings"), [before])
         self.assertNotIn(("PUT", PREFIX + "ModelMappings/" + mapping["id"]), self.fake.calls)
 
+    def test_keeps_existing_workspace(self):
+        # An admin's own workspace of the same name, without the agent: left as it is.
+        ws = self.fake.seed("Workspaces", {"name": "default", "personaIds": [], "agentIds": []})
+        before = copy.deepcopy(ws)
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.fake.items("Workspaces"), [before])
+
     def test_token_rejected_exits_zero(self):
         self.fake.reject = True
         self.assertEqual(self.run_main(), 0)
