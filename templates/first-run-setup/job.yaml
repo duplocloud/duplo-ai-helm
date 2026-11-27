@@ -85,7 +85,7 @@ spec:
             {{- /* The script's own budget, under the Job deadline: a Job killed at its deadline fails the hook and the release.
                    The deadline counts from Job start, so the margin also covers scheduling and the image pull. */}}
             - name: RUN_BUDGET_SECONDS
-              value: {{ max 30 (sub (int ($f.activeDeadlineSeconds | default 600)) 120) | toString | quote }}
+              value: {{ max 30 (sub (int ($f.activeDeadlineSeconds | default 270)) 120) | toString | quote }}
             - name: SKILL_MD_FILE
               value: /setup/devops-skill.md
             - name: HOME

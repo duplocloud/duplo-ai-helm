@@ -1202,7 +1202,9 @@ firstRunSetup:
       displayName: Claude Opus 5.5
     - id: anthropic.claude-haiku-4-5-20251001-v1:0
       displayName: Claude Haiku 4.5
-  activeDeadlineSeconds: 600
+  # -- Job deadline; the script stops 120 s before it. 270 keeps the hook under Helm's default 5m --timeout. Raise it
+  # (and --timeout) when the backend needs longer to come up; Terraform's helm_release (900 s) sets 840.
+  activeDeadlineSeconds: 270
   ttlSecondsAfterFinished: 86400
   resources:
     requests:

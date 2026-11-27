@@ -214,7 +214,7 @@ away. A `post-install` hook Job (`<release>-first-run-setup`) calls the backend'
 | `firstRunSetup.llm.bedrock.region` | `''` | Bedrock region; empty uses `config.infraRegion`. |
 | `firstRunSetup.llm.models` | see `values.yaml` | Base model ids and display names, default first. |
 | `firstRunSetup.workspaceName` | `default` | Name of the starter workspace. |
-| `firstRunSetup.activeDeadlineSeconds` | `600` | Job deadline; the script stops 120 s before it. Keep it under Helm's `--timeout`. |
+| `firstRunSetup.activeDeadlineSeconds` | `270` | Job deadline; the script stops 120 s before it. Keep it under Helm's `--timeout` (default 5m). |
 | `firstRunSetup.ttlSecondsAfterFinished` | `86400` | How long the finished Job (and its log) is kept. |
 | `firstRunSetup.resources`, `.nodeSelector`, `.tolerations` | see `values.yaml` | Scheduling for the Job's pod. |
 | `secrets.authProvisioningToken` | `''` | Explicit provisioning token (must start with `dahp_`). Needed to run setup under `helm template` / Argo CD. |
@@ -233,8 +233,9 @@ When it runs:
   environment, so it cannot come back as a new Administrator token later.
 - The Job keeps to a time budget under its `activeDeadlineSeconds` (deadline minus 120 s, which also covers
   scheduling and the image pull), so a slow backend ends the setup early instead of failing the release. Helm waits
-  for the hook only up to `--timeout` (default 5m), so install with a `--timeout` above `activeDeadlineSeconds`
-  (Terraform's `helm_release` uses 900 s), or lower `activeDeadlineSeconds`.
+  for the hook only up to `--timeout` (default 5m), so the default deadline is 270 s, which leaves the script 150 s.
+  If the backend takes longer than that to come up, raise `activeDeadlineSeconds` and install with a `--timeout`
+  above it (Terraform's `helm_release` waits 900 s and sets 840).
 - Under `helm template` / Argo CD the chart cannot see the cluster, so it generates no token and the Job does not
   render. Set `secrets.authProvisioningToken` to run it there. Argo runs `post-install` hooks on every sync; that is
   safe because the Job never changes a record that already exists, and after 24 hours the token is rejected and the

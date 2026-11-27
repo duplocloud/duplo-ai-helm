@@ -256,7 +256,7 @@ def run(env, sleep, clock):
         token = f.read().strip()
     # One budget for the whole run, under the Job's activeDeadlineSeconds: a Job killed at its deadline fails the
     # post-install hook, and with it the Helm release.
-    budget = float(env.get("RUN_BUDGET_SECONDS") or 480)
+    budget = float(env.get("RUN_BUDGET_SECONDS") or 150)
     api = Api(env["HD_API_BASE"], token, sleep=sleep, clock=clock, deadline=clock() + budget)
     log("First-run setup against %s" % env["HD_API_BASE"])
     if not wait_healthy(api, sleep):
