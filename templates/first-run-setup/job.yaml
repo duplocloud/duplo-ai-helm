@@ -107,6 +107,13 @@ spec:
               value: {{ $az.accountId | default "" | quote }}
             - name: AZURE_FOUNDRY_DEPLOY
               value: {{ $az.deployments | default list | toJson | quote }}
+            {{- $org := $az.organization | default dict }}
+            - name: AZURE_FOUNDRY_ORG_NAME
+              value: {{ $org.name | default "" | quote }}
+            - name: AZURE_FOUNDRY_ORG_INDUSTRY
+              value: {{ $org.industry | default "" | quote }}
+            - name: AZURE_FOUNDRY_ORG_COUNTRY
+              value: {{ $org.country | default "" | quote }}
             {{- else if eq $provider "gcpvertex" }}
             - name: GCP_PROJECT_ID
               value: {{ $gcp.projectId | default "" | quote }}
