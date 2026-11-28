@@ -39,6 +39,7 @@ class FakeBackend:
         self.az_deployments = {}
         self.az_refuse = set()
         self.az_tokens = []  # client assertions the token endpoint received
+        self.az_quota = {}  # deployment name -> quota units available (absent = unlimited)
         self.az_fic_pending = 0  # token exchanges that fail first (federated credential still propagating)
         self.az_forbidden = 0  # Azure calls that answer 403 AuthorizationFailed first (role assignment propagating)
         # GCP: Vertex models that answer 404 (not enabled in Model Garden), and the rawPredict bodies received.
@@ -122,6 +123,13 @@ def make_handler(fake):
                                                           "ModelProviderData is required for Anthropic model deployments "
                                                           "but was not provided. Please provide all required fields: "
                                                           "industry, organizationName, and countryCode."}})
+                    avail = fake.az_quota.get(name)
+                    if avail is not None and body["sku"]["capacity"] > avail:
+                        return self._send(400, {"error": {"code": "InsufficientQuota", "message":
+                                                          "Not enough quota is available to create this deployment. The "
+                                                          "deployment requires %d quota units, but only %d quota units are "
+                                                          "available in Tokens Per Minute (thousands) - claude." % (
+                                                              body["sku"]["capacity"], avail)}})
                     d = {"name": name, "sku": body["sku"], "properties": dict(body["properties"],
                                                                              provisioningState="Succeeded")}
                     fake.az_deployments[name] = d
@@ -468,6 +476,17 @@ class SetupTest(unittest.TestCase):
         self.assertIn("Azure deploys Claude only with the organization that will use it", out)
         self.assertIn("helpdesk.values.foundry.organization", out)
         self.assertNotIn("not available to this Azure subscription", out)
+
+    def test_azure_fits_capacity_to_quota(self):
+        # A subscription with less Claude quota than the default capacity still gets a working deployment.
+        self.use_azure_deploy()
+        self.env["AZURE_FOUNDRY_DEPLOY"] = json.dumps([{"name": "claude-sonnet-4-6", "model": "claude-sonnet-4-6",
+                                                        "version": "1", "capacity": 80}])
+        self.env["MODELS_JSON"] = json.dumps([{"modelId": "claude-sonnet-4-6", "displayName": "claude-sonnet-4-6"}])
+        self.fake.az_quota = {"claude-sonnet-4-6": 30}
+        self.run_logged()
+        self.assertEqual(self.fake.az_deployments["claude-sonnet-4-6"]["sku"]["capacity"], 30)
+        self.assertEqual([m["modelId"] for m in self.fake.items("Models")], ["claude-sonnet-4-6"])
 
     def test_azure_partial_deployments(self):
         self.use_azure_deploy()
