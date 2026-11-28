@@ -3161,6 +3161,57 @@ render frs-script templates/first-run-setup/configmap.yaml "${FRS_ARGS[@]}"
 assert_has "ConfigMap carries the setup script" frs-script 'def ensure_agent(api, url):'
 assert_lacks "ConfigMap does not ship the tests" frs-script 'class FakeBackend'
 
+
+echo "first-run setup: providers (DUPLOAI-5822 Azure/GCP)"
+
+AZ_ARGS=(
+  --set secrets.authProvisioningToken=dahp_x
+  --set firstRunSetup.llm.azureFoundry.baseUrl=https://acme.services.ai.azure.com/anthropic
+  --set firstRunSetup.llm.azureFoundry.clientId=11111111-2222-3333-4444-555555555555
+  --set firstRunSetup.llm.azureFoundry.accountId=/subscriptions/s/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/acme
+  --set 'firstRunSetup.llm.azureFoundry.deployments[0].name=claude-sonnet-4-6'
+  --set 'firstRunSetup.llm.azureFoundry.deployments[0].model=claude-sonnet-4-6'
+  --set-string 'firstRunSetup.llm.azureFoundry.deployments[0].version=1'
+  --set 'firstRunSetup.llm.azureFoundry.deployments[0].capacity=1'
+)
+GCP_ARGS=(
+  --set secrets.authProvisioningToken=dahp_x
+  --set firstRunSetup.llm.gcpVertex.projectId=proj-1
+  --set firstRunSetup.llm.gcpVertex.serviceAccount=llm@proj-1.iam.gserviceaccount.com
+)
+render frs-az "$FRS_JOB" "${AZ_ARGS[@]}"
+render frs-gcp "$FRS_JOB" "${GCP_ARGS[@]}"
+render frs-bedrock "$FRS_JOB" "${FRS_ARGS[@]}"
+for kv in "LLM_PROVIDER=azurefoundry" "AZURE_FOUNDRY_BASE_URL=https://acme.services.ai.azure.com/anthropic" \
+          "AZURE_FOUNDRY_CLIENT_ID=11111111-2222-3333-4444-555555555555" \
+          "AZURE_FOUNDRY_ACCOUNT_ID=/subscriptions/s/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/acme"; do
+  k="${kv%%=*}"; v="${kv#*=}"
+  if grep -A1 "name: $k\$" "$RENDER_DIR/frs-az.yaml" | grep -Fq "value: \"$v\""; then pass "azure Job env $k"; else fail "azure Job env $k" "$(grep -A1 "name: $k\$" "$RENDER_DIR/frs-az.yaml")"; fi
+done
+assert_has "azure Job env AZURE_FOUNDRY_DEPLOY carries the deployments" frs-az '[{\"capacity\":1,\"model\":\"claude-sonnet-4-6\",\"name\":\"claude-sonnet-4-6\",\"version\":\"1\"}]'
+assert_has "azure Job MODELS_JSON is the deployment names" frs-az '[{\"displayName\":\"claude-sonnet-4-6\",\"modelId\":\"claude-sonnet-4-6\"}]'
+assert_has "azure Job runs as the backend service account" frs-az "serviceAccountName: test-helpdesk"
+assert_has "azure Job pod carries the workload identity label" frs-az 'azure.workload.identity/use: "true"'
+assert_has "gcp Job env LLM_PROVIDER" frs-gcp '- name: LLM_PROVIDER
+              value: "gcpvertex"'
+assert_has "gcp Job env GCP_PROJECT_ID" frs-gcp '- name: GCP_PROJECT_ID
+              value: "proj-1"'
+assert_has "gcp Job env GCP_REGION defaults to global" frs-gcp '- name: GCP_REGION
+              value: "global"'
+assert_has "gcp Job env GCP_SERVICE_ACCOUNT" frs-gcp '- name: GCP_SERVICE_ACCOUNT
+              value: "llm@proj-1.iam.gserviceaccount.com"'
+assert_has "gcp default models are the Vertex ids" frs-gcp 'claude-haiku-4-5@20251001'
+assert_lacks "gcp default models carry no Bedrock ids" frs-gcp 'anthropic\.claude'
+assert_has "gcp Job runs as the backend service account" frs-gcp "serviceAccountName: test-helpdesk"
+assert_lacks "gcp Job pod has no azure workload identity label" frs-gcp 'azure.workload.identity'
+assert_has "bedrock Job env LLM_PROVIDER" frs-bedrock '- name: LLM_PROVIDER
+              value: "bedrock"'
+assert_lacks "bedrock Job keeps no service account" frs-bedrock 'serviceAccountName:'
+render_fails "two providers fail the render" "set only one of bedrock, azureFoundry, gcpVertex" "$FRS_JOB" \
+  "${FRS_ARGS[@]}" --set firstRunSetup.llm.gcpVertex.projectId=proj-1
+render backend-podlabels templates/backend/deployment.yaml --set 'backend.podLabels.azure\.workload\.identity/use=true'
+assert_has "backend.podLabels reach the backend pod" backend-podlabels 'azure.workload.identity/use: "true"'
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1
