@@ -3101,6 +3101,9 @@ AZ_ARGS=(
   --set 'firstRunSetup.llm.azureFoundry.deployments[0].model=claude-sonnet-4-6'
   --set-string 'firstRunSetup.llm.azureFoundry.deployments[0].version=1'
   --set 'firstRunSetup.llm.azureFoundry.deployments[0].capacity=1'
+  --set firstRunSetup.llm.azureFoundry.organization.name=Contoso
+  --set firstRunSetup.llm.azureFoundry.organization.industry=Law
+  --set firstRunSetup.llm.azureFoundry.organization.country=US
 )
 GCP_ARGS=(
   --set secrets.authProvisioningToken=dahp_x
@@ -3115,6 +3118,10 @@ for kv in "LLM_PROVIDER=azurefoundry" "AZURE_FOUNDRY_BASE_URL=https://acme.servi
           "AZURE_FOUNDRY_ACCOUNT_ID=/subscriptions/s/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/acme"; do
   k="${kv%%=*}"; v="${kv#*=}"
   if grep -A1 "name: $k\$" "$RENDER_DIR/frs-az.yaml" | grep -Fq "value: \"$v\""; then pass "azure Job env $k"; else fail "azure Job env $k" "$(grep -A1 "name: $k\$" "$RENDER_DIR/frs-az.yaml")"; fi
+done
+for kv in "AZURE_FOUNDRY_ORG_NAME=Contoso" "AZURE_FOUNDRY_ORG_INDUSTRY=Law" "AZURE_FOUNDRY_ORG_COUNTRY=US"; do
+  k="${kv%%=*}"; v="${kv#*=}"
+  if grep -A1 "name: $k\$" "$RENDER_DIR/frs-az.yaml" | grep -Fq "value: \"$v\""; then pass "azure Job env $k (the organization Azure requires for Claude)"; else fail "azure Job env $k" "$(grep -A1 "name: $k\$" "$RENDER_DIR/frs-az.yaml")"; fi
 done
 assert_has "azure Job env AZURE_FOUNDRY_DEPLOY carries the deployments" frs-az '[{\"capacity\":1,\"model\":\"claude-sonnet-4-6\",\"name\":\"claude-sonnet-4-6\",\"version\":\"1\"}]'
 assert_has "azure Job MODELS_JSON is the deployment names" frs-az '[{\"displayName\":\"claude-sonnet-4-6\",\"modelId\":\"claude-sonnet-4-6\"}]'
