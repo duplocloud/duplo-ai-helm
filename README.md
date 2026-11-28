@@ -207,12 +207,18 @@ away. A `post-install` hook Job (`<release>-first-run-setup`) calls the backend'
 - a workspace named `firstRunSetup.workspaceName` (`default`) with that persona. It has no cloud scope: add scopes
   under AI Admin when the agent should reach your cloud accounts.
 
+Set at most one LLM provider (`bedrock`, `azureFoundry` or `gcpVertex`; more than one fails the render). With none,
+setup skips the LLM provider, models and mapping, and logs it. Each provider signs in without a stored key.
+
 | Value | Default | Meaning |
 |---|---|---|
 | `firstRunSetup.enabled` | `true` | Set `false` to skip setup. |
-| `firstRunSetup.llm.bedrock.iamRoleArn` | `''` | Role the backend assumes for Bedrock. Its trust must allow the backend's IRSA role. Empty skips the LLM provider, models and mapping. |
+| `firstRunSetup.llm.bedrock.iamRoleArn` | `''` | AWS: role the backend assumes for Bedrock. Its trust must allow the backend's IRSA role. |
 | `firstRunSetup.llm.bedrock.region` | `''` | Bedrock region; empty uses `config.infraRegion`. |
-| `firstRunSetup.llm.models` | see `values.yaml` | Base model ids and display names, default first. |
+| `firstRunSetup.llm.azureFoundry.baseUrl` / `.clientId` | `''` | Azure: the Foundry Anthropic endpoint (`https://<resource>.services.ai.azure.com/anthropic`) and the client id of the managed identity the backend signs in as (AKS workload identity). |
+| `firstRunSetup.llm.azureFoundry.accountId` / `.deployments` | `''` / `[]` | Azure: the Foundry account's ARM id and the Claude deployments (`{name, model, version, capacity}`) setup creates there first, best-effort. If the subscription can't deploy Anthropic models the Job says so and skips the LLM; the install still succeeds. |
+| `firstRunSetup.llm.gcpVertex.projectId` / `.region` / `.serviceAccount` | `''` / `global` / `''` | GCP: the Vertex project and region, and the service account the backend impersonates. Setup first sends Vertex one tiny request and skips the LLM, with instructions, if Claude isn't enabled in Model Garden. |
+| `firstRunSetup.llm.models` | `[]` | Models to register (`{id, displayName}`), default first. Empty: Bedrock Sonnet 5.5 / Opus 5.5 / Haiku 4.5; Vertex `claude-sonnet-4-6` / `claude-opus-4-8` / `claude-haiku-4-5@20251001`; Azure the deployment names. |
 | `firstRunSetup.workspaceName` | `default` | Name of the starter workspace. |
 | `firstRunSetup.activeDeadlineSeconds` | `270` | Job deadline; the script stops 120 s before it. Keep it under Helm's `--timeout` (default 5m). |
 | `firstRunSetup.ttlSecondsAfterFinished` | `86400` | How long the finished Job (and its log) is kept. |
@@ -500,6 +506,8 @@ backend:
   serviceAccount:
     annotations:
       azure.workload.identity/client-id: <MANAGED_IDENTITY_CLIENT_ID>
+  podLabels:
+    azure.workload.identity/use: "true"   # the AKS webhook injects the identity's token only into labelled pods
 
 mongodb:
   auth:
