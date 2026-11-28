@@ -154,6 +154,7 @@ class SetupTest(unittest.TestCase):
             "HD_TOKEN_FILE": token,
             "AGENT_URL": "http://test-helpdesk-duplo-agent:8000",
             "WORKSPACE_NAME": "default",
+            "LLM_PROVIDER": "bedrock",
             "BEDROCK_ROLE_ARN": ROLE,
             "BEDROCK_REGION": "us-west-2",
             "MODELS_JSON": json.dumps(MODELS),
@@ -297,6 +298,46 @@ class SetupTest(unittest.TestCase):
 
         self.assertEqual(setup.main(env=self.env, sleep=fake_sleep, clock=lambda: clock["now"]), 0)
         self.assertLessEqual(clock["now"], 20)
+
+    def use_azure(self):
+        self.env["LLM_PROVIDER"] = "azurefoundry"
+        self.env["AZURE_FOUNDRY_BASE_URL"] = "https://acme.services.ai.azure.com/anthropic"
+        self.env["AZURE_FOUNDRY_CLIENT_ID"] = "cid-1"
+        self.env["AZURE_FOUNDRY_ACCOUNT_ID"] = ""
+        self.env["AZURE_FOUNDRY_DEPLOY"] = "[]"
+        self.env["MODELS_JSON"] = json.dumps([{"modelId": "claude-sonnet-4-6", "displayName": "claude-sonnet-4-6"}])
+
+    def use_gcp(self):
+        self.env["LLM_PROVIDER"] = "gcpvertex"
+        self.env["GCP_PROJECT_ID"] = "proj-1"
+        self.env["GCP_REGION"] = "global"
+        self.env["GCP_SERVICE_ACCOUNT"] = "llm@proj-1.iam.gserviceaccount.com"
+        self.env["MODELS_JSON"] = json.dumps([{"modelId": "claude-sonnet-4-6", "displayName": "Claude Sonnet 4.6"}])
+
+    def test_azure_provider_seeds(self):
+        self.use_azure()
+        self.assertEqual(self.run_main(), 0)
+        provider = self.fake.items("Providers")[0]
+        self.assertEqual((provider["categoryId"], provider["type"], provider["name"]), ("llm", "azurefoundry", "azurefoundry"))
+        cred = provider["credentials"][0]
+        self.assertEqual({d["key"]: d["value"] for d in cred["dataEx"]},
+                         {"baseUrl": "https://acme.services.ai.azure.com/anthropic", "clientId": "cid-1"})
+        scope = self.fake.items("Scopes")[0]
+        self.assertEqual(scope["name"], "azurefoundry-default")
+        models = self.fake.items("Models")
+        self.assertEqual([(m["modelId"], m["providerType"]) for m in models], [("claude-sonnet-4-6", "azurefoundry")])
+        self.assertEqual(self.fake.items("ModelMappings")[0]["models"][0]["llmScopeId"], scope["id"])
+
+    def test_gcp_provider_seeds(self):
+        self.use_gcp()
+        self.assertEqual(self.run_main(), 0)
+        provider = self.fake.items("Providers")[0]
+        self.assertEqual((provider["type"], provider["name"], provider["accountId"]), ("gcpvertex", "gcpvertex", "proj-1"))
+        cred = provider["credentials"][0]
+        self.assertEqual({d["key"]: d["value"] for d in cred["dataEx"]},
+                         {"cloudRoleToAssume": "llm@proj-1.iam.gserviceaccount.com", "region": "global"})
+        self.assertEqual(self.fake.items("Scopes")[0]["name"], "gcpvertex-default")
+        self.assertEqual([m["providerType"] for m in self.fake.items("Models")], ["gcpvertex"])
 
     def test_no_role_skips_llm(self):
         self.env["BEDROCK_ROLE_ARN"] = ""
