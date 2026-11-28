@@ -24,6 +24,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 DATA = "/v1/aiservicedesk/admin/data/"
@@ -163,6 +164,139 @@ def llm_config(env):
             "cloudRoleToAssume": env.get("GCP_SERVICE_ACCOUNT", "").strip(),
             "region": (env.get("GCP_REGION") or "global").strip()}
     return None
+
+
+def _http_json(method, url, headers=None, body=None, form=None, timeout=30):
+    """One HTTP call to a cloud API: (status, parsed JSON body, {} when it is not JSON). No retries."""
+    headers = dict(headers or {})
+    data = None
+    if form is not None:
+        data = urllib.parse.urlencode(form).encode()
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    elif body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=max(1, timeout)) as resp:
+            status, raw = resp.status, resp.read()
+    except urllib.error.HTTPError as e:
+        status, raw = e.code, e.read()
+        e.close()
+    try:
+        return status, (json.loads(raw) if raw else {})
+    except ValueError:
+        return status, {}
+
+
+def _cloud_error(data):
+    """(code, message) from an Azure or Google error body."""
+    err = data.get("error") if isinstance(data, dict) else None
+    if isinstance(err, dict):
+        return str(err.get("code") or err.get("status") or ""), str(err.get("message") or "")
+    return "", str(data)[:300]
+
+
+AZURE_ARM_API = "2024-10-01"
+AZURE_NOT_AVAILABLE = (
+    "Anthropic models are not available to this Azure subscription ({code}: {message}). Enable Claude for the "
+    'subscription in Azure AI Foundry, or set helpdesk.values.foundry.mode to "existing" or "none"; the LLM provider '
+    "was not created.")
+
+
+def azure_arm_token(env, timeout=30):
+    """An Azure Resource Manager token for the pod's workload identity (the AKS webhook injects the env)."""
+    path = env.get("AZURE_FEDERATED_TOKEN_FILE") or ""
+    if not path or not os.path.exists(path):
+        raise RuntimeError("no workload identity token (AZURE_FEDERATED_TOKEN_FILE): is the pod labelled "
+                           "azure.workload.identity/use and its service account annotated with the client id?")
+    with open(path) as f:
+        assertion = f.read().strip()
+    authority = (env.get("AZURE_AUTHORITY_HOST") or "https://login.microsoftonline.com/").rstrip("/") + "/"
+    status, data = _http_json("POST", "%s%s/oauth2/v2.0/token" % (authority, env.get("AZURE_TENANT_ID", "")), form={
+        "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        "client_assertion": assertion,
+        "client_id": env.get("AZURE_CLIENT_ID", ""),
+        "grant_type": "client_credentials",
+        "scope": "https://management.azure.com/.default",
+    }, timeout=timeout)
+    if status != 200 or not data.get("access_token"):
+        raise RuntimeError("Azure token exchange failed (HTTP %s): %s" % (
+            status, data.get("error_description") or data.get("error") or data))
+    return data["access_token"]
+
+
+def ensure_azure_deployments(env, deployments, api):
+    """Create the missing Claude deployments on the Foundry account; never touch existing ones.
+
+    Returns (names that are ready, (code, message) of the first refusal or None)."""
+    token = azure_arm_token(env, timeout=min(30, api.remaining()))
+    headers = {"Authorization": "Bearer " + token}
+    base = (env.get("ARM_ENDPOINT") or "https://management.azure.com").rstrip("/") + \
+        env["AZURE_FOUNDRY_ACCOUNT_ID"].rstrip("/") + "/deployments"
+    status, data = _http_json("GET", "%s?api-version=%s" % (base, AZURE_ARM_API), headers,
+                              timeout=min(30, api.remaining()))
+    if status != 200:
+        raise RuntimeError("listing the Foundry deployments failed (HTTP %s): %s: %s" % ((status,) + _cloud_error(data)))
+    existing = {d.get("name"): d for d in data.get("value") or []}
+    ready, pending, refusal = [], [], None
+    for d in deployments:
+        name = d["name"]
+        if name in existing:
+            log("  deployment %r exists, leaving it alone" % name)
+            ready.append(name)
+            continue
+        status, data = _http_json("PUT", "%s/%s?api-version=%s" % (base, urllib.parse.quote(name), AZURE_ARM_API),
+                                  headers, body={
+                                      "sku": {"name": "GlobalStandard", "capacity": int(d.get("capacity") or 1)},
+                                      "properties": {"model": {"format": "Anthropic", "name": d["model"],
+                                                               "version": str(d["version"])}},
+                                  }, timeout=min(30, api.remaining()))
+        if status in (200, 201):
+            log("  created deployment %r (%s %s)" % (name, d["model"], d["version"]))
+            pending.append(name)
+        else:
+            code, message = _cloud_error(data)
+            refusal = refusal or (code or "HTTP %s" % status, message)
+            log("  Azure refused deployment %r (%s: %s)" % (name, code or "HTTP %s" % status, message))
+    # Deployments provision asynchronously; wait (within the run budget) until each settles.
+    while pending and api.remaining() > 5:
+        still = []
+        for name in pending:
+            status, data = _http_json("GET", "%s/%s?api-version=%s" % (base, urllib.parse.quote(name), AZURE_ARM_API),
+                                      headers, timeout=min(30, api.remaining()))
+            state = ((data.get("properties") or {}).get("provisioningState") or "").lower()
+            if state == "succeeded":
+                ready.append(name)
+            elif state in ("failed", "canceled"):
+                refusal = refusal or ("DeploymentFailed", "deployment %s ended %s" % (name, state))
+                log("  deployment %r ended %s" % (name, state))
+            else:
+                still.append(name)
+        pending = still
+        if pending:
+            api.sleep(5)
+    for name in pending:
+        log("  deployment %r is still provisioning; not registered (re-run setup once it is ready)" % name)
+    return [d["name"] for d in deployments if d["name"] in ready], refusal
+
+
+def llm_models(env, api, step, provider_type, models):
+    """The models to register after the cloud's own pre-steps, or None to skip the LLM steps (logged)."""
+    if provider_type == "azurefoundry":
+        deploy = json.loads(env.get("AZURE_FOUNDRY_DEPLOY") or "[]")
+        if deploy and (env.get("AZURE_FOUNDRY_ACCOUNT_ID") or "").strip():
+            result = step("Azure Claude deployments", ensure_azure_deployments, env, deploy, api)
+            if result is None:
+                log("LLM: skipping provider, models, mapping (no Claude deployments)")
+                return None
+            names, refusal = result
+            if not names:
+                code, message = refusal or ("NoDeployment", "no Claude deployment became ready")
+                log(AZURE_NOT_AVAILABLE.format(code=code, message=message))
+                return None
+            return [m for m in models if m["modelId"] in names]
+    return models
 
 
 def ensure_llm_scope(api, provider_type, provider_fields, cred_data):
@@ -311,11 +445,12 @@ def run(env, sleep, clock):
             "skipping provider, models, mapping")
     elif agent_id:
         provider_type, provider_fields, cred_data = llm
-        scope_id = step("LLM provider", ensure_llm_scope, api, provider_type, provider_fields, cred_data)
-        models = json.loads(env.get("MODELS_JSON") or "[]")
-        model_ids = step("models", ensure_models, api, models, agent_id, provider_type) if models else None
-        if scope_id and model_ids:
-            step("System model mapping", ensure_system_mapping, api, model_ids, agent_id, scope_id)
+        models = llm_models(env, api, step, provider_type, json.loads(env.get("MODELS_JSON") or "[]"))
+        if models is not None:
+            scope_id = step("LLM provider", ensure_llm_scope, api, provider_type, provider_fields, cred_data)
+            model_ids = step("models", ensure_models, api, models, agent_id, provider_type) if models else None
+            if scope_id and model_ids:
+                step("System model mapping", ensure_system_mapping, api, model_ids, agent_id, scope_id)
     with open(env["SKILL_MD_FILE"]) as f:
         skill_md = f.read()
     persona_id = step("persona", ensure_persona, api, skill_md)
