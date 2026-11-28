@@ -245,6 +245,14 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.fake.items("ModelMappings"), [before])
         self.assertNotIn(("PUT", PREFIX + "ModelMappings/" + mapping["id"]), self.fake.calls)
 
+    def test_workspace_created_with_agent_in_one_call(self):
+        # A separate attach call could fail after the create, and a re-run skips an existing workspace, so the
+        # workspace would be left without the agent. The create carries the agent instead.
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual([c for c in self.fake.calls if "/agents/" in c[1]], [])
+        ws = self.fake.items("Workspaces")[0]
+        self.assertEqual(ws["agentIds"], [self.fake.items("AIAgents")[0]["id"]])
+
     def test_keeps_existing_workspace(self):
         # An admin's own workspace of the same name, without the agent: left as it is.
         ws = self.fake.seed("Workspaces", {"name": "default", "personaIds": [], "agentIds": []})

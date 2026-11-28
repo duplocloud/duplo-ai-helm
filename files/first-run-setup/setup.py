@@ -231,11 +231,11 @@ def ensure_workspace(api, name, persona_id, agent_id):
     ws = _by_name(api.list("Workspaces"), name)
     if ws:
         return _found("workspace", name, ws["id"])
-    ws = api.create("Workspaces", {"name": name, "personaIds": [persona_id] if persona_id else []})
+    # One create carries the persona and the agent: a separate attach call could fail after the create, and a re-run
+    # leaves an existing workspace alone, so the workspace would stay without the agent.
+    ws = api.create("Workspaces", {"name": name, "personaIds": [persona_id] if persona_id else [],
+                                   "agentIds": [agent_id] if agent_id else []})
     _made("workspace", name, ws["id"])
-    if agent_id:
-        api.post("Workspaces/%s/agents/%s" % (ws["id"], agent_id))
-        log("  attached the agent to workspace %r" % name)
     return ws["id"]
 
 
