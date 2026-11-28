@@ -4,8 +4,13 @@ Runs once, as the chart's post-install hook Job, on the bundled agent image (Pyt
 backend's provisioning token (a 24 h Administrator API token) it seeds what a first ticket needs, the same way the
 DevKit's run.sh does:
 
-  agent -> Bedrock LLM provider + credential + LLM scope -> models -> System model mapping
+  agent -> keyless LLM provider + credential + LLM scope -> models -> System model mapping
         -> devops skill + persona -> workspace
+
+The LLM provider is the cloud's own: Bedrock (an IAM role the backend assumes), Azure Foundry (the backend's managed
+identity; setup first creates the Claude deployments, best-effort) or Vertex AI (a service account the backend
+impersonates; setup first checks Claude answers). When the cloud refuses Claude, the LLM steps are skipped with a
+message saying why and what to do.
 
 Every step finds its record by name (or endpoint) before creating it and never changes one that exists, so a
 re-run (Argo CD runs post-install hooks on every sync) is a no-op. The one exception is a System mapping that no
@@ -23,9 +28,7 @@ import urllib.request
 
 DATA = "/v1/aiservicedesk/admin/data/"
 AGENT_NAME = "duplo-agent"
-PROVIDER_NAME = "bedrock"
-CREDENTIAL_NAME = "default"
-SCOPE_NAME = "bedrock-default"
+CREDENTIAL_NAME = "default"  # the LLM provider is named after its type, its scope "<type>-default"
 MAPPING_NAME = "default models"
 SKILL_NAME = "devops"
 PERSONA_NAME = "devops"
@@ -143,13 +146,33 @@ def ensure_agent(api, url):
     return _made("agent", AGENT_NAME, created["id"])
 
 
-def ensure_llm_scope(api, role_arn, region):
-    provider = _by_name(api.list("Providers"), PROVIDER_NAME)
+def llm_config(env):
+    """(provider type, extra provider fields, credential data) for LLM_PROVIDER; None when no provider is set."""
+    kind = (env.get("LLM_PROVIDER") or "").strip()
+    if not kind and (env.get("BEDROCK_ROLE_ARN") or "").strip():
+        kind = "bedrock"  # a chart from before LLM_PROVIDER
+    if kind == "bedrock" and (env.get("BEDROCK_ROLE_ARN") or "").strip():
+        return "bedrock", {}, {"region": env.get("BEDROCK_REGION", "").strip(),
+                               "iamRoleArn": env["BEDROCK_ROLE_ARN"].strip()}
+    if kind == "azurefoundry":
+        return "azurefoundry", {}, {"baseUrl": env.get("AZURE_FOUNDRY_BASE_URL", "").strip(),
+                                    "clientId": env.get("AZURE_FOUNDRY_CLIENT_ID", "").strip()}
+    if kind == "gcpvertex":
+        # The backend reads the Vertex project from the provider's accountId, not from the credential.
+        return "gcpvertex", {"accountId": env.get("GCP_PROJECT_ID", "").strip()}, {
+            "cloudRoleToAssume": env.get("GCP_SERVICE_ACCOUNT", "").strip(),
+            "region": (env.get("GCP_REGION") or "global").strip()}
+    return None
+
+
+def ensure_llm_scope(api, provider_type, provider_fields, cred_data):
+    name = provider_type
+    provider = _by_name(api.list("Providers"), name)
     if provider:
-        _found("LLM provider", PROVIDER_NAME, provider["id"])
+        _found("LLM provider", name, provider["id"])
     else:
-        provider = api.create("Providers", {"name": PROVIDER_NAME, "categoryId": "llm", "type": "bedrock"})
-        _made("LLM provider", PROVIDER_NAME, provider["id"])
+        provider = api.create("Providers", dict(provider_fields, name=name, categoryId="llm", type=provider_type))
+        _made("LLM provider", name, provider["id"])
     pid = provider["id"]
 
     if api.get("Providers/%s/credentials/%s" % (pid, CREDENTIAL_NAME)):
@@ -157,33 +180,31 @@ def ensure_llm_scope(api, role_arn, region):
     else:
         api.create("Providers/%s/credentials" % pid, {
             "name": CREDENTIAL_NAME,
-            "dataEx": [
-                {"key": "region", "value": region, "type": "string"},
-                {"key": "iamRoleArn", "value": role_arn, "type": "string"},
-            ],
+            "dataEx": [{"key": k, "value": v, "type": "string"} for k, v in cred_data.items()],
         })
-        log("  created credential %r (IAM role %s, %s)" % (CREDENTIAL_NAME, role_arn, region))
+        log("  created credential %r (%s)" % (CREDENTIAL_NAME, ", ".join("%s=%s" % kv for kv in cred_data.items())))
 
-    scope = _by_name(api.list("Scopes"), SCOPE_NAME)
+    scope_name = "%s-default" % provider_type
+    scope = _by_name(api.list("Scopes"), scope_name)
     if scope:
-        return _found("LLM scope", SCOPE_NAME, scope["id"])
-    scope = api.create("Scopes", {"name": SCOPE_NAME, "providerId": pid, "credentialName": CREDENTIAL_NAME})
-    return _made("LLM scope", SCOPE_NAME, scope["id"])
+        return _found("LLM scope", scope_name, scope["id"])
+    scope = api.create("Scopes", {"name": scope_name, "providerId": pid, "credentialName": CREDENTIAL_NAME})
+    return _made("LLM scope", scope_name, scope["id"])
 
 
-def ensure_models(api, models, agent_id):
+def ensure_models(api, models, agent_id, provider_type):
     existing = api.list("Models")
     ids = []
     for m in models:
         found = next((x for x in existing if x.get("modelId") == m["modelId"]
-                      and (x.get("providerType") or "").lower() == "bedrock"), None)
+                      and (x.get("providerType") or "").lower() == provider_type), None)
         if found:
             ids.append(_found("model", m["modelId"], found["id"]))
             continue
         created = api.create("Models", {
             "modelId": m["modelId"],
             "displayName": m["displayName"],
-            "providerType": "bedrock",
+            "providerType": provider_type,
             "agentIds": [agent_id],
             "enabled": True,
         })
@@ -203,7 +224,7 @@ def ensure_system_mapping(api, model_ids, agent_id, scope_id):
         return _found("System model mapping", mapping.get("name"), mapping["id"])
     body = dict(mapping, models=pairs, defaultModelId=model_ids[0])
     api.put("ModelMappings/%s" % mapping["id"], body)
-    log("  System model mapping %r had no LLM provider behind it; pointed it at %r" % (mapping.get("name"), SCOPE_NAME))
+    log("  System model mapping %r had no LLM provider behind it; pointed it at the LLM scope" % mapping.get("name"))
     return mapping["id"]
 
 
@@ -284,13 +305,15 @@ def run(env, sleep, clock):
             return None
 
     agent_id = step("agent", ensure_agent, api, env["AGENT_URL"])
-    role, region = env.get("BEDROCK_ROLE_ARN", "").strip(), env.get("BEDROCK_REGION", "").strip()
-    if not role:
-        log("LLM: no Bedrock IAM role given (firstRunSetup.llm.bedrock.iamRoleArn); skipping provider, models, mapping")
+    llm = llm_config(env)
+    if not llm:
+        log("LLM: no provider given (firstRunSetup.llm: bedrock, azureFoundry or gcpVertex); "
+            "skipping provider, models, mapping")
     elif agent_id:
-        scope_id = step("LLM provider", ensure_llm_scope, api, role, region)
+        provider_type, provider_fields, cred_data = llm
+        scope_id = step("LLM provider", ensure_llm_scope, api, provider_type, provider_fields, cred_data)
         models = json.loads(env.get("MODELS_JSON") or "[]")
-        model_ids = step("models", ensure_models, api, models, agent_id) if models else None
+        model_ids = step("models", ensure_models, api, models, agent_id, provider_type) if models else None
         if scope_id and model_ids:
             step("System model mapping", ensure_system_mapping, api, model_ids, agent_id, scope_id)
     with open(env["SKILL_MD_FILE"]) as f:
