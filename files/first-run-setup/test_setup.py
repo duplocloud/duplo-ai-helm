@@ -32,6 +32,7 @@ class FakeBackend:
         self.calls = []  # (method, path)
         self.reject = False
         self.fail_5xx = False
+        self.fail_create = set()  # lowercase collection names whose create answers 400
 
     def coll(self, name):
         return self.data.setdefault(name.lower(), {})
@@ -90,6 +91,8 @@ def make_handler(fake):
             if method == "GET" and len(parts) == 1:
                 return self._send(200, {"data": {"items": fake.items(coll)}})
             if method == "POST" and len(parts) == 1:
+                if coll.lower() in fake.fail_create:
+                    return self._send(400, {"message": "rejected"})
                 body = self._body()
                 if "name" in body:
                     body["name"] = body["name"].lower()
@@ -252,6 +255,24 @@ class SetupTest(unittest.TestCase):
         self.assertEqual([c for c in self.fake.calls if "/agents/" in c[1]], [])
         ws = self.fake.items("Workspaces")[0]
         self.assertEqual(ws["agentIds"], [self.fake.items("AIAgents")[0]["id"]])
+
+    def test_no_workspace_until_persona_exists(self):
+        # A workspace made without its persona would stay that way (a re-run leaves an existing one alone), so it
+        # waits for a run where the persona and the agent both exist.
+        self.fake.fail_create = {"personas"}
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.fake.items("Workspaces"), [])
+        self.fake.fail_create = set()
+        self.assertEqual(self.run_main(), 0)
+        ws = self.fake.items("Workspaces")
+        self.assertEqual(len(ws), 1)
+        self.assertEqual(ws[0]["personaIds"], [self.fake.items("personas")[0]["id"]])
+        self.assertEqual(ws[0]["agentIds"], [self.fake.items("AIAgents")[0]["id"]])
+
+    def test_no_workspace_until_agent_exists(self):
+        self.fake.fail_create = {"aiagents"}
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.fake.items("Workspaces"), [])
 
     def test_keeps_existing_workspace(self):
         # An admin's own workspace of the same name, without the agent: left as it is.

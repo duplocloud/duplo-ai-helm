@@ -231,10 +231,12 @@ def ensure_workspace(api, name, persona_id, agent_id):
     ws = _by_name(api.list("Workspaces"), name)
     if ws:
         return _found("workspace", name, ws["id"])
-    # One create carries the persona and the agent: a separate attach call could fail after the create, and a re-run
-    # leaves an existing workspace alone, so the workspace would stay without the agent.
-    ws = api.create("Workspaces", {"name": name, "personaIds": [persona_id] if persona_id else [],
-                                   "agentIds": [agent_id] if agent_id else []})
+    # A re-run leaves an existing workspace alone, so it is created only once the persona and the agent both exist,
+    # and in one call that carries both (a separate attach could fail after the create).
+    missing = [n for n, v in (("persona", persona_id), ("agent", agent_id)) if not v]
+    if missing:
+        raise RuntimeError("not created: no %s yet; a re-run of the setup creates it once both exist" % " or ".join(missing))
+    ws = api.create("Workspaces", {"name": name, "personaIds": [persona_id], "agentIds": [agent_id]})
     _made("workspace", name, ws["id"])
     return ws["id"]
 
