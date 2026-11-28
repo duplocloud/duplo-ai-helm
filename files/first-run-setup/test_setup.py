@@ -39,6 +39,9 @@ class FakeBackend:
         self.az_deployments = {}
         self.az_refuse = set()
         self.az_tokens = []  # client assertions the token endpoint received
+        # GCP: Vertex models that answer 404 (not enabled in Model Garden), and the rawPredict bodies received.
+        self.vertex_missing = set()
+        self.vertex_calls = []
 
     def coll(self, name):
         return self.data.setdefault(name.lower(), {})
@@ -111,6 +114,24 @@ def make_handler(fake):
                     d = fake.az_deployments.get(name)
                     return self._send(200, d) if d else self._send(404, {"error": {"code": "NotFound", "message": "no"}})
                 return self._send(404, {"error": {"code": "NoRoute", "message": path}})
+            if path == "/computeMetadata/v1/instance/service-accounts/default/token":
+                if self.headers.get("Metadata-Flavor") != "Google":
+                    return self._send(403, {"error": "missing Metadata-Flavor"})
+                return self._send(200, {"access_token": "gke-token", "expires_in": 3600})
+            if path.endswith(":generateAccessToken") and method == "POST":
+                if self.headers.get("Authorization") != "Bearer gke-token":
+                    return self._send(401, {"error": {"code": 401, "message": "no", "status": "UNAUTHENTICATED"}})
+                self._body()
+                return self._send(200, {"accessToken": "vertex-token", "expireTime": "2099-01-01T00:00:00Z"})
+            if path.endswith(":rawPredict") and method == "POST":
+                if self.headers.get("Authorization") != "Bearer vertex-token":
+                    return self._send(401, {"error": {"code": 401, "message": "no", "status": "UNAUTHENTICATED"}})
+                model = path.rsplit("/", 1)[1].split(":")[0]
+                fake.vertex_calls.append((path, self._body()))
+                if model in fake.vertex_missing:
+                    return self._send(404, {"error": {"code": 404, "status": "NOT_FOUND", "message":
+                                                      "Publisher model %s was not found" % model}})
+                return self._send(200, {"content": [{"type": "text", "text": "p"}]})
             if fake.fail_5xx:
                 return self._send(503, {"message": "degraded"})
             if fake.reject or self.headers.get("Authorization") != "Bearer dahp_test":
@@ -343,6 +364,10 @@ class SetupTest(unittest.TestCase):
         self.env["GCP_PROJECT_ID"] = "proj-1"
         self.env["GCP_REGION"] = "global"
         self.env["GCP_SERVICE_ACCOUNT"] = "llm@proj-1.iam.gserviceaccount.com"
+        base = self.env["HD_API_BASE"]
+        self.env["GCE_METADATA_HOST"] = base.split("://", 1)[1]
+        self.env["IAM_CREDENTIALS_ENDPOINT"] = base
+        self.env["VERTEX_ENDPOINT"] = base
         self.env["MODELS_JSON"] = json.dumps([{"modelId": "claude-sonnet-4-6", "displayName": "Claude Sonnet 4.6"}])
 
     ACCOUNT = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/acme"
@@ -411,6 +436,35 @@ class SetupTest(unittest.TestCase):
         os.remove(self.env["AZURE_FEDERATED_TOKEN_FILE"])
         out = self.run_logged()
         self.assertIn("FAILED Azure Claude deployments", out)
+        self.assertEqual(self.fake.items("Providers"), [])
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+
+    def test_vertex_preflight_ok_seeds(self):
+        self.use_gcp()
+        self.run_logged()
+        self.assertEqual(len(self.fake.vertex_calls), 1)
+        path, body = self.fake.vertex_calls[0]
+        self.assertEqual(path, "/v1/projects/proj-1/locations/global/publishers/anthropic/models/claude-sonnet-4-6:rawPredict")
+        self.assertEqual(body["max_tokens"], 1)
+        self.assertEqual(body["anthropic_version"], "vertex-2023-10-16")
+        self.assertEqual(len(self.fake.items("Providers")), 1)
+
+    def test_vertex_not_enabled_skips_llm(self):
+        self.use_gcp()
+        self.fake.vertex_missing = {"claude-sonnet-4-6"}
+        out = self.run_logged()
+        for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
+            self.assertEqual(self.fake.items(coll), [], coll)
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+        self.assertIn("Claude is not enabled in Vertex AI Model Garden for project proj-1 (404: Publisher model "
+                      "claude-sonnet-4-6 was not found). Enable the Anthropic Claude models there, then re-run "
+                      "first-run setup; the LLM provider was not created.", out)
+
+    def test_vertex_no_metadata(self):
+        self.use_gcp()
+        self.env["GCE_METADATA_HOST"] = "127.0.0.1:1"
+        out = self.run_logged()
+        self.assertIn("FAILED Vertex check", out)
         self.assertEqual(self.fake.items("Providers"), [])
         self.assertEqual(len(self.fake.items("Workspaces")), 1)
 
