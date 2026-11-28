@@ -281,6 +281,51 @@ def ensure_azure_deployments(env, deployments, api):
     return [d["name"] for d in deployments if d["name"] in ready], refusal
 
 
+VERTEX_NOT_ENABLED = (
+    "Claude is not enabled in Vertex AI Model Garden for project {project} ({code}: {message}). Enable the Anthropic "
+    "Claude models there, then re-run first-run setup; the LLM provider was not created.")
+
+
+def gcp_vertex_token(env, timeout=30):
+    """A token for the Vertex service account: the pod's GKE workload identity, then IAM Credentials impersonation."""
+    host = env.get("GCE_METADATA_HOST") or "metadata.google.internal"
+    status, data = _http_json(
+        "GET", "http://%s/computeMetadata/v1/instance/service-accounts/default/token" % host,
+        {"Metadata-Flavor": "Google"}, timeout=timeout)
+    if status != 200 or not data.get("access_token"):
+        raise RuntimeError("no GKE workload identity token from the metadata server (HTTP %s): is the Job's service "
+                           "account bound to the backend's Google service account?" % status)
+    iam = (env.get("IAM_CREDENTIALS_ENDPOINT") or "https://iamcredentials.googleapis.com").rstrip("/")
+    status, out = _http_json(
+        "POST", "%s/v1/projects/-/serviceAccounts/%s:generateAccessToken" % (iam, env["GCP_SERVICE_ACCOUNT"]),
+        {"Authorization": "Bearer " + data["access_token"]},
+        body={"scope": ["https://www.googleapis.com/auth/cloud-platform"]}, timeout=timeout)
+    if status != 200 or not out.get("accessToken"):
+        raise RuntimeError("impersonating %s failed (HTTP %s): %s: %s" % (
+            (env["GCP_SERVICE_ACCOUNT"], status) + _cloud_error(out)))
+    return out["accessToken"]
+
+
+def vertex_preflight(env, model_id, api):
+    """One tiny request to Claude on Vertex. Returns "ok" when it answers, else (code, message) of the refusal."""
+    token = gcp_vertex_token(env, timeout=min(30, api.remaining()))
+    vertex = (env.get("VERTEX_ENDPOINT") or "https://aiplatform.googleapis.com").rstrip("/")
+    region = (env.get("GCP_REGION") or "global").strip()
+    url = "%s/v1/projects/%s/locations/%s/publishers/anthropic/models/%s:rawPredict" % (
+        vertex, env["GCP_PROJECT_ID"], region, model_id)
+    status, data = _http_json("POST", url, {"Authorization": "Bearer " + token}, body={
+        "anthropic_version": "vertex-2023-10-16", "max_tokens": 1,
+        "messages": [{"role": "user", "content": "ping"}],
+    }, timeout=min(30, api.remaining()))
+    if status == 200:
+        log("  Claude answers on Vertex (%s)" % model_id)
+        return "ok"
+    if status in (403, 404):
+        code, message = _cloud_error(data)
+        return str(status), message or code
+    raise RuntimeError("Vertex check failed (HTTP %s): %s: %s" % ((status,) + _cloud_error(data)))
+
+
 def llm_models(env, api, step, provider_type, models):
     """The models to register after the cloud's own pre-steps, or None to skip the LLM steps (logged)."""
     if provider_type == "azurefoundry":
@@ -296,6 +341,16 @@ def llm_models(env, api, step, provider_type, models):
                 log(AZURE_NOT_AVAILABLE.format(code=code, message=message))
                 return None
             return [m for m in models if m["modelId"] in names]
+    if provider_type == "gcpvertex" and models:
+        model_id = (env.get("GCP_PREFLIGHT_MODEL") or "").strip() or models[0]["modelId"]
+        result = step("Vertex check", vertex_preflight, env, model_id, api)
+        if result is None:
+            log("LLM: skipping provider, models, mapping (Vertex check failed)")
+            return None
+        if result != "ok":
+            code, message = result
+            log(VERTEX_NOT_ENABLED.format(project=env["GCP_PROJECT_ID"], code=code, message=message))
+            return None
     return models
 
 
