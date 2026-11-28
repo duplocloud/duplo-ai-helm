@@ -115,7 +115,9 @@ def make_handler(fake):
                         return self._send(400, {"error": {"code": "MarketplacePurchaseEligibilityFailed",
                                                           "message": "offer not eligible"}})
                     body = self._body()
-                    if not body["properties"].get("modelProviderData"):
+                    version = (self.path.split("api-version=", 1) + [""])[1].split("&")[0]
+                    # Older API versions drop modelProviderData, so Azure reports it missing.
+                    if not body["properties"].get("modelProviderData") or version < "2025-12-01":
                         return self._send(400, {"error": {"code": "InvalidModelProviderData", "message":
                                                           "ModelProviderData is required for Anthropic model deployments "
                                                           "but was not provided. Please provide all required fields: "

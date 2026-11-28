@@ -197,7 +197,7 @@ def _cloud_error(data):
     return "", str(data)[:300]
 
 
-AZURE_ARM_API = "2024-10-01"
+AZURE_ARM_API = "2025-12-01"  # the first GA version that accepts modelProviderData (Anthropic deployments)
 AZURE_NEEDS_ORGANIZATION = (
     "Azure deploys Claude only with the organization that will use it ({code}: {message}). Set "
     "helpdesk.values.foundry.organization (name, industry, country: a two-letter code such as US) in the Terraform, or "
