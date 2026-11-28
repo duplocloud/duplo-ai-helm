@@ -204,8 +204,9 @@ AZURE_NOT_AVAILABLE = (
     "was not created.")
 
 
-def azure_arm_token(env, timeout=30):
-    """An Azure Resource Manager token for the pod's workload identity (the AKS webhook injects the env)."""
+def azure_arm_token(env, api):
+    """An Azure Resource Manager token for the pod's workload identity (the AKS webhook injects the env). Retries,
+    within the run budget, while the identity's federated credential (created just before the install) propagates."""
     path = env.get("AZURE_FEDERATED_TOKEN_FILE") or ""
     if not path or not os.path.exists(path):
         raise RuntimeError("no workload identity token (AZURE_FEDERATED_TOKEN_FILE): is the pod labelled "
@@ -213,29 +214,48 @@ def azure_arm_token(env, timeout=30):
     with open(path) as f:
         assertion = f.read().strip()
     authority = (env.get("AZURE_AUTHORITY_HOST") or "https://login.microsoftonline.com/").rstrip("/") + "/"
-    status, data = _http_json("POST", "%s%s/oauth2/v2.0/token" % (authority, env.get("AZURE_TENANT_ID", "")), form={
-        "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-        "client_assertion": assertion,
-        "client_id": env.get("AZURE_CLIENT_ID", ""),
-        "grant_type": "client_credentials",
-        "scope": "https://management.azure.com/.default",
-    }, timeout=timeout)
+    while True:
+        status, data = _http_json(
+            "POST", "%s%s/oauth2/v2.0/token" % (authority, env.get("AZURE_TENANT_ID", "")), form={
+                "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+                "client_assertion": assertion,
+                "client_id": env.get("AZURE_CLIENT_ID", ""),
+                "grant_type": "client_credentials",
+                "scope": "https://management.azure.com/.default",
+            }, timeout=min(30, api.remaining()))
+        pending = "AADSTS700213" in str(data.get("error_description") or "")  # no matching federated credential yet
+        if status != 200 and pending and api.remaining() > 30:
+            log("  Azure: federated credential not active yet; retrying in 10 s")
+            api.sleep(10)
+            continue
+        break
     if status != 200 or not data.get("access_token"):
         raise RuntimeError("Azure token exchange failed (HTTP %s): %s" % (
             status, data.get("error_description") or data.get("error") or data))
     return data["access_token"]
 
 
+def _arm(api, method, url, headers, body=None):
+    """An Azure Resource Manager call. Retries 403 AuthorizationFailed within the run budget: the backend identity's
+    role assignments are created just before the install and take minutes to apply."""
+    while True:
+        status, data = _http_json(method, url, headers, body=body, timeout=min(30, api.remaining()))
+        if status == 403 and _cloud_error(data)[0] == "AuthorizationFailed" and api.remaining() > 30:
+            log("  Azure: no access yet (role assignment still propagating); retrying in 15 s")
+            api.sleep(15)
+            continue
+        return status, data
+
+
 def ensure_azure_deployments(env, deployments, api):
     """Create the missing Claude deployments on the Foundry account; never touch existing ones.
 
     Returns (names that are ready, (code, message) of the first refusal or None)."""
-    token = azure_arm_token(env, timeout=min(30, api.remaining()))
+    token = azure_arm_token(env, api)
     headers = {"Authorization": "Bearer " + token}
     base = (env.get("ARM_ENDPOINT") or "https://management.azure.com").rstrip("/") + \
         env["AZURE_FOUNDRY_ACCOUNT_ID"].rstrip("/") + "/deployments"
-    status, data = _http_json("GET", "%s?api-version=%s" % (base, AZURE_ARM_API), headers,
-                              timeout=min(30, api.remaining()))
+    status, data = _arm(api, "GET", "%s?api-version=%s" % (base, AZURE_ARM_API), headers)
     if status != 200:
         raise RuntimeError("listing the Foundry deployments failed (HTTP %s): %s: %s" % ((status,) + _cloud_error(data)))
     existing = {d.get("name"): d for d in data.get("value") or []}
@@ -246,12 +266,12 @@ def ensure_azure_deployments(env, deployments, api):
             log("  deployment %r exists, leaving it alone" % name)
             ready.append(name)
             continue
-        status, data = _http_json("PUT", "%s/%s?api-version=%s" % (base, urllib.parse.quote(name), AZURE_ARM_API),
-                                  headers, body={
+        status, data = _arm(api, "PUT", "%s/%s?api-version=%s" % (base, urllib.parse.quote(name), AZURE_ARM_API),
+                            headers, body={
                                       "sku": {"name": "GlobalStandard", "capacity": int(d.get("capacity") or 1)},
                                       "properties": {"model": {"format": "Anthropic", "name": d["model"],
                                                                "version": str(d["version"])}},
-                                  }, timeout=min(30, api.remaining()))
+                            })
         if status in (200, 201):
             log("  created deployment %r (%s %s)" % (name, d["model"], d["version"]))
             pending.append(name)
@@ -263,8 +283,8 @@ def ensure_azure_deployments(env, deployments, api):
     while pending and api.remaining() > 5:
         still = []
         for name in pending:
-            status, data = _http_json("GET", "%s/%s?api-version=%s" % (base, urllib.parse.quote(name), AZURE_ARM_API),
-                                      headers, timeout=min(30, api.remaining()))
+            status, data = _arm(api, "GET", "%s/%s?api-version=%s" % (base, urllib.parse.quote(name), AZURE_ARM_API),
+                                headers)
             state = ((data.get("properties") or {}).get("provisioningState") or "").lower()
             if state == "succeeded":
                 ready.append(name)

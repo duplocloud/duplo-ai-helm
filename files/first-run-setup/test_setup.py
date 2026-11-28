@@ -39,6 +39,8 @@ class FakeBackend:
         self.az_deployments = {}
         self.az_refuse = set()
         self.az_tokens = []  # client assertions the token endpoint received
+        self.az_fic_pending = 0  # token exchanges that fail first (federated credential still propagating)
+        self.az_forbidden = 0  # Azure calls that answer 403 AuthorizationFailed first (role assignment propagating)
         # GCP: Vertex models that answer 404 (not enabled in Model Garden), and the rawPredict bodies received.
         self.vertex_missing = set()
         self.vertex_calls = []
@@ -93,10 +95,17 @@ def make_handler(fake):
                 n = int(self.headers.get("Content-Length") or 0)
                 form = dict(x.split("=", 1) for x in self.rfile.read(n).decode().split("&"))
                 fake.az_tokens.append(form)
+                if fake.az_fic_pending > 0:
+                    fake.az_fic_pending -= 1
+                    return self._send(400, {"error": "invalid_client", "error_description":
+                                            "AADSTS700213: No matching federated identity record found"})
                 return self._send(200, {"access_token": "arm-token", "expires_in": 3600})
             if "/providers/Microsoft.CognitiveServices/accounts/" in path:
                 if self.headers.get("Authorization") != "Bearer arm-token":
                     return self._send(401, {"error": {"code": "Unauthorized", "message": "no"}})
+                if fake.az_forbidden > 0:
+                    fake.az_forbidden -= 1
+                    return self._send(403, {"error": {"code": "AuthorizationFailed", "message": "no access yet"}})
                 tail = path.split("/deployments", 1)[1] if "/deployments" in path else None
                 if method == "GET" and tail in ("", "/"):
                     return self._send(200, {"value": list(fake.az_deployments.values())})
@@ -409,6 +418,22 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.fake.az_tokens[0]["client_assertion"], "federated-jwt")
         self.assertEqual(sorted(m["modelId"] for m in self.fake.items("Models")),
                          ["claude-haiku-4-5", "claude-opus-4-7", "claude-sonnet-4-6"])
+
+    def test_azure_waits_for_role_propagation(self):
+        # Azure role assignments take minutes to apply; a 403 right after install is not a refusal.
+        self.use_azure_deploy()
+        self.fake.az_forbidden = 3
+        out = self.run_logged()
+        self.assertNotIn("not available", out)
+        self.assertEqual(sorted(m["modelId"] for m in self.fake.items("Models")),
+                         ["claude-haiku-4-5", "claude-opus-4-7", "claude-sonnet-4-6"])
+
+    def test_azure_waits_for_federated_credential(self):
+        self.use_azure_deploy()
+        self.fake.az_fic_pending = 2
+        out = self.run_logged()
+        self.assertNotIn("FAILED", out)
+        self.assertEqual(len(self.fake.items("Models")), 3)
 
     def test_azure_deploy_refused_skips_llm(self):
         self.use_azure_deploy()
