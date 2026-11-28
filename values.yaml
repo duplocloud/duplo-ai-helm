@@ -1208,6 +1208,12 @@ firstRunSetup:
       accountId: ''
       # -- Claude deployments setup creates (best-effort): [{name, model, version, capacity}]. Models are their names.
       deployments: []
+      # -- The organization that will use Claude. Azure requires it on every Anthropic deployment and asks for the real
+      # organization's values: name, industry (e.g. Technology) and country (two-letter code, e.g. US).
+      organization:
+        name: ''
+        industry: ''
+        country: ''
     gcpVertex:
       # -- Project that runs Vertex AI.
       projectId: ''

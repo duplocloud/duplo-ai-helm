@@ -198,6 +198,11 @@ def _cloud_error(data):
 
 
 AZURE_ARM_API = "2024-10-01"
+AZURE_NEEDS_ORGANIZATION = (
+    "Azure deploys Claude only with the organization that will use it ({code}: {message}). Set "
+    "helpdesk.values.foundry.organization (name, industry, country: a two-letter code such as US) in the Terraform, or "
+    "firstRunSetup.llm.azureFoundry.organization in the chart, then re-run first-run setup; the LLM provider was not "
+    "created.")
 AZURE_NOT_AVAILABLE = (
     "Anthropic models are not available to this Azure subscription ({code}: {message}). Enable Claude for the "
     'subscription in Azure AI Foundry, or set helpdesk.values.foundry.mode to "existing" or "none"; the LLM provider '
@@ -259,6 +264,11 @@ def ensure_azure_deployments(env, deployments, api):
     if status != 200:
         raise RuntimeError("listing the Foundry deployments failed (HTTP %s): %s: %s" % ((status,) + _cloud_error(data)))
     existing = {d.get("name"): d for d in data.get("value") or []}
+    # Azure requires the organization using an Anthropic model on every Claude deployment.
+    org = {k: (env.get(v) or "").strip() for k, v in (("organizationName", "AZURE_FOUNDRY_ORG_NAME"),
+                                                     ("industry", "AZURE_FOUNDRY_ORG_INDUSTRY"),
+                                                     ("countryCode", "AZURE_FOUNDRY_ORG_COUNTRY"))}
+    properties_extra = {"modelProviderData": dict(org, countryCode=org["countryCode"].upper())} if all(org.values()) else {}
     ready, pending, refusal = [], [], None
     for d in deployments:
         name = d["name"]
@@ -268,9 +278,9 @@ def ensure_azure_deployments(env, deployments, api):
             continue
         status, data = _arm(api, "PUT", "%s/%s?api-version=%s" % (base, urllib.parse.quote(name), AZURE_ARM_API),
                             headers, body={
-                                      "sku": {"name": "GlobalStandard", "capacity": int(d.get("capacity") or 1)},
-                                      "properties": {"model": {"format": "Anthropic", "name": d["model"],
-                                                               "version": str(d["version"])}},
+                                "sku": {"name": "GlobalStandard", "capacity": int(d.get("capacity") or 1)},
+                                "properties": dict(properties_extra, model={
+                                    "format": "Anthropic", "name": d["model"], "version": str(d["version"])}),
                             })
         if status in (200, 201):
             log("  created deployment %r (%s %s)" % (name, d["model"], d["version"]))
@@ -358,7 +368,8 @@ def llm_models(env, api, step, provider_type, models):
             names, refusal = result
             if not names:
                 code, message = refusal or ("NoDeployment", "no Claude deployment became ready")
-                log(AZURE_NOT_AVAILABLE.format(code=code, message=message))
+                text = AZURE_NEEDS_ORGANIZATION if code == "InvalidModelProviderData" else AZURE_NOT_AVAILABLE
+                log(text.format(code=code, message=message))
                 return None
             return [m for m in models if m["modelId"] in names]
     if provider_type == "gcpvertex" and models:

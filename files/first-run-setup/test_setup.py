@@ -115,6 +115,11 @@ def make_handler(fake):
                         return self._send(400, {"error": {"code": "MarketplacePurchaseEligibilityFailed",
                                                           "message": "offer not eligible"}})
                     body = self._body()
+                    if not body["properties"].get("modelProviderData"):
+                        return self._send(400, {"error": {"code": "InvalidModelProviderData", "message":
+                                                          "ModelProviderData is required for Anthropic model deployments "
+                                                          "but was not provided. Please provide all required fields: "
+                                                          "industry, organizationName, and countryCode."}})
                     d = {"name": name, "sku": body["sku"], "properties": dict(body["properties"],
                                                                              provisioningState="Succeeded")}
                     fake.az_deployments[name] = d
@@ -397,6 +402,9 @@ class SetupTest(unittest.TestCase):
             "AZURE_TENANT_ID": "tenant-1",
             "AZURE_AUTHORITY_HOST": self.env["HD_API_BASE"] + "/",
             "ARM_ENDPOINT": self.env["HD_API_BASE"],
+            "AZURE_FOUNDRY_ORG_NAME": "Contoso",
+            "AZURE_FOUNDRY_ORG_INDUSTRY": "Law",
+            "AZURE_FOUNDRY_ORG_COUNTRY": "US",
         })
 
     def run_logged(self):
@@ -415,6 +423,8 @@ class SetupTest(unittest.TestCase):
         sonnet = self.fake.az_deployments["claude-sonnet-4-6"]
         self.assertEqual(sonnet["sku"], {"name": "GlobalStandard", "capacity": 1})
         self.assertEqual(sonnet["properties"]["model"], {"format": "Anthropic", "name": "claude-sonnet-4-6", "version": "1"})
+        self.assertEqual(sonnet["properties"]["modelProviderData"],
+                         {"organizationName": "Contoso", "industry": "Law", "countryCode": "US"})
         self.assertEqual(self.fake.az_tokens[0]["client_assertion"], "federated-jwt")
         self.assertEqual(sorted(m["modelId"] for m in self.fake.items("Models")),
                          ["claude-haiku-4-5", "claude-opus-4-7", "claude-sonnet-4-6"])
@@ -445,6 +455,17 @@ class SetupTest(unittest.TestCase):
         self.assertIn("Anthropic models are not available to this Azure subscription "
                       "(MarketplacePurchaseEligibilityFailed: offer not eligible)", out)
         self.assertIn('set helpdesk.values.foundry.mode to "existing" or "none"', out)
+
+    def test_azure_without_organization_says_what_to_set(self):
+        # Azure deploys Claude only with the organization using it; without it the Job names the input to set.
+        self.use_azure_deploy()
+        for k in ("AZURE_FOUNDRY_ORG_NAME", "AZURE_FOUNDRY_ORG_INDUSTRY", "AZURE_FOUNDRY_ORG_COUNTRY"):
+            self.env[k] = ""
+        out = self.run_logged()
+        self.assertEqual(self.fake.items("Providers"), [])
+        self.assertIn("Azure deploys Claude only with the organization that will use it", out)
+        self.assertIn("helpdesk.values.foundry.organization", out)
+        self.assertNotIn("not available to this Azure subscription", out)
 
     def test_azure_partial_deployments(self):
         self.use_azure_deploy()
