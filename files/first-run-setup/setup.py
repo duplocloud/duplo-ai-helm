@@ -21,6 +21,7 @@ The Job must never fail the Helm release, so main() always returns 0 and logs wh
 """
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -276,14 +277,23 @@ def ensure_azure_deployments(env, deployments, api):
             log("  deployment %r exists, leaving it alone" % name)
             ready.append(name)
             continue
-        status, data = _arm(api, "PUT", "%s/%s?api-version=%s" % (base, urllib.parse.quote(name), AZURE_ARM_API),
-                            headers, body={
-                                "sku": {"name": "GlobalStandard", "capacity": int(d.get("capacity") or 1)},
-                                "properties": dict(properties_extra, model={
-                                    "format": "Anthropic", "name": d["model"], "version": str(d["version"])}),
-                            })
+        capacity = int(d.get("capacity") or 1)
+        for _ in range(2):
+            status, data = _arm(api, "PUT", "%s/%s?api-version=%s" % (base, urllib.parse.quote(name), AZURE_ARM_API),
+                                headers, body={
+                                    "sku": {"name": "GlobalStandard", "capacity": capacity},
+                                    "properties": dict(properties_extra, model={
+                                        "format": "Anthropic", "name": d["model"], "version": str(d["version"])}),
+                                })
+            # Less Claude quota than the requested capacity: retry once with what the subscription has left.
+            available = re.search(r"only (\d+) quota units are available", _cloud_error(data)[1])
+            if status in (200, 201) or _cloud_error(data)[0] != "InsufficientQuota" or not available \
+                    or not 0 < int(available.group(1)) < capacity:
+                break
+            log("  deployment %r: only %s quota units available, deploying with that" % (name, available.group(1)))
+            capacity = int(available.group(1))
         if status in (200, 201):
-            log("  created deployment %r (%s %s)" % (name, d["model"], d["version"]))
+            log("  created deployment %r (%s %s, capacity %d)" % (name, d["model"], d["version"], capacity))
             pending.append(name)
         else:
             code, message = _cloud_error(data)
