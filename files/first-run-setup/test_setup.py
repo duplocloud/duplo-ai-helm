@@ -2,7 +2,9 @@
 
 Run: python3 -m unittest files/first-run-setup/test_setup.py -v
 """
+import contextlib
 import copy
+import io
 import json
 import os
 import sys
@@ -33,6 +35,10 @@ class FakeBackend:
         self.reject = False
         self.fail_5xx = False
         self.fail_create = set()  # lowercase collection names whose create answers 400
+        # Azure: the Foundry account's deployments by name, and the names whose create Azure refuses ("*" = all).
+        self.az_deployments = {}
+        self.az_refuse = set()
+        self.az_tokens = []  # client assertions the token endpoint received
 
     def coll(self, name):
         return self.data.setdefault(name.lower(), {})
@@ -80,6 +86,31 @@ def make_handler(fake):
                 self.end_headers()
                 self.wfile.write(raw)
                 return
+            if path.endswith("/oauth2/v2.0/token") and method == "POST":
+                n = int(self.headers.get("Content-Length") or 0)
+                form = dict(x.split("=", 1) for x in self.rfile.read(n).decode().split("&"))
+                fake.az_tokens.append(form)
+                return self._send(200, {"access_token": "arm-token", "expires_in": 3600})
+            if "/providers/Microsoft.CognitiveServices/accounts/" in path:
+                if self.headers.get("Authorization") != "Bearer arm-token":
+                    return self._send(401, {"error": {"code": "Unauthorized", "message": "no"}})
+                tail = path.split("/deployments", 1)[1] if "/deployments" in path else None
+                if method == "GET" and tail in ("", "/"):
+                    return self._send(200, {"value": list(fake.az_deployments.values())})
+                name = (tail or "").strip("/")
+                if method == "PUT" and name:
+                    if "*" in fake.az_refuse or name in fake.az_refuse:
+                        return self._send(400, {"error": {"code": "MarketplacePurchaseEligibilityFailed",
+                                                          "message": "offer not eligible"}})
+                    body = self._body()
+                    d = {"name": name, "sku": body["sku"], "properties": dict(body["properties"],
+                                                                             provisioningState="Succeeded")}
+                    fake.az_deployments[name] = d
+                    return self._send(201, d)
+                if method == "GET" and name:
+                    d = fake.az_deployments.get(name)
+                    return self._send(200, d) if d else self._send(404, {"error": {"code": "NotFound", "message": "no"}})
+                return self._send(404, {"error": {"code": "NoRoute", "message": path}})
             if fake.fail_5xx:
                 return self._send(503, {"message": "degraded"})
             if fake.reject or self.headers.get("Authorization") != "Bearer dahp_test":
@@ -313,6 +344,75 @@ class SetupTest(unittest.TestCase):
         self.env["GCP_REGION"] = "global"
         self.env["GCP_SERVICE_ACCOUNT"] = "llm@proj-1.iam.gserviceaccount.com"
         self.env["MODELS_JSON"] = json.dumps([{"modelId": "claude-sonnet-4-6", "displayName": "Claude Sonnet 4.6"}])
+
+    ACCOUNT = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/acme"
+    DEPLOY = [{"name": n, "model": n, "version": v, "capacity": 1} for n, v in
+              (("claude-sonnet-4-6", "1"), ("claude-opus-4-7", "1"), ("claude-haiku-4-5", "20251001"))]
+
+    def use_azure_deploy(self):
+        self.use_azure()
+        token = os.path.join(self.tmp.name, "azure-token")
+        with open(token, "w") as f:
+            f.write("federated-jwt")
+        self.env.update({
+            "AZURE_FOUNDRY_ACCOUNT_ID": self.ACCOUNT,
+            "AZURE_FOUNDRY_DEPLOY": json.dumps(self.DEPLOY),
+            "MODELS_JSON": json.dumps([{"modelId": d["name"], "displayName": d["name"]} for d in self.DEPLOY]),
+            "AZURE_FEDERATED_TOKEN_FILE": token,
+            "AZURE_CLIENT_ID": "cid-1",
+            "AZURE_TENANT_ID": "tenant-1",
+            "AZURE_AUTHORITY_HOST": self.env["HD_API_BASE"] + "/",
+            "ARM_ENDPOINT": self.env["HD_API_BASE"],
+        })
+
+    def run_logged(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.run_main(), 0)
+        return out.getvalue()
+
+    def test_azure_creates_missing_deployments(self):
+        self.use_azure_deploy()
+        self.fake.az_deployments["claude-haiku-4-5"] = {"name": "claude-haiku-4-5", "properties": {
+            "provisioningState": "Succeeded", "model": {"format": "Anthropic", "name": "claude-haiku-4-5"}}}
+        self.run_logged()
+        puts = [c for c in self.fake.calls if c[0] == "PUT" and "/deployments/" in c[1]]
+        self.assertEqual(sorted(c[1].rsplit("/", 1)[1] for c in puts), ["claude-opus-4-7", "claude-sonnet-4-6"])
+        sonnet = self.fake.az_deployments["claude-sonnet-4-6"]
+        self.assertEqual(sonnet["sku"], {"name": "GlobalStandard", "capacity": 1})
+        self.assertEqual(sonnet["properties"]["model"], {"format": "Anthropic", "name": "claude-sonnet-4-6", "version": "1"})
+        self.assertEqual(self.fake.az_tokens[0]["client_assertion"], "federated-jwt")
+        self.assertEqual(sorted(m["modelId"] for m in self.fake.items("Models")),
+                         ["claude-haiku-4-5", "claude-opus-4-7", "claude-sonnet-4-6"])
+
+    def test_azure_deploy_refused_skips_llm(self):
+        self.use_azure_deploy()
+        self.fake.az_refuse = {"*"}
+        out = self.run_logged()
+        for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
+            self.assertEqual(self.fake.items(coll), [], coll)
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+        self.assertIn("Anthropic models are not available to this Azure subscription "
+                      "(MarketplacePurchaseEligibilityFailed: offer not eligible)", out)
+        self.assertIn('set helpdesk.values.foundry.mode to "existing" or "none"', out)
+
+    def test_azure_partial_deployments(self):
+        self.use_azure_deploy()
+        self.fake.az_refuse = {"claude-opus-4-7"}
+        self.run_logged()
+        self.assertEqual(sorted(m["modelId"] for m in self.fake.items("Models")),
+                         ["claude-haiku-4-5", "claude-sonnet-4-6"])
+        mapping = self.fake.items("ModelMappings")[0]
+        sonnet = next(m for m in self.fake.items("Models") if m["modelId"] == "claude-sonnet-4-6")
+        self.assertEqual(mapping["defaultModelId"], sonnet["id"])
+
+    def test_azure_no_federated_token(self):
+        self.use_azure_deploy()
+        os.remove(self.env["AZURE_FEDERATED_TOKEN_FILE"])
+        out = self.run_logged()
+        self.assertIn("FAILED Azure Claude deployments", out)
+        self.assertEqual(self.fake.items("Providers"), [])
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
 
     def test_azure_provider_seeds(self):
         self.use_azure()
