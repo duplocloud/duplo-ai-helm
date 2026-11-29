@@ -184,6 +184,8 @@ def _http_json(method, url, headers=None, body=None, form=None, timeout=30):
     except urllib.error.HTTPError as e:
         status, raw = e.code, e.read()
         e.close()
+    except (urllib.error.URLError, OSError) as e:  # DNS, refused, reset, timeout: status 0, so callers can retry
+        return 0, {"error": {"code": "NetworkError", "message": str(getattr(e, "reason", e))}}
     try:
         return status, (json.loads(raw) if raw else {})
     except ValueError:
@@ -200,10 +202,10 @@ def _cloud_error(data):
 
 AZURE_ARM_API = "2025-12-01"  # the first GA version that accepts modelProviderData (Anthropic deployments)
 AZURE_NEEDS_ORGANIZATION = (
-    "Azure deploys Claude only with the organization that will use it ({code}: {message}). Set "
-    "helpdesk.values.foundry.organization (name, industry, country: a two-letter code such as US) in the Terraform, or "
-    "firstRunSetup.llm.azureFoundry.organization in the chart, then re-run first-run setup; the LLM provider was not "
-    "created.")
+    "Azure deploys Claude only with the organization that will use it ({code}: {message}). Enter your organization's "
+    "name, industry and country on the Cloud Setup Helpdesk step (Terraform: helpdesk.values.organization_name, "
+    "organization_industry, organization_country; chart: firstRunSetup.llm.azureFoundry.organization), then re-run "
+    "first-run setup; the LLM provider was not created.")
 AZURE_NOT_AVAILABLE = (
     "Anthropic models are not available to this Azure subscription ({code}: {message}). Enable Claude for the "
     'subscription in Azure AI Foundry, or set helpdesk.values.foundry.mode to "existing" or "none"; the LLM provider '
@@ -229,7 +231,9 @@ def azure_arm_token(env, api):
                 "grant_type": "client_credentials",
                 "scope": "https://management.azure.com/.default",
             }, timeout=min(30, api.remaining()))
-        pending = "AADSTS700213" in str(data.get("error_description") or "")  # no matching federated credential yet
+        # No matching federated credential yet (both codes are seen while one propagates), or a network blip.
+        detail = str(data.get("error_description") or "")
+        pending = status == 0 or "AADSTS700213" in detail or "AADSTS70021:" in detail
         if status != 200 and pending and api.remaining() > 30:
             log("  Azure: federated credential not active yet; retrying in 10 s")
             api.sleep(10)
@@ -249,6 +253,10 @@ def _arm(api, method, url, headers, body=None):
         if status == 403 and _cloud_error(data)[0] == "AuthorizationFailed" and api.remaining() > 30:
             log("  Azure: no access yet (role assignment still propagating); retrying in 15 s")
             api.sleep(15)
+            continue
+        if status == 0 and api.remaining() > 30:
+            log("  Azure: network error (%s); retrying in 5 s" % _cloud_error(data)[1])
+            api.sleep(5)
             continue
         return status, data
 
@@ -274,8 +282,17 @@ def ensure_azure_deployments(env, deployments, api):
     for d in deployments:
         name = d["name"]
         if name in existing:
-            log("  deployment %r exists, leaving it alone" % name)
-            ready.append(name)
+            state = ((existing[name].get("properties") or {}).get("provisioningState") or "")
+            if state.lower() in ("failed", "canceled"):
+                # Never touch an existing deployment; one that can't serve is not registered.
+                log("  deployment %r exists but is %s; not registered (delete it and re-run setup)" % (name, state))
+                refusal = refusal or ("DeploymentFailed", "deployment %s is %s" % (name, state))
+            elif state.lower() == "succeeded":
+                log("  deployment %r exists, leaving it alone" % name)
+                ready.append(name)
+            else:
+                log("  deployment %r exists and is %s; waiting for it" % (name, state or "provisioning"))
+                pending.append(name)
             continue
         capacity = int(d.get("capacity") or 1)
         for _ in range(2):
@@ -324,46 +341,77 @@ def ensure_azure_deployments(env, deployments, api):
 VERTEX_NOT_ENABLED = (
     "Claude is not enabled in Vertex AI Model Garden for project {project} ({code}: {message}). Enable the Anthropic "
     "Claude models there, then re-run first-run setup; the LLM provider was not created.")
+VERTEX_FORBIDDEN = (
+    "Vertex AI refused Claude for project {project} ({code}: {message}). Either the Anthropic Claude models are not "
+    "enabled in Vertex AI Model Garden (enable them there), or the Vertex service account's roles/aiplatform.user grant "
+    "is not active; then re-run first-run setup. The LLM provider was not created.")
+# GCP IAM grants made just before the install usually apply within a couple of minutes, but can take up to seven.
+GCP_IAM_WAIT_SECONDS = 420
 
 
-def gcp_vertex_token(env, timeout=30):
+def _gcp_retry(api, started, status, what):
+    """True (after sleeping) when a GCP 403 or network error should be retried: IAM may still be propagating."""
+    if status not in (0, 403) or api.remaining() <= 30 or api.clock() - started >= GCP_IAM_WAIT_SECONDS:
+        return False
+    log("  GCP: %s (HTTP %s; IAM grants can take minutes to apply); retrying in 15 s" % (what, status))
+    api.sleep(15)
+    return True
+
+
+def gcp_vertex_token(env, api, started):
     """A token for the Vertex service account: the pod's GKE workload identity, then IAM Credentials impersonation."""
     host = env.get("GCE_METADATA_HOST") or "metadata.google.internal"
     status, data = _http_json(
         "GET", "http://%s/computeMetadata/v1/instance/service-accounts/default/token" % host,
-        {"Metadata-Flavor": "Google"}, timeout=timeout)
+        {"Metadata-Flavor": "Google"}, timeout=min(30, api.remaining()))
     if status != 200 or not data.get("access_token"):
         raise RuntimeError("no GKE workload identity token from the metadata server (HTTP %s): is the Job's service "
                            "account bound to the backend's Google service account?" % status)
     iam = (env.get("IAM_CREDENTIALS_ENDPOINT") or "https://iamcredentials.googleapis.com").rstrip("/")
-    status, out = _http_json(
-        "POST", "%s/v1/projects/-/serviceAccounts/%s:generateAccessToken" % (iam, env["GCP_SERVICE_ACCOUNT"]),
-        {"Authorization": "Bearer " + data["access_token"]},
-        body={"scope": ["https://www.googleapis.com/auth/cloud-platform"]}, timeout=timeout)
-    if status != 200 or not out.get("accessToken"):
-        raise RuntimeError("impersonating %s failed (HTTP %s): %s: %s" % (
-            (env["GCP_SERVICE_ACCOUNT"], status) + _cloud_error(out)))
-    return out["accessToken"]
+    while True:
+        status, out = _http_json(
+            "POST", "%s/v1/projects/-/serviceAccounts/%s:generateAccessToken" % (iam, env["GCP_SERVICE_ACCOUNT"]),
+            {"Authorization": "Bearer " + data["access_token"]},
+            body={"scope": ["https://www.googleapis.com/auth/cloud-platform"]}, timeout=min(30, api.remaining()))
+        if status == 200 and out.get("accessToken"):
+            return out["accessToken"]
+        if not _gcp_retry(api, started, status, "cannot impersonate %s yet" % env["GCP_SERVICE_ACCOUNT"]):
+            raise RuntimeError("impersonating %s failed (HTTP %s): %s: %s" % (
+                (env["GCP_SERVICE_ACCOUNT"], status) + _cloud_error(out)))
+
+
+def vertex_endpoint(env):
+    """The Vertex AI API host: global, or the region's own host (e.g. us-east5-aiplatform.googleapis.com)."""
+    if (env.get("VERTEX_ENDPOINT") or "").strip():
+        return env["VERTEX_ENDPOINT"].strip().rstrip("/")
+    region = (env.get("GCP_REGION") or "global").strip()
+    return "https://aiplatform.googleapis.com" if region == "global" else "https://%s-aiplatform.googleapis.com" % region
 
 
 def vertex_preflight(env, model_id, api):
-    """One tiny request to Claude on Vertex. Returns "ok" when it answers, else (code, message) of the refusal."""
-    token = gcp_vertex_token(env, timeout=min(30, api.remaining()))
-    vertex = (env.get("VERTEX_ENDPOINT") or "https://aiplatform.googleapis.com").rstrip("/")
+    """One tiny request to Claude on Vertex. Returns "ok" when it answers, else (code, message, text) of the refusal,
+    text being the message template to log."""
+    started = api.clock()
+    token = gcp_vertex_token(env, api, started)
     region = (env.get("GCP_REGION") or "global").strip()
     url = "%s/v1/projects/%s/locations/%s/publishers/anthropic/models/%s:rawPredict" % (
-        vertex, env["GCP_PROJECT_ID"], region, model_id)
-    status, data = _http_json("POST", url, {"Authorization": "Bearer " + token}, body={
-        "anthropic_version": "vertex-2023-10-16", "max_tokens": 1,
-        "messages": [{"role": "user", "content": "ping"}],
-    }, timeout=min(30, api.remaining()))
-    if status == 200:
-        log("  Claude answers on Vertex (%s)" % model_id)
-        return "ok"
-    if status in (403, 404):
-        code, message = _cloud_error(data)
-        return str(status), message or code
-    raise RuntimeError("Vertex check failed (HTTP %s): %s: %s" % ((status,) + _cloud_error(data)))
+        vertex_endpoint(env), env["GCP_PROJECT_ID"], region, model_id)
+    while True:
+        status, data = _http_json("POST", url, {"Authorization": "Bearer " + token}, body={
+            "anthropic_version": "vertex-2023-10-16", "max_tokens": 1,
+            "messages": [{"role": "user", "content": "ping"}],
+        }, timeout=min(30, api.remaining()))
+        if status == 200:
+            log("  Claude answers on Vertex (%s)" % model_id)
+            return "ok"
+        if not _gcp_retry(api, started, status, "Vertex AI refused the check call"):
+            break
+    code, message = _cloud_error(data)
+    if status == 404:
+        return str(status), message or code, VERTEX_NOT_ENABLED
+    if status == 403:
+        return str(status), message or code, VERTEX_FORBIDDEN
+    raise RuntimeError("Vertex check failed (HTTP %s): %s: %s" % ((status, code, message)))
 
 
 def llm_models(env, api, step, provider_type, models):
@@ -381,7 +429,12 @@ def llm_models(env, api, step, provider_type, models):
                 text = AZURE_NEEDS_ORGANIZATION if code == "InvalidModelProviderData" else AZURE_NOT_AVAILABLE
                 log(text.format(code=code, message=message))
                 return None
-            return [m for m in models if m["modelId"] in names]
+            matched = [m for m in models if m["modelId"] in names]
+            if not matched:
+                log("LLM: skipping provider, models, mapping (none of firstRunSetup.llm.models matches a ready "
+                    "deployment: %s)" % ", ".join(names))
+                return None
+            return matched
     if provider_type == "gcpvertex" and models:
         model_id = (env.get("GCP_PREFLIGHT_MODEL") or "").strip() or models[0]["modelId"]
         result = step("Vertex check", vertex_preflight, env, model_id, api)
@@ -389,8 +442,8 @@ def llm_models(env, api, step, provider_type, models):
             log("LLM: skipping provider, models, mapping (Vertex check failed)")
             return None
         if result != "ok":
-            code, message = result
-            log(VERTEX_NOT_ENABLED.format(project=env["GCP_PROJECT_ID"], code=code, message=message))
+            code, message, text = result
+            log(text.format(project=env["GCP_PROJECT_ID"], code=code, message=message))
             return None
     return models
 

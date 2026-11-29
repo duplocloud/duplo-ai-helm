@@ -45,6 +45,9 @@ class FakeBackend:
         # GCP: Vertex models that answer 404 (not enabled in Model Garden), and the rawPredict bodies received.
         self.vertex_missing = set()
         self.vertex_calls = []
+        self.az_fic_code = "AADSTS700213"  # the AADSTS code a pending federated credential answers with
+        self.gcp_iam_forbidden = 0  # generateAccessToken calls that answer 403 first (token creator propagating)
+        self.vertex_forbidden = 0  # rawPredict calls that answer 403 first (aiplatform.user propagating)
 
     def coll(self, name):
         return self.data.setdefault(name.lower(), {})
@@ -99,7 +102,7 @@ def make_handler(fake):
                 if fake.az_fic_pending > 0:
                     fake.az_fic_pending -= 1
                     return self._send(400, {"error": "invalid_client", "error_description":
-                                            "AADSTS700213: No matching federated identity record found"})
+                                            fake.az_fic_code + ": No matching federated identity record found"})
                 return self._send(200, {"access_token": "arm-token", "expires_in": 3600})
             if "/providers/Microsoft.CognitiveServices/accounts/" in path:
                 if self.headers.get("Authorization") != "Bearer arm-token":
@@ -146,12 +149,20 @@ def make_handler(fake):
                 if self.headers.get("Authorization") != "Bearer gke-token":
                     return self._send(401, {"error": {"code": 401, "message": "no", "status": "UNAUTHENTICATED"}})
                 self._body()
+                if fake.gcp_iam_forbidden > 0:
+                    fake.gcp_iam_forbidden -= 1
+                    return self._send(403, {"error": {"code": 403, "status": "PERMISSION_DENIED", "message":
+                                                      "Permission 'iam.serviceAccounts.getAccessToken' denied"}})
                 return self._send(200, {"accessToken": "vertex-token", "expireTime": "2099-01-01T00:00:00Z"})
             if path.endswith(":rawPredict") and method == "POST":
                 if self.headers.get("Authorization") != "Bearer vertex-token":
                     return self._send(401, {"error": {"code": 401, "message": "no", "status": "UNAUTHENTICATED"}})
                 model = path.rsplit("/", 1)[1].split(":")[0]
                 fake.vertex_calls.append((path, self._body()))
+                if fake.vertex_forbidden > 0:
+                    fake.vertex_forbidden -= 1
+                    return self._send(403, {"error": {"code": 403, "status": "PERMISSION_DENIED", "message":
+                                                      "Permission 'aiplatform.endpoints.predict' denied"}})
                 if model in fake.vertex_missing:
                     return self._send(404, {"error": {"code": 404, "status": "NOT_FOUND", "message":
                                                       "Publisher model %s was not found" % model}})
@@ -474,7 +485,8 @@ class SetupTest(unittest.TestCase):
         out = self.run_logged()
         self.assertEqual(self.fake.items("Providers"), [])
         self.assertIn("Azure deploys Claude only with the organization that will use it", out)
-        self.assertIn("helpdesk.values.foundry.organization", out)
+        self.assertIn("Cloud Setup Helpdesk step", out)
+        self.assertIn("helpdesk.values.organization_name", out)
         self.assertNotIn("not available to this Azure subscription", out)
 
     def test_azure_fits_capacity_to_quota(self):
@@ -526,6 +538,75 @@ class SetupTest(unittest.TestCase):
         self.assertIn("Claude is not enabled in Vertex AI Model Garden for project proj-1 (404: Publisher model "
                       "claude-sonnet-4-6 was not found). Enable the Anthropic Claude models there, then re-run "
                       "first-run setup; the LLM provider was not created.", out)
+
+    def run_clocked(self, budget):
+        """main() with a fake clock that advances only on sleep; returns (log, seconds slept)."""
+        self.env["RUN_BUDGET_SECONDS"] = str(budget)
+        clock = {"now": 0.0}
+
+        def fake_sleep(seconds):
+            clock["now"] += seconds
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(setup.main(env=self.env, sleep=fake_sleep, clock=lambda: clock["now"]), 0)
+        return out.getvalue(), clock["now"]
+
+    def test_vertex_waits_for_token_creator_grant(self):
+        # GCP IAM grants made just before the install take minutes to apply; a 403 then is not a refusal.
+        self.use_gcp()
+        self.fake.gcp_iam_forbidden = 3
+        out, _ = self.run_clocked(720)
+        self.assertNotIn("FAILED", out)
+        self.assertEqual(len(self.fake.items("Providers")), 1)
+
+    def test_vertex_waits_for_aiplatform_grant(self):
+        self.use_gcp()
+        self.fake.vertex_forbidden = 3
+        out, _ = self.run_clocked(720)
+        self.assertNotIn("not enabled", out)
+        self.assertEqual(len(self.fake.items("Providers")), 1)
+
+    def test_vertex_persistent_403_names_both_causes(self):
+        # A 403 that never clears is either Model Garden or the grant: say both, and stop within the budget.
+        self.use_gcp()
+        self.fake.vertex_forbidden = 10 ** 6
+        out, slept = self.run_clocked(720)
+        self.assertEqual(self.fake.items("Providers"), [])
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+        self.assertIn("Vertex AI refused Claude for project proj-1", out)
+        self.assertIn("Model Garden", out)
+        self.assertIn("roles/aiplatform.user", out)
+        self.assertLessEqual(slept, 720)
+
+    def test_vertex_regional_endpoint(self):
+        self.assertEqual(setup.vertex_endpoint({"GCP_REGION": "global"}), "https://aiplatform.googleapis.com")
+        self.assertEqual(setup.vertex_endpoint({}), "https://aiplatform.googleapis.com")
+        self.assertEqual(setup.vertex_endpoint({"GCP_REGION": "us-east5"}), "https://us-east5-aiplatform.googleapis.com")
+        self.assertEqual(setup.vertex_endpoint({"GCP_REGION": "us-east5", "VERTEX_ENDPOINT": "http://x/"}), "http://x")
+
+    def test_azure_waits_for_federated_credential_no_record(self):
+        # A federated credential that hasn't propagated can also answer AADSTS70021.
+        self.use_azure_deploy()
+        self.fake.az_fic_code = "AADSTS70021"
+        self.fake.az_fic_pending = 2
+        out = self.run_logged()
+        self.assertNotIn("FAILED", out)
+        self.assertEqual(len(self.fake.items("Models")), 3)
+
+    def test_azure_failed_existing_deployment_not_registered(self):
+        self.use_azure_deploy()
+        self.fake.az_deployments["claude-haiku-4-5"] = {"name": "claude-haiku-4-5", "properties": {
+            "provisioningState": "Failed", "model": {"format": "Anthropic", "name": "claude-haiku-4-5"}}}
+        out = self.run_logged()
+        self.assertIn("deployment 'claude-haiku-4-5' exists but is Failed", out)
+        self.assertEqual(sorted(m["modelId"] for m in self.fake.items("Models")),
+                         ["claude-opus-4-7", "claude-sonnet-4-6"])
+
+    def test_network_error_is_a_status_not_an_exception(self):
+        status, data = setup._http_json("GET", "http://127.0.0.1:1/x", {}, timeout=2)
+        self.assertEqual(status, 0)
+        self.assertEqual(setup._cloud_error(data)[0], "NetworkError")
 
     def test_vertex_no_metadata(self):
         self.use_gcp()
