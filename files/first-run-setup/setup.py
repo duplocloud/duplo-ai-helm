@@ -5,7 +5,8 @@ backend's provisioning token (a 24 h Administrator API token) it seeds what a fi
 DevKit's run.sh does:
 
   agent -> keyless LLM provider + credential + LLM scope -> models -> System model mapping
-        -> devops skill + persona -> workspace -> Qdrant vector-database provider + API-key credential
+        -> devops skill + persona -> workspace
+  (and first, when the chart bundles Qdrant: Qdrant vector-database provider + API-key credential)
 
 The LLM provider is the cloud's own: Bedrock (an IAM role the backend assumes), Azure Foundry (the backend's managed
 identity; setup first creates the Claude deployments, best-effort) or Vertex AI (a service account the backend
@@ -561,14 +562,18 @@ def ensure_workspace(api, name, persona_id, agent_id):
 def ensure_qdrant_provider(api, url, api_key):
     # The backend reads the Qdrant URL from the provider's accountId and the key from any credential's DataEx entry
     # "apiKey" (QdrantConnectionResolver), and finds Qdrant providers by the exact, lowercase type "qdrant".
-    # An admin may already have registered this Qdrant under another name: match the endpoint as well as the name.
+    # An admin may already have registered this Qdrant under another name, so match the endpoint, not the name.
     want = url.rstrip("/")
-    provider = next((p for p in api.list("Providers")
+    providers = api.list("Providers")
+    provider = next((p for p in providers
                      if (p.get("type") or "").lower() == "qdrant"
-                     and (p.get("accountId") or "").rstrip("/") == want), None) \
-        or _by_name(api.list("Providers"), QDRANT_PROVIDER_NAME)
+                     and (p.get("accountId") or "").rstrip("/") == want), None)
     if provider:
         _found("Qdrant provider", provider.get("name"), provider["id"])
+    elif _by_name(providers, QDRANT_PROVIDER_NAME):
+        # Some other record holds the name: never put the bundled key on a provider that points elsewhere.
+        raise RuntimeError("a provider named %r exists but is not the bundled Qdrant (%s); register it under "
+                           "AI Admin > Knowledge Base with another name" % (QDRANT_PROVIDER_NAME, url))
     else:
         provider = api.create("Providers", {
             "name": QDRANT_PROVIDER_NAME,
@@ -644,6 +649,11 @@ def run(env, sleep, clock):
             log("  FAILED %s: %s" % (name, e))
             return None
 
+    # Qdrant first: it needs neither the agent nor the LLM, and the LLM steps can spend most of the run budget.
+    if (env.get("QDRANT_URL") or "").strip():
+        step("Qdrant provider", lambda: ensure_qdrant_provider(api, *qdrant_config(env)))
+    else:
+        log("Qdrant: not bundled (qdrant.enabled=false); skipping the vector-database provider")
     agent_id = step("agent", ensure_agent, api, env["AGENT_URL"])
     llm = llm_config(env)
     if not llm:
@@ -663,10 +673,6 @@ def run(env, sleep, clock):
         skill_md = f.read()
     persona_id = step("persona", ensure_persona, api, skill_md)
     step("workspace", ensure_workspace, api, env.get("WORKSPACE_NAME") or "default", persona_id, agent_id)
-    if (env.get("QDRANT_URL") or "").strip():
-        step("Qdrant provider", lambda: ensure_qdrant_provider(api, *qdrant_config(env)))
-    else:
-        log("Qdrant: not bundled (qdrant.enabled=false); skipping the vector-database provider")
     log("First-run setup finished%s" % (" with failures: " + ", ".join(failures) if failures else ""))
 
 

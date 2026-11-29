@@ -154,6 +154,14 @@ external Audit Logs ClickHouse is configured. Langfuse requires the bundled inst
 - **Argo CD.** Supply a stable `clickhouse.auth.password` before enabling the bundled instance.
   See [Argo CD and other GitOps tools](#argo-cd-and-other-gitops-tools).
 
+**Qdrant now runs by default.** `qdrant.enabled` defaults to `true`, so upgrading a release that never set it adds a
+Qdrant StatefulSet, a Secret and a 25Gi PVC (`qdrant.persistence.size`, from the default StorageClass unless
+`qdrant.persistence.storageClass` is set); the Secret and PVC are kept on uninstall. Set `qdrant.enabled=false`
+before upgrading to keep it off. First-run setup does not run on upgrade, so register the Knowledge Base provider
+by hand with the URL and key the upgrade's NOTES print. **Argo CD and other `helm template` deployments:** set
+`qdrant.auth.existingSecret` (or `qdrant.enabled=false`) first, or every render generates a new Qdrant key and
+restarts Qdrant with it, leaving the registered provider with a stale key.
+
 **Network egress control is off by default and has one switch.** Enforcement is
 the admin's Global toggle on Agent Policies → Network Egress. On startup the backend writes that
 setting from `bootstrap.networkEgress.enabled` (default `false`) only when none is stored yet;
@@ -892,7 +900,10 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `secrets.duploCloudPairingAudience` | `""` | Pairing audience shared by the backend (`DuploCloud__PairingAudience`) and the collector. Auto-generated once as `duplo-helpdesk-pairing:<namespace>:<32 random chars>` and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. An existing value is reused from `<fullname>-secrets` or from a `DuploCloud__PairingAudience` key already in `secrets.existingSecret` (checked first). Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new random value on every render, which restarts the backend and collector each time: set this value to pin it |
 | `secrets.hashingSalt` | `""` | General-purpose, deployment-scoped salt (HMAC key) the backend uses to hash data so it can be correlated without being readable (`Hashing__Salt`). Its first use is pseudonymizing user emails in the audit analytics stream. Auto-generated once as 48 random alphanumeric characters and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. Only the backend reads it. Losing or changing it changes every hash derived from it, so identities hashed before and after no longer match. Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new salt on every render and restart the backend each time: set this value to pin it |
 | `secrets.authProvisioningToken` | `""` | Deploy-time Administrator API token (`dahp_…`, valid 24 h) used only by [first-run setup](#first-run-setup). Generated on a fresh install when `firstRunSetup.enabled`, and dropped on the first upgrade. Set it only to run setup under `helm template` / Argo CD, and unset it after the first sync |
-| `firstRunSetup.*` | see [First-run setup](#first-run-setup) | Seeds the agent, Bedrock LLM provider, models, persona and a starter workspace on a fresh install |
+| `firstRunSetup.*` | see [First-run setup](#first-run-setup) | Seeds the agent, Bedrock LLM provider, models, persona, a starter workspace and (with `qdrant.enabled`) the Qdrant Knowledge Base provider on a fresh install |
+| `qdrant.enabled` | `true` | Bundled Qdrant vector database for the Knowledge Base. First-run setup registers it with its API key |
+| `qdrant.auth.existingSecret` / `.existingSecretKey` | `""` / `api-key` | Your own Secret holding the Qdrant API key. Required under Argo CD, where the chart-generated key changes on every render |
+| `qdrant.persistence.size` / `.storageClass` | `25Gi` / `""` | Qdrant's volume; empty storage class uses the cluster default |
 | `mongodb.enabled` | `false` | Bitnami sub-chart, opt-in. Mutually exclusive with `mongodb.selfHosted.enabled` |
 | `mongodb.image.tag` | `8.0.34-debian-12-p1` | Bitnami server image (`quay.io/duplocloud/mongodb`), linux/amd64 only |
 | `mongodb.updateStrategy` | `RollingUpdate`, `maxUnavailable: 1` | One pod holds the ReadWriteOnce volume, so the old pod stops before the new one starts. No `maxSurge`, since `mongodb.useStatefulSet` renders this onto a StatefulSet, which refuses that field |

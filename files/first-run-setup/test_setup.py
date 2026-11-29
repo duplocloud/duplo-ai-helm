@@ -729,6 +729,16 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(q["name"], "kb-store")
         self.assertEqual([c["name"] for c in q["credentials"]], ["admin"])
 
+    def test_never_puts_the_key_on_another_provider_named_qdrant(self):
+        # An external Qdrant an admin named "qdrant": the bundled key must not land on it.
+        other = self.fake.seed("Providers", {"name": "qdrant", "type": "qdrant", "categoryId": "vectorDatabase",
+                                             "accountId": "https://qdrant.example.com:6333"})
+        self.with_qdrant()
+        log = self.run_quiet()
+        self.assertEqual([p["id"] for p in self.qdrant_providers()], [other["id"]])
+        self.assertNotIn("credentials", self.fake.coll("Providers")[other["id"]])
+        self.assertIn("with failures: Qdrant provider", log)
+
     def test_qdrant_adds_missing_credential_on_rerun(self):
         # A first run whose credential create failed left the provider without one.
         self.fake.seed("Providers", {"name": "qdrant", "type": "qdrant", "categoryId": "vectorDatabase",

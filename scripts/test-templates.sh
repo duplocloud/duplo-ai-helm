@@ -3166,8 +3166,8 @@ echo "first-run setup: bundled Qdrant"
 # Qdrant is on by default, and setup registers it with the key from the chart's Qdrant Secret.
 assert_has "Job passes the bundled Qdrant URL" frs-job 'value: "http://test-helpdesk-qdrant.default.svc:6333"'
 assert_has "Job reads the Qdrant key from a file" frs-job 'value: /qdrant/api-key'
-if tr -d ' \n' < "$RENDER_DIR/frs-job.yaml" | grep -Fq 'secret:secretName:test-helpdesk-qdrantitems:-key:api-keypath:api-key'; then
-  pass "Job mounts the key from the chart's Qdrant Secret"
+if tr -d ' \n' < "$RENDER_DIR/frs-job.yaml" | grep -Fq 'secret:secretName:test-helpdesk-qdrantoptional:trueitems:-key:api-keypath:api-key'; then
+  pass "Job mounts the key from the chart's Qdrant Secret (optional, so a missing Secret fails only that step)"
 else
   fail "Job mounts the key from the chart's Qdrant Secret"
 fi
@@ -3176,7 +3176,7 @@ assert_has "Qdrant runs by default" qdrant-default 'name: test-helpdesk-qdrant'
 
 render frs-qdrant-existing "$FRS_JOB" "${FRS_ARGS[@]}" \
   --set qdrant.auth.existingSecret=my-qdrant --set qdrant.auth.existingSecretKey=key
-if tr -d ' \n' < "$RENDER_DIR/frs-qdrant-existing.yaml" | grep -Fq 'secret:secretName:my-qdrantitems:-key:keypath:api-key'; then
+if tr -d ' \n' < "$RENDER_DIR/frs-qdrant-existing.yaml" | grep -Fq 'secret:secretName:my-qdrantoptional:trueitems:-key:keypath:api-key'; then
   pass "qdrant.auth.existingSecret: Job mounts the key from that Secret"
 else
   fail "qdrant.auth.existingSecret: Job mounts the key from that Secret"
