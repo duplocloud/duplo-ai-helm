@@ -3161,6 +3161,31 @@ render frs-script templates/first-run-setup/configmap.yaml "${FRS_ARGS[@]}"
 assert_has "ConfigMap carries the setup script" frs-script 'def ensure_agent(api, url):'
 assert_lacks "ConfigMap does not ship the tests" frs-script 'class FakeBackend'
 
+echo "first-run setup: bundled Qdrant"
+
+# Qdrant is on by default, and setup registers it with the key from the chart's Qdrant Secret.
+assert_has "Job passes the bundled Qdrant URL" frs-job 'value: "http://test-helpdesk-qdrant.default.svc:6333"'
+assert_has "Job reads the Qdrant key from a file" frs-job 'value: /qdrant/api-key'
+if tr -d ' \n' < "$RENDER_DIR/frs-job.yaml" | grep -Fq 'secret:secretName:test-helpdesk-qdrantitems:-key:api-keypath:api-key'; then
+  pass "Job mounts the key from the chart's Qdrant Secret"
+else
+  fail "Job mounts the key from the chart's Qdrant Secret"
+fi
+render qdrant-default templates/qdrant/statefulset.yaml
+assert_has "Qdrant runs by default" qdrant-default 'name: test-helpdesk-qdrant'
+
+render frs-qdrant-existing "$FRS_JOB" "${FRS_ARGS[@]}" \
+  --set qdrant.auth.existingSecret=my-qdrant --set qdrant.auth.existingSecretKey=key
+if tr -d ' \n' < "$RENDER_DIR/frs-qdrant-existing.yaml" | grep -Fq 'secret:secretName:my-qdrantitems:-key:keypath:api-key'; then
+  pass "qdrant.auth.existingSecret: Job mounts the key from that Secret"
+else
+  fail "qdrant.auth.existingSecret: Job mounts the key from that Secret"
+fi
+
+render frs-qdrant-off "$FRS_JOB" "${FRS_ARGS[@]}" --set qdrant.enabled=false
+assert_lacks "qdrant.enabled=false: Job passes no Qdrant URL" frs-qdrant-off 'QDRANT_URL'
+assert_lacks "qdrant.enabled=false: Job mounts no Qdrant Secret" frs-qdrant-off 'qdrant-api-key'
+
 
 echo "first-run setup: providers (DUPLOAI-5822 Azure/GCP)"
 

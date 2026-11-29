@@ -41,7 +41,9 @@
 {{- if .Values.qdrant.enabled }}
 
 5. Qdrant vector database (Knowledge Base):
-   Register it under Providers -> IT -> Knowledge Base with this URL and API key.
+   First-run setup registers it on a fresh install as the 'qdrant' provider under
+   AI Admin -> Knowledge Base. Where setup did not run (an upgrade, or an install with no
+   provisioning token), add it there by hand with this URL and API key.
    URL:     http://{{ include "duplo-ai-helpdesk.fullname" . }}-qdrant.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.qdrant.service.port }}
    API key:
    kubectl -n {{ .Release.Namespace }} get secret {{ include "duplo-ai-helpdesk.qdrant.secretName" . }} \

@@ -28,7 +28,7 @@ This chart deploys the DuploCloud AI application stack:
 - **xterm terminal** — optional web-based terminal integration
 - **Slack and Teams backends** — optional Slack and Microsoft Teams bot integrations
 - **Collector** — optional analytics collector
-- **Qdrant** — optional vector database
+- **Qdrant** — vector database for the Knowledge Base, on by default (`qdrant.enabled`)
 
 The chart is **cloud-agnostic**. Cloud-specific configuration (ingress controller, file storage, object storage, IAM) is provided via values overrides documented below.
 
@@ -224,7 +224,11 @@ away. A `post-install` hook Job (`<release>-first-run-setup`) calls the backend'
 - the System model mapping, with the first model as the default;
 - a starter `devops` skill and persona;
 - a workspace named `firstRunSetup.workspaceName` (`default`) with that persona. It has no cloud scope: add scopes
-  under AI Admin when the agent should reach your cloud accounts.
+  under AI Admin when the agent should reach your cloud accounts;
+- when `qdrant.enabled` (the default), a Knowledge Base **vector-database provider** named `qdrant` that points at the
+  bundled Qdrant, with its API key read from the Qdrant Secret. Setup creates no scope over it, so the key never
+  reaches a ticket: each knowledge base gets its own read-only scope from the backend. An admin still registers an
+  embedding model before creating a knowledge base.
 
 Set at most one LLM provider (`bedrock`, `azureFoundry` or `gcpVertex`; more than one fails the render). With none,
 setup skips the LLM provider, models and mapping, and logs it. Each provider signs in without a stored key.
@@ -284,7 +288,7 @@ Secret, the Langfuse secrets (`langfuse-secrets`, when `langfuse-stack.enabled=t
 and the ClickHouse admin password. To deploy through Argo CD:
 
 - Create the application Secret yourself and point `secrets.existingSecret` at it, instead of letting the chart
-  generate one. Likewise use `qdrant.auth.existingSecret` if you enable Qdrant.
+  generate one. Likewise set `qdrant.auth.existingSecret` (Qdrant is on by default), or set `qdrant.enabled=false`.
 - If you enable Langfuse, pre-create `langfuse-secrets` with stable values before the first sync. Rotating its
   `encryptionKey` makes stored Langfuse data permanently unreadable.
 - Set explicit passwords (for example `clickhouse.auth.password` and `mongodb.auth.rootPassword`) rather than relying

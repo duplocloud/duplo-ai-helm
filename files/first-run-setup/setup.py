@@ -5,12 +5,17 @@ backend's provisioning token (a 24 h Administrator API token) it seeds what a fi
 DevKit's run.sh does:
 
   agent -> keyless LLM provider + credential + LLM scope -> models -> System model mapping
-        -> devops skill + persona -> workspace
+        -> devops skill + persona -> workspace -> Qdrant vector-database provider + API-key credential
 
 The LLM provider is the cloud's own: Bedrock (an IAM role the backend assumes), Azure Foundry (the backend's managed
 identity; setup first creates the Claude deployments, best-effort) or Vertex AI (a service account the backend
 impersonates; setup first checks Claude answers). When the cloud refuses Claude, the LLM steps are skipped with a
 message saying why and what to do.
+
+When the chart runs its bundled Qdrant, setup registers it as the Knowledge Base's vector-database provider with the
+API key from the Qdrant Secret, so an admin can create a knowledge base without copying the key out of the cluster.
+It creates no scope over that provider: the scope would hand the master key to any ticket it is attached to, and
+knowledge bases get their own read-only, per-collection scope from the backend instead.
 
 Every step finds its record by name (or endpoint) before creating it and never changes one that exists, so a
 re-run (Argo CD runs post-install hooks on every sync) is a no-op. The one exception is a System mapping that no
@@ -34,6 +39,8 @@ CREDENTIAL_NAME = "default"  # the LLM provider is named after its type, its sco
 MAPPING_NAME = "default models"
 SKILL_NAME = "devops"
 PERSONA_NAME = "devops"
+QDRANT_PROVIDER_NAME = "qdrant"
+QDRANT_CATEGORY = "vectorDatabase"  # BuiltInProviderCategories.VectorDatabase; the KB backend checks it
 
 
 def log(msg):
@@ -551,6 +558,50 @@ def ensure_workspace(api, name, persona_id, agent_id):
     return ws["id"]
 
 
+def ensure_qdrant_provider(api, url, api_key):
+    # The backend reads the Qdrant URL from the provider's accountId and the key from any credential's DataEx entry
+    # "apiKey" (QdrantConnectionResolver), and finds Qdrant providers by the exact, lowercase type "qdrant".
+    # An admin may already have registered this Qdrant under another name: match the endpoint as well as the name.
+    want = url.rstrip("/")
+    provider = next((p for p in api.list("Providers")
+                     if (p.get("type") or "").lower() == "qdrant"
+                     and (p.get("accountId") or "").rstrip("/") == want), None) \
+        or _by_name(api.list("Providers"), QDRANT_PROVIDER_NAME)
+    if provider:
+        _found("Qdrant provider", provider.get("name"), provider["id"])
+    else:
+        provider = api.create("Providers", {
+            "name": QDRANT_PROVIDER_NAME,
+            "description": "Bundled Qdrant (Helm chart)",
+            "type": "qdrant",
+            "categoryId": QDRANT_CATEGORY,
+            "accountId": url,
+        })
+        _made("Qdrant provider", QDRANT_PROVIDER_NAME, provider["id"])
+    pid = provider["id"]
+    # An existing provider may carry its key under another credential name; only a provider with no credentials
+    # at all gets ours (a re-run after the credential create failed).
+    if provider.get("credentials") or api.get("Providers/%s/credentials/%s" % (pid, CREDENTIAL_NAME)):
+        log("  the Qdrant provider has a credential, leaving it alone")
+        return pid
+    api.create("Providers/%s/credentials" % pid, {
+        "name": CREDENTIAL_NAME,
+        "dataEx": [{"key": "apiKey", "value": api_key, "type": "secret", "isSensitive": True}],
+    })
+    log("  created credential %r (apiKey from the Qdrant Secret)" % CREDENTIAL_NAME)  # never log the key itself
+    return pid
+
+
+def qdrant_config(env):
+    """(url, api key) for the bundled Qdrant. Raises when the key file is missing or empty."""
+    url = env["QDRANT_URL"].strip()
+    with open(env.get("QDRANT_API_KEY_FILE") or "") as f:
+        key = f.read().strip()
+    if not key:
+        raise RuntimeError("the Qdrant API key file is empty")
+    return url, key
+
+
 def wait_healthy(api, sleep, timeout=300):
     deadline = api.clock() + timeout
     while True:
@@ -612,6 +663,10 @@ def run(env, sleep, clock):
         skill_md = f.read()
     persona_id = step("persona", ensure_persona, api, skill_md)
     step("workspace", ensure_workspace, api, env.get("WORKSPACE_NAME") or "default", persona_id, agent_id)
+    if (env.get("QDRANT_URL") or "").strip():
+        step("Qdrant provider", lambda: ensure_qdrant_provider(api, *qdrant_config(env)))
+    else:
+        log("Qdrant: not bundled (qdrant.enabled=false); skipping the vector-database provider")
     log("First-run setup finished%s" % (" with failures: " + ", ".join(failures) if failures else ""))
 
 

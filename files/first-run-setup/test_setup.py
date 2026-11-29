@@ -670,6 +670,87 @@ class SetupTest(unittest.TestCase):
         for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
             self.assertEqual(self.fake.items(coll), [], coll)
 
+    # -- Qdrant (bundled vector database) ------------------------------------------------------------------------
+
+    QDRANT_URL = "http://test-helpdesk-qdrant.ns.svc:6333"
+    QDRANT_KEY = "qdrant-master-key-123"
+
+    def with_qdrant(self, key=QDRANT_KEY):
+        path = os.path.join(self.tmp.name, "qdrant-api-key")
+        if key is not None:
+            with open(path, "w") as f:
+                f.write(key + "\n")
+        self.env.update(QDRANT_URL=self.QDRANT_URL, QDRANT_API_KEY_FILE=path)
+
+    def run_quiet(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.run_main(), 0)
+        return out.getvalue()
+
+    def qdrant_providers(self):
+        return [p for p in self.fake.items("Providers") if p.get("type") == "qdrant"]
+
+    def test_registers_bundled_qdrant_with_its_key(self):
+        self.with_qdrant()
+        log = self.run_quiet()
+        [q] = self.qdrant_providers()
+        self.assertEqual((q["name"], q["categoryId"], q["accountId"]), ("qdrant", "vectorDatabase", self.QDRANT_URL))
+        [cred] = q["credentials"]
+        self.assertEqual(cred["dataEx"], [{"key": "apiKey", "value": self.QDRANT_KEY, "type": "secret",
+                                           "isSensitive": True}])
+        # No scope over the Qdrant provider: it would hand the master key to tickets.
+        self.assertFalse([s for s in self.fake.items("Scopes") if s["providerId"] == q["id"]])
+        self.assertNotIn(self.QDRANT_KEY, log)
+        self.assertIn("finished\n", log)
+
+    def test_qdrant_rerun_changes_nothing(self):
+        self.with_qdrant()
+        self.run_quiet()
+        before = copy.deepcopy(self.fake.data)
+        self.fake.calls.clear()
+        self.run_quiet()
+        self.assertEqual(self.fake.writes(), [])
+        self.assertEqual(self.fake.data, before)
+
+    def test_no_qdrant_when_not_bundled(self):
+        log = self.run_quiet()
+        self.assertEqual(self.qdrant_providers(), [])
+        self.assertIn("Qdrant: not bundled", log)
+
+    def test_keeps_admin_registered_qdrant(self):
+        # An admin registered this Qdrant under another name and credential: matched by endpoint, left alone.
+        self.fake.seed("Providers", {"name": "kb-store", "type": "qdrant", "categoryId": "vectorDatabase",
+                                     "accountId": self.QDRANT_URL + "/",
+                                     "credentials": [{"name": "admin", "dataEx": [{"key": "apiKey", "value": "k"}]}]})
+        self.with_qdrant()
+        self.run_quiet()
+        [q] = self.qdrant_providers()
+        self.assertEqual(q["name"], "kb-store")
+        self.assertEqual([c["name"] for c in q["credentials"]], ["admin"])
+
+    def test_qdrant_adds_missing_credential_on_rerun(self):
+        # A first run whose credential create failed left the provider without one.
+        self.fake.seed("Providers", {"name": "qdrant", "type": "qdrant", "categoryId": "vectorDatabase",
+                                     "accountId": self.QDRANT_URL})
+        self.with_qdrant()
+        self.run_quiet()
+        [q] = self.qdrant_providers()
+        self.assertEqual([d["value"] for d in q["credentials"][0]["dataEx"]], [self.QDRANT_KEY])
+
+    def test_unreadable_qdrant_key_fails_only_that_step(self):
+        self.with_qdrant(key=None)
+        log = self.run_quiet()
+        self.assertEqual(self.qdrant_providers(), [])
+        self.assertEqual([w["name"] for w in self.fake.items("Workspaces")], ["default"])
+        self.assertIn("with failures: Qdrant provider", log)
+
+    def test_empty_qdrant_key_is_not_registered(self):
+        self.with_qdrant(key="")
+        log = self.run_quiet()
+        self.assertEqual(self.qdrant_providers(), [])
+        self.assertIn("Qdrant API key file is empty", log)
+
 
 if __name__ == "__main__":
     unittest.main()
