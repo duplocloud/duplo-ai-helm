@@ -1,0 +1,109 @@
+{{- if include "duplo-ai-helpdesk.firstRunSetup.enabled" . }}
+{{- $f := .Values.firstRunSetup }}
+{{- $name := printf "%s-first-run-setup" (include "duplo-ai-helpdesk.fullname" .) }}
+# First-run setup (DUPLOAI-5822): seeds a fresh install through the backend's admin API with the provisioning token,
+# so the admin can create a ticket on first login. A post-install hook only, so an upgrade never runs it. Under Argo CD
+# it becomes PostSync and runs on every sync, which is why the script never changes a record that exists. The script
+# exits 0 on every outcome it reaches, so a failed seed does not fail the release: read the Job's log. A pod that never
+# starts within activeDeadlineSeconds still fails the Job, and with it the hook and the release.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: first-run-setup
+  annotations:
+    "helm.sh/hook": post-install
+    "helm.sh/hook-weight": "5"
+    {{- /* No hook-succeeded, so the log stays readable until ttlSecondsAfterFinished removes the Job. */}}
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  {{- /* The script exits 0 on every outcome, so a retry would only repeat an image or scheduling failure. */}}
+  backoffLimit: 0
+  {{- with $f.activeDeadlineSeconds }}
+  activeDeadlineSeconds: {{ . }}
+  {{- end }}
+  {{- with $f.ttlSecondsAfterFinished }}
+  ttlSecondsAfterFinished: {{ . }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "duplo-ai-helpdesk.labels" . | nindent 8 }}
+        app.kubernetes.io/component: first-run-setup
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with include "duplo-ai-helpdesk.nodeSelector" (list . $f.nodeSelector) | fromYaml }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $tolerations := concat (default (list) $f.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: script
+          configMap:
+            name: {{ $name }}
+        - name: token
+          secret:
+            secretName: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
+            items:
+              - key: Authentication__ProvisioningToken
+                path: token
+        - name: tmp
+          emptyDir: {}
+      containers:
+        - name: first-run-setup
+          image: "{{ .Values.duploAgent.image.repository }}:{{ .Values.duploAgent.image.tag }}"
+          imagePullPolicy: {{ .Values.duploAgent.image.pullPolicy }}
+          securityContext:
+            {{- include "duplo-ai-helpdesk.helperSecurityContext" . | nindent 12 }}
+          command: ["python3", "/setup/setup.py"]
+          env:
+            - name: HD_API_BASE
+              value: {{ printf "http://%s-backend:%d" (include "duplo-ai-helpdesk.fullname" .) (.Values.backend.service.port | int) | quote }}
+            - name: HD_TOKEN_FILE
+              value: /token/token
+            - name: AGENT_URL
+              value: {{ .Values.config.agentBaseUrl | default (printf "http://%s-duplo-agent:%d" (include "duplo-ai-helpdesk.fullname" .) (.Values.duploAgent.service.port | int)) | quote }}
+            - name: WORKSPACE_NAME
+              value: {{ $f.workspaceName | default "default" | quote }}
+            - name: BEDROCK_ROLE_ARN
+              value: {{ $f.llm.bedrock.iamRoleArn | default "" | quote }}
+            - name: BEDROCK_REGION
+              value: {{ include "duplo-ai-helpdesk.firstRunSetup.region" . | quote }}
+            - name: MODELS_JSON
+              value: {{ include "duplo-ai-helpdesk.firstRunSetup.models" . | quote }}
+            {{- /* The script's own budget, under the Job deadline: a Job killed at its deadline fails the hook and the release.
+                   The deadline counts from Job start, so the margin also covers scheduling and the image pull. */}}
+            - name: RUN_BUDGET_SECONDS
+              value: {{ max 30 (sub (int ($f.activeDeadlineSeconds | default 270)) 120) | toString | quote }}
+            - name: SKILL_MD_FILE
+              value: /setup/devops-skill.md
+            - name: HOME
+              value: /tmp
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+          resources:
+            {{- toYaml $f.resources | nindent 12 }}
+          volumeMounts:
+            - name: script
+              mountPath: /setup
+              readOnly: true
+            - name: token
+              mountPath: /token
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+{{- end }}
