@@ -122,7 +122,7 @@ identity, the Foundry account (Azure) or Vertex service account (GCP), and passe
   `client_id=AZURE_CLIENT_ID`, `grant_type=client_credentials`, `scope=https://management.azure.com/.default` to
   `{AZURE_AUTHORITY_HOST}{AZURE_TENANT_ID}/oauth2/v2.0/token` (env injected by the AKS webhook).
 - `ensure_azure_deployments(env, deployments: list, http) -> list[str]` (names that exist after the call): GET
-  `{ARM_ENDPOINT}{AZURE_FOUNDRY_ACCOUNT_ID}/deployments?api-version=2024-10-01`; PUT each missing
+  `{ARM_ENDPOINT}{AZURE_FOUNDRY_ACCOUNT_ID}/deployments?api-version=2025-12-01`; PUT each missing
   `/deployments/{name}` with `{"sku": {"name": "GlobalStandard", "capacity": c}, "properties": {"model":
   {"format": "Anthropic", "name": model, "version": version}}}`; a refused PUT is logged with Azure's error code and
   message and skipped. `ARM_ENDPOINT` defaults to `https://management.azure.com` (env override for tests).

@@ -201,5 +201,4 @@ resource. Leave both stacks up for the user; destroy on their word (and delete t
   points to: A).
 - **TLS** on both test stacks with external DNS: follow each repo's existing certificate path.
 - **Model availability** moves fast: defaults are what answered on 2026-11-28.
-- Chart PR #17 is not merged yet; this work branches from it (`DUPLOAI-5822-azure-gcp`) and is re-based onto `dev` by
-  merging once #17 lands.
+- Chart PR #17 is merged to `dev`; this work lands on `dev` as #19 and on `release/1.0.0` (with #17) as #20.

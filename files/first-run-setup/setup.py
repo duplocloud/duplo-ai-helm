@@ -210,6 +210,9 @@ AZURE_NOT_AVAILABLE = (
     "Anthropic models are not available to this Azure subscription ({code}: {message}). Enable Claude for the "
     'subscription in Azure AI Foundry, or set helpdesk.values.foundry.mode to "existing" or "none"; the LLM provider '
     "was not created.")
+AZURE_STILL_PROVISIONING = (
+    "Azure is still provisioning the Claude deployments ({code}: {message}). Re-run first-run setup once they show "
+    "Succeeded in Azure AI Foundry; the LLM provider was not created.")
 
 
 def azure_arm_token(env, api):
@@ -335,6 +338,8 @@ def ensure_azure_deployments(env, deployments, api):
             api.sleep(5)
     for name in pending:
         log("  deployment %r is still provisioning; not registered (re-run setup once it is ready)" % name)
+    if pending and not refusal:
+        refusal = ("StillProvisioning", "%s still provisioning" % ", ".join(pending))
     return [d["name"] for d in deployments if d["name"] in ready], refusal
 
 
@@ -426,7 +431,8 @@ def llm_models(env, api, step, provider_type, models):
             names, refusal = result
             if not names:
                 code, message = refusal or ("NoDeployment", "no Claude deployment became ready")
-                text = AZURE_NEEDS_ORGANIZATION if code == "InvalidModelProviderData" else AZURE_NOT_AVAILABLE
+                text = {"InvalidModelProviderData": AZURE_NEEDS_ORGANIZATION,
+                        "StillProvisioning": AZURE_STILL_PROVISIONING}.get(code, AZURE_NOT_AVAILABLE)
                 log(text.format(code=code, message=message))
                 return None
             matched = [m for m in models if m["modelId"] in names]
@@ -595,9 +601,11 @@ def run(env, sleep, clock):
     elif agent_id:
         provider_type, provider_fields, cred_data = llm
         models = llm_models(env, api, step, provider_type, json.loads(env.get("MODELS_JSON") or "[]"))
-        if models is not None:
+        if models == []:
+            log("LLM: skipping provider, models, mapping (no models: set firstRunSetup.llm.models)")
+        elif models is not None:
             scope_id = step("LLM provider", ensure_llm_scope, api, provider_type, provider_fields, cred_data)
-            model_ids = step("models", ensure_models, api, models, agent_id, provider_type) if models else None
+            model_ids = step("models", ensure_models, api, models, agent_id, provider_type)
             if scope_id and model_ids:
                 step("System model mapping", ensure_system_mapping, api, model_ids, agent_id, scope_id)
     with open(env["SKILL_MD_FILE"]) as f:

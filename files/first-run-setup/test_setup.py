@@ -603,6 +603,26 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(sorted(m["modelId"] for m in self.fake.items("Models")),
                          ["claude-opus-4-7", "claude-sonnet-4-6"])
 
+    def test_azure_still_provisioning_has_its_own_message(self):
+        self.use_azure_deploy()
+        for d in self.DEPLOY:
+            self.fake.az_deployments[d["name"]] = {"name": d["name"], "properties": {
+                "provisioningState": "Creating", "model": {"format": "Anthropic", "name": d["model"]}}}
+        out, _ = self.run_clocked(60)
+        self.assertIn("still provisioning", out)
+        self.assertNotIn("not available to this Azure subscription", out)
+        self.assertIn("Re-run first-run setup once", out)
+        self.assertEqual(self.fake.items("Providers"), [])
+
+    def test_azure_no_models_skips_llm(self):
+        self.use_azure()
+        self.env["MODELS_JSON"] = "[]"
+        out = self.run_logged()
+        self.assertIn("LLM: skipping provider, models, mapping (no models", out)
+        for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
+            self.assertEqual(self.fake.items(coll), [], coll)
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+
     def test_network_error_is_a_status_not_an_exception(self):
         status, data = setup._http_json("GET", "http://127.0.0.1:1/x", {}, timeout=2)
         self.assertEqual(status, 0)
