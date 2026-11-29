@@ -3187,6 +3187,28 @@ assert_lacks "qdrant.enabled=false: Job passes no Qdrant URL" frs-qdrant-off 'QD
 assert_lacks "qdrant.enabled=false: Job mounts no Qdrant Secret" frs-qdrant-off 'qdrant-api-key'
 
 
+echo "first-run setup: workspace and embedding model"
+
+assert_has "starter workspace is named devops" frs-job 'value: "devops"'
+# FRS_ARGS: Bedrock in eu-west-1 with the bundled Qdrant -> Cohere Embed v4 through the eu. profile.
+assert_has "Bedrock + Qdrant: registers Cohere Embed v4 (eu. profile)" frs-job \
+  '{\"dimension\":1536,\"displayName\":\"Cohere Embed v4\",\"modelId\":\"eu.cohere.embed-v4:0\",\"provider\":\"bedrock\"}'
+render frs-embed-us "$FRS_JOB" "${FRS_ARGS[@]}" --set firstRunSetup.llm.bedrock.region=us-west-2
+assert_has "us- region: us. profile" frs-embed-us 'us.cohere.embed-v4:0'
+render frs-embed-ap "$FRS_JOB" "${FRS_ARGS[@]}" --set firstRunSetup.llm.bedrock.region=ap-southeast-2
+assert_has "other regions: global. profile (no apac. profile for Cohere Embed v4)" frs-embed-ap 'global.cohere.embed-v4:0'
+render frs-embed-custom "$FRS_JOB" "${FRS_ARGS[@]}" --set firstRunSetup.embedding.modelId=amazon.titan-embed-text-v2:0 \
+  --set firstRunSetup.embedding.dimension=1024 --set firstRunSetup.embedding.displayName=Titan
+assert_has "firstRunSetup.embedding.modelId/dimension override the default" frs-embed-custom \
+  '{\"dimension\":1024,\"displayName\":\"Titan\",\"modelId\":\"amazon.titan-embed-text-v2:0\",\"provider\":\"bedrock\"}'
+render frs-embed-off "$FRS_JOB" "${FRS_ARGS[@]}" --set firstRunSetup.embedding.enabled=false
+assert_lacks "firstRunSetup.embedding.enabled=false: no embedding model" frs-embed-off 'EMBEDDING_MODEL_JSON'
+render frs-embed-noqdrant "$FRS_JOB" "${FRS_ARGS[@]}" --set qdrant.enabled=false
+assert_lacks "qdrant.enabled=false: no embedding model" frs-embed-noqdrant 'EMBEDDING_MODEL_JSON'
+render frs-embed-nollm "$FRS_JOB" --set secrets.authProvisioningToken=dahp_x
+assert_lacks "no Bedrock: no embedding model" frs-embed-nollm 'EMBEDDING_MODEL_JSON'
+
+
 echo "first-run setup: providers (DUPLOAI-5822 Azure/GCP)"
 
 AZ_ARGS=(

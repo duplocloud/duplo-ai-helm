@@ -1648,6 +1648,25 @@ value yourself.
 {{- end }}
 
 {{/*
+The embedding model first-run setup registers, as JSON, or "" when it registers none: only on Bedrock with the bundled
+Qdrant. The default is Cohere Embed v4 through the Bedrock region's inference profile (us. / eu., else global.; there
+is no apac. profile for it).
+*/}}
+{{- define "duplo-ai-helpdesk.firstRunSetup.embedding" -}}
+{{- $e := .Values.firstRunSetup.embedding | default dict -}}
+{{- if and $e.enabled .Values.qdrant.enabled (eq (include "duplo-ai-helpdesk.firstRunSetup.provider" .) "bedrock") -}}
+{{- $id := $e.modelId | default "" | toString | trim -}}
+{{- if not $id -}}
+{{- $region := include "duplo-ai-helpdesk.firstRunSetup.region" . -}}
+{{- $prefix := "global." -}}
+{{- if hasPrefix "us-" $region }}{{ $prefix = "us." }}{{ else if hasPrefix "eu-" $region }}{{ $prefix = "eu." }}{{ end -}}
+{{- $id = printf "%scohere.embed-v4:0" $prefix -}}
+{{- end -}}
+{{- toJson (dict "modelId" $id "provider" "bedrock" "dimension" ($e.dimension | default 1536 | int) "displayName" ($e.displayName | default $id | toString)) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Authority for service-to-service token validation (JWKS at {Authority}/.well-known/jwks.json): the control plane base URL without trailing slashes.
 */}}
 {{- define "duplo-ai-helpdesk.duploCloudAuthority" -}}

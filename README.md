@@ -231,12 +231,18 @@ away. A `post-install` hook Job (`<release>-first-run-setup`) calls the backend'
   cross-region inference-profile prefix (`us.`, `eu.`, `apac.`, else `global.`);
 - the System model mapping, with the first model as the default;
 - a starter `devops` skill and persona;
-- a workspace named `firstRunSetup.workspaceName` (`default`) with that persona. It has no cloud scope: add scopes
+- a workspace named `firstRunSetup.workspaceName` (`devops`) with that persona. It has no cloud scope: add scopes
   under AI Admin when the agent should reach your cloud accounts;
 - when `qdrant.enabled` (the default), a Knowledge Base **vector-database provider** named `qdrant` that points at the
   bundled Qdrant, with its API key read from the Qdrant Secret. Setup creates no scope over it, so the key never
-  reaches a ticket: each knowledge base gets its own read-only scope from the backend. An admin still registers an
-  embedding model before creating a knowledge base.
+  reaches a ticket: each knowledge base gets its own read-only scope from the backend;
+- on Bedrock with `qdrant.enabled`, the Knowledge Base's default **embedding model**: Cohere Embed v4 (1536
+  dimensions) through the Bedrock region's inference profile (`us.` or `eu.`, else `global.`). An admin can create a
+  knowledge base straight away. The agent runs embeddings with **its own** AWS identity, not the backend's Bedrock
+  role: `duploAgent.serviceAccount.irsaRoleArn` needs `bedrock:InvokeModel` on the model. The backend checks the model
+  through the agent before it saves it, so this step runs last and retries while the agent starts. If the agent still
+  can't embed, the Job says what to grant and the rest of the seed stands. Setup leaves an existing model alone and
+  never takes the default from one an admin chose.
 
 Set at most one LLM provider (`bedrock`, `azureFoundry` or `gcpVertex`; more than one fails the render). With none,
 setup skips the LLM provider, models and mapping, and logs it. Each provider signs in without a stored key.
@@ -251,7 +257,9 @@ setup skips the LLM provider, models and mapping, and logs it. Each provider sig
 | `firstRunSetup.llm.azureFoundry.organization.name` / `.industry` / `.country` | `''` | Azure: the organization that will use Claude. Azure requires it on every Anthropic deployment and asks for the real organization's values (country is a two-letter code such as `US`). Without it the Job says what to set. |
 | `firstRunSetup.llm.gcpVertex.projectId` / `.region` / `.serviceAccount` | `''` / `global` / `''` | GCP: the Vertex project and region, and the service account the backend impersonates. Setup first sends Vertex one tiny request and skips the LLM, with instructions, if Claude isn't enabled in Model Garden. |
 | `firstRunSetup.llm.models` | `[]` | Models to register (`{id, displayName}`), default first. Empty: Bedrock Sonnet 5.5 / Opus 5.5 / Haiku 4.5; Vertex `claude-sonnet-4-6` / `claude-opus-4-8` / `claude-haiku-4-5@20251001`; Azure the deployment names. |
-| `firstRunSetup.workspaceName` | `default` | Name of the starter workspace. |
+| `firstRunSetup.workspaceName` | `devops` | Name of the starter workspace. |
+| `firstRunSetup.embedding.enabled` | `true` | Register the default embedding model (Bedrock with `qdrant.enabled` only). |
+| `firstRunSetup.embedding.modelId` / `.dimension` / `.displayName` | `''` / `1536` / `Cohere Embed v4` | The Bedrock embedding model to register. An empty `modelId` uses Cohere Embed v4 with the region's profile (`us.` / `eu.`, else `global.`). |
 | `firstRunSetup.activeDeadlineSeconds` | `270` | Job deadline; the script stops 120 s before it. Keep it under Helm's `--timeout` (default 5m). |
 | `firstRunSetup.ttlSecondsAfterFinished` | `86400` | How long the finished Job (and its log) is kept. |
 | `firstRunSetup.resources`, `.nodeSelector`, `.tolerations` | see `values.yaml` | Scheduling for the Job's pod. |
@@ -900,7 +908,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `secrets.duploCloudPairingAudience` | `""` | Pairing audience shared by the backend (`DuploCloud__PairingAudience`) and the collector. Auto-generated once as `duplo-helpdesk-pairing:<namespace>:<32 random chars>` and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. An existing value is reused from `<fullname>-secrets` or from a `DuploCloud__PairingAudience` key already in `secrets.existingSecret` (checked first). Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new random value on every render, which restarts the backend and collector each time: set this value to pin it |
 | `secrets.hashingSalt` | `""` | General-purpose, deployment-scoped salt (HMAC key) the backend uses to hash data so it can be correlated without being readable (`Hashing__Salt`). Its first use is pseudonymizing user emails in the audit analytics stream. Auto-generated once as 48 random alphanumeric characters and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. Only the backend reads it. Losing or changing it changes every hash derived from it, so identities hashed before and after no longer match. Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new salt on every render and restart the backend each time: set this value to pin it |
 | `secrets.authProvisioningToken` | `""` | Deploy-time Administrator API token (`dahp_…`, valid 24 h) used only by [first-run setup](#first-run-setup). Generated on a fresh install when `firstRunSetup.enabled`, and dropped on the first upgrade. Set it only to run setup under `helm template` / Argo CD, and unset it after the first sync |
-| `firstRunSetup.*` | see [First-run setup](#first-run-setup) | Seeds the agent, Bedrock LLM provider, models, persona, a starter workspace and (with `qdrant.enabled`) the Qdrant Knowledge Base provider on a fresh install |
+| `firstRunSetup.*` | see [First-run setup](#first-run-setup) | Seeds the agent, Bedrock LLM provider, models, persona, a starter `devops` workspace and (with `qdrant.enabled`) the Qdrant Knowledge Base provider and, on Bedrock, a default embedding model on a fresh install |
 | `qdrant.enabled` | `true` | Bundled Qdrant vector database for the Knowledge Base. First-run setup registers it with its API key |
 | `qdrant.auth.existingSecret` / `.existingSecretKey` | `""` / `api-key` | Your own Secret holding the Qdrant API key. Required under Argo CD, where the chart-generated key changes on every render |
 | `qdrant.persistence.size` / `.storageClass` | `25Gi` / `""` | Qdrant's volume; empty storage class uses the cluster default |
