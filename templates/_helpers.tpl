@@ -1558,6 +1558,67 @@ Call it from chart-managed-shared-secrets.yaml only: a second call in one render
 {{- end }}
 
 {{/*
+First-run setup's provisioning token (DUPLOAI-5822): the backend stores it at startup as a 24 h Administrator API token
+for the first authSuperUsers email, and the first-run-setup Job seeds the install with it. Must start with dahp_, or the
+backend never treats it as an API token. Present only when explicit (secrets.authProvisioningToken) or on a fresh
+install that can see the cluster (then generated, or reused from the chart-managed Secret / secrets.existingSecret when
+a failed install is retried). Never on upgrade: the backend would otherwise keep the token in its env, and if the
+stored token record were ever hard-deleted, the next restart would mint a new 24 h Administrator token. Under helm
+template / Argo CD (no lookup) a generated value would change on every render. Empty when none applies.
+Call it from chart-managed-shared-secrets.yaml only: a second call in one render would mint a second fresh value.
+Everything else uses provisioningTokenPresent.
+*/}}
+{{- define "duplo-ai-helpdesk.provisioningToken" -}}
+{{- $explicit := .Values.secrets.authProvisioningToken | default "" | toString | trim -}}
+{{- if $explicit -}}
+{{- $explicit -}}
+{{- else if include "duplo-ai-helpdesk.provisioningTokenFreshAllowed" . -}}
+{{- $legacy := list -}}
+{{- if .Values.secrets.existingSecret }}{{ $legacy = list .Values.secrets.existingSecret }}{{ end -}}
+{{- include "duplo-ai-helpdesk.managedSecretValue" (dict "root" . "key" "Authentication__ProvisioningToken" "explicit" "" "fresh" (printf "dahp_%s" (randAlphaNum 48)) "legacy" $legacy) -}}
+{{- end -}}
+{{- end }}
+
+{{/* "true" when a fresh provisioning token may be generated: a fresh install that can see the cluster. */}}
+{{- define "duplo-ai-helpdesk.provisioningTokenFreshAllowed" -}}
+{{- if and .Values.firstRunSetup.enabled .Release.IsInstall (lookup "v1" "Namespace" "" "kube-system") }}true{{ end -}}
+{{- end }}
+
+{{/* "true" when the chart-managed Secret carries a provisioning token in this render. Mirrors provisioningToken without minting one. */}}
+{{- define "duplo-ai-helpdesk.provisioningTokenPresent" -}}
+{{- if or (.Values.secrets.authProvisioningToken | default "" | toString | trim) (include "duplo-ai-helpdesk.provisioningTokenFreshAllowed" .) }}true{{ end -}}
+{{- end }}
+
+{{/* "true" when the first-run setup Job and its ConfigMap render: enabled, and a provisioning token to seed with. */}}
+{{- define "duplo-ai-helpdesk.firstRunSetup.enabled" -}}
+{{- if and .Values.firstRunSetup.enabled (include "duplo-ai-helpdesk.provisioningTokenPresent" .) }}true{{ end -}}
+{{- end }}
+
+{{/* Bedrock region for first-run setup: firstRunSetup.llm.bedrock.region, else config.infraRegion. */}}
+{{- define "duplo-ai-helpdesk.firstRunSetup.region" -}}
+{{- .Values.firstRunSetup.llm.bedrock.region | default .Values.config.infraRegion | toString | trim -}}
+{{- end }}
+
+{{/*
+firstRunSetup.llm.models as the MODELS_JSON the setup script reads: [{"modelId","displayName"}], each base id given the
+Bedrock cross-region inference-profile prefix of the region's family (us-* -> us., eu-* -> eu., ap-* -> apac., else
+global.). Only `anthropic.` ids are prefixed, so an id that already carries a prefix is kept as is, and other providers'
+ids (e.g. amazon.nova-pro-v1:0) reach Bedrock bare: give those their inference-profile prefix in the value yourself.
+*/}}
+{{- define "duplo-ai-helpdesk.firstRunSetup.models" -}}
+{{- $region := include "duplo-ai-helpdesk.firstRunSetup.region" . -}}
+{{- $prefix := "global." -}}
+{{- if hasPrefix "us-" $region }}{{ $prefix = "us." }}{{ else if hasPrefix "eu-" $region }}{{ $prefix = "eu." }}{{ else if hasPrefix "ap-" $region }}{{ $prefix = "apac." }}{{ end -}}
+{{- $out := list -}}
+{{- range .Values.firstRunSetup.llm.models -}}
+{{- $id := required "firstRunSetup.llm.models[].id is required" .id | toString -}}
+{{- $p := ternary $prefix "" (hasPrefix "anthropic." $id) -}}
+{{- $out = append $out (dict "modelId" (printf "%s%s" $p $id) "displayName" (.displayName | default $id | toString)) -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end }}
+
+{{/*
 Authority for service-to-service token validation (JWKS at {Authority}/.well-known/jwks.json): the control plane base URL without trailing slashes.
 */}}
 {{- define "duplo-ai-helpdesk.duploCloudAuthority" -}}

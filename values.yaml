@@ -1181,6 +1181,40 @@ bedrockSubscription:
   ttlSecondsAfterFinished: 3600
   nodeSelector: {}
   tolerations: []
+firstRunSetup:
+  # -- Seed a fresh install so a ticket works on first login (DUPLOAI-5822): the bundled agent, a Bedrock LLM provider,
+  # models, the System model mapping, a devops skill + persona and a workspace. Runs once, as a post-install hook,
+  # with a provisioning token the chart generates on a fresh install (never on upgrade, never under helm template /
+  # Argo CD: there, set secrets.authProvisioningToken to run it). Never changes records that already exist.
+  enabled: true
+  workspaceName: default
+  llm:
+    bedrock:
+      # -- IAM role the backend assumes for Bedrock each ticket turn. Empty skips the LLM provider, models and mapping.
+      iamRoleArn: ''
+      # -- Bedrock region. Empty uses config.infraRegion.
+      region: ''
+    # -- Base Bedrock model ids, first is the default. Prefixed by region family: us. / eu. / apac., else global.
+    models:
+    - id: anthropic.claude-sonnet-5-5
+      displayName: Claude Sonnet 5.5
+    - id: anthropic.claude-opus-5-5
+      displayName: Claude Opus 5.5
+    - id: anthropic.claude-haiku-4-5-20251001-v1:0
+      displayName: Claude Haiku 4.5
+  # -- Job deadline; the script stops 120 s before it. 270 keeps the hook under Helm's default 5m --timeout. Raise it
+  # (and --timeout) when the backend needs longer to come up; Terraform's helm_release (900 s) sets 840.
+  activeDeadlineSeconds: 270
+  ttlSecondsAfterFinished: 86400
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
 installer:
   enabled: true
   image:
