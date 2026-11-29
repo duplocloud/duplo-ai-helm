@@ -41,3 +41,7 @@
 # root so a future charts/helpdesk-*.tgz dependency isn't silently dropped: helm matches an unanchored pattern against
 # the basename at any depth.
 /helpdesk-*.tgz
+
+# First-run setup tests run in CI, not in the cluster.
+files/first-run-setup/test_*.py
+__pycache__/

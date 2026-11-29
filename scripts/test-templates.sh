@@ -3082,6 +3082,143 @@ assert_render_fails "a misspelled excludeComponents entry fails the render" 'unk
   --set global.customCA.enabled=true --set global.customCA.existingConfigMap=corp-ca \
   --set 'global.customCA.excludeComponents={slack-backend}'
 
+echo "first-run setup: provisioning token (DUPLOAI-5822)"
+
+# helm template sees no cluster, so a generated token would change on every render (Argo CD). None is generated.
+render prov-secret-none templates/chart-managed-shared-secrets.yaml
+render prov-backend-none templates/backend/deployment.yaml
+assert_lacks "no cluster: the managed Secret carries no provisioning token" prov-secret-none 'Authentication__ProvisioningToken'
+assert_lacks "no cluster: the backend reads no provisioning token from the managed Secret" prov-backend-none 'key: Authentication__ProvisioningToken'
+
+# An explicit token always wins, and the backend reads it from the managed Secret (works with existingSecret too).
+render prov-secret-explicit templates/chart-managed-shared-secrets.yaml --set secrets.authProvisioningToken=dahp_test123
+render prov-backend-explicit templates/backend/deployment.yaml --set secrets.authProvisioningToken=dahp_test123
+assert_has "explicit token: stored in the managed Secret" prov-secret-explicit \
+  "Authentication__ProvisioningToken: \"$(printf dahp_test123 | base64)\""
+if tr -d ' \n' < "$RENDER_DIR/prov-backend-explicit.yaml" | grep -Fq 'name:Authentication__ProvisioningTokenvalueFrom:secretKeyRef:name:test-helpdesk-chart-managed-shared-secretskey:Authentication__ProvisioningToken'; then
+  pass "explicit token: the backend reads it from the managed Secret"
+else
+  fail "explicit token: the backend reads it from the managed Secret"
+fi
+
+echo "first-run setup: hook Job (DUPLOAI-5822)"
+
+FRS_JOB=templates/first-run-setup/job.yaml
+FRS_ARGS=(
+  --set secrets.authProvisioningToken=dahp_x
+  --set firstRunSetup.llm.bedrock.iamRoleArn=arn:aws:iam::1:role/r
+  --set config.infraRegion=eu-west-1
+)
+
+# frs_full <name> [args...] — the whole chart, for "renders nothing" cases (--show-only errors on an empty template).
+frs_full() { local name="$1"; shift; helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "$@" > "$RENDER_DIR/$name.yaml"; }
+
+# No token (helm template, upgrades): nothing to seed with, so no Job and no script ConfigMap.
+frs_full frs-none
+assert_lacks "no token: no first-run setup Job or ConfigMap" frs-none 'name: test-helpdesk-first-run-setup'
+
+render frs-job "$FRS_JOB" "${FRS_ARGS[@]}"
+render frs-cm templates/configmap.yaml "${FRS_ARGS[@]}"
+if grep -Eq '^ *"helm.sh/hook": post-install$' "$RENDER_DIR/frs-job.yaml"; then
+  pass "Job is a post-install hook only"
+else
+  fail "Job is a post-install hook only" "$(grep 'helm.sh/hook"' "$RENDER_DIR/frs-job.yaml")"
+fi
+assert_has "Job runs on the bundled agent image" frs-job \
+  "image: \"$(sed -n 's/^    repository: \(quay.io\/duplocloud\/duplo-agent\)$/\1/p' "$CHART_DIR/values.yaml"):"
+assert_has "Job passes the Bedrock role" frs-job 'value: "arn:aws:iam::1:role/r"'
+assert_has "Job passes the Bedrock region (defaults to config.infraRegion)" frs-job 'value: "eu-west-1"'
+if grep -A1 'name: MODELS_JSON' "$RENDER_DIR/frs-job.yaml" | grep -Fq '[{\"displayName\":\"Claude Sonnet 5.5\",\"modelId\":\"eu.anthropic.claude-sonnet-5-5\"}'; then
+  pass "models are region-prefixed (eu.) with Sonnet 5.5 first"
+else
+  fail "models are region-prefixed (eu.) with Sonnet 5.5 first" "$(grep -A1 'name: MODELS_JSON' "$RENDER_DIR/frs-job.yaml")"
+fi
+agent_base="$(sed -n 's/^  AgentBaseUrl: //p' "$RENDER_DIR/frs-cm.yaml")"
+assert_has "Job points at the backend's AgentBaseUrl ($agent_base)" frs-job "value: $agent_base"
+if tr -d ' \n' < "$RENDER_DIR/frs-job.yaml" | grep -Fq 'secret:secretName:test-helpdesk-chart-managed-shared-secretsitems:-key:Authentication__ProvisioningToken'; then
+  pass "Job mounts the token from the managed Secret"
+else
+  fail "Job mounts the token from the managed Secret"
+fi
+
+if grep -A1 'name: RUN_BUDGET_SECONDS' "$RENDER_DIR/frs-job.yaml" | grep -Fq 'value: "150"'; then
+  pass "the script's run budget is the Job deadline (270, under helm's default 5m timeout) minus 120s"
+else
+  fail "the script's run budget is the Job deadline (270, under helm's default 5m timeout) minus 120s" "$(grep -A1 'name: RUN_BUDGET_SECONDS' "$RENDER_DIR/frs-job.yaml")"
+fi
+
+render frs-us "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=us-west-2
+assert_has "us-* regions use the us. prefix" frs-us 'us.anthropic.claude-sonnet-5-5'
+render frs-ap "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=ap-southeast-2
+assert_has "ap-* regions use the apac. prefix" frs-ap 'apac.anthropic.claude-sonnet-5-5'
+render frs-other "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=ca-central-1
+assert_has "other regions use the global. prefix" frs-other 'global.anthropic.claude-sonnet-5-5'
+
+frs_full frs-off "${FRS_ARGS[@]}" --set firstRunSetup.enabled=false
+assert_lacks "firstRunSetup.enabled=false: no Job or ConfigMap" frs-off 'name: test-helpdesk-first-run-setup'
+
+render frs-script templates/first-run-setup/configmap.yaml "${FRS_ARGS[@]}"
+assert_has "ConfigMap carries the setup script" frs-script 'def ensure_agent(api, url):'
+assert_lacks "ConfigMap does not ship the tests" frs-script 'class FakeBackend'
+
+
+echo "first-run setup: providers (DUPLOAI-5822 Azure/GCP)"
+
+AZ_ARGS=(
+  --set secrets.authProvisioningToken=dahp_x
+  --set firstRunSetup.llm.azureFoundry.baseUrl=https://acme.services.ai.azure.com/anthropic
+  --set firstRunSetup.llm.azureFoundry.clientId=11111111-2222-3333-4444-555555555555
+  --set firstRunSetup.llm.azureFoundry.accountId=/subscriptions/s/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/acme
+  --set 'firstRunSetup.llm.azureFoundry.deployments[0].name=claude-sonnet-4-6'
+  --set 'firstRunSetup.llm.azureFoundry.deployments[0].model=claude-sonnet-4-6'
+  --set-string 'firstRunSetup.llm.azureFoundry.deployments[0].version=1'
+  --set 'firstRunSetup.llm.azureFoundry.deployments[0].capacity=1'
+  --set firstRunSetup.llm.azureFoundry.organization.name=Contoso
+  --set firstRunSetup.llm.azureFoundry.organization.industry=Law
+  --set firstRunSetup.llm.azureFoundry.organization.country=US
+)
+GCP_ARGS=(
+  --set secrets.authProvisioningToken=dahp_x
+  --set firstRunSetup.llm.gcpVertex.projectId=proj-1
+  --set firstRunSetup.llm.gcpVertex.serviceAccount=llm@proj-1.iam.gserviceaccount.com
+)
+render frs-az "$FRS_JOB" "${AZ_ARGS[@]}"
+render frs-gcp "$FRS_JOB" "${GCP_ARGS[@]}"
+render frs-bedrock "$FRS_JOB" "${FRS_ARGS[@]}"
+for kv in "LLM_PROVIDER=azurefoundry" "AZURE_FOUNDRY_BASE_URL=https://acme.services.ai.azure.com/anthropic" \
+          "AZURE_FOUNDRY_CLIENT_ID=11111111-2222-3333-4444-555555555555" \
+          "AZURE_FOUNDRY_ACCOUNT_ID=/subscriptions/s/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/acme"; do
+  k="${kv%%=*}"; v="${kv#*=}"
+  if grep -A1 "name: $k\$" "$RENDER_DIR/frs-az.yaml" | grep -Fq "value: \"$v\""; then pass "azure Job env $k"; else fail "azure Job env $k" "$(grep -A1 "name: $k\$" "$RENDER_DIR/frs-az.yaml")"; fi
+done
+for kv in "AZURE_FOUNDRY_ORG_NAME=Contoso" "AZURE_FOUNDRY_ORG_INDUSTRY=Law" "AZURE_FOUNDRY_ORG_COUNTRY=US"; do
+  k="${kv%%=*}"; v="${kv#*=}"
+  if grep -A1 "name: $k\$" "$RENDER_DIR/frs-az.yaml" | grep -Fq "value: \"$v\""; then pass "azure Job env $k (the organization Azure requires for Claude)"; else fail "azure Job env $k" "$(grep -A1 "name: $k\$" "$RENDER_DIR/frs-az.yaml")"; fi
+done
+assert_has "azure Job env AZURE_FOUNDRY_DEPLOY carries the deployments" frs-az '[{\"capacity\":1,\"model\":\"claude-sonnet-4-6\",\"name\":\"claude-sonnet-4-6\",\"version\":\"1\"}]'
+assert_has "azure Job MODELS_JSON is the deployment names" frs-az '[{\"displayName\":\"claude-sonnet-4-6\",\"modelId\":\"claude-sonnet-4-6\"}]'
+assert_has "azure Job runs as the backend service account" frs-az "serviceAccountName: test-helpdesk"
+assert_has "azure Job pod carries the workload identity label" frs-az 'azure.workload.identity/use: "true"'
+assert_has "gcp Job env LLM_PROVIDER" frs-gcp '- name: LLM_PROVIDER
+              value: "gcpvertex"'
+assert_has "gcp Job env GCP_PROJECT_ID" frs-gcp '- name: GCP_PROJECT_ID
+              value: "proj-1"'
+assert_has "gcp Job env GCP_REGION defaults to global" frs-gcp '- name: GCP_REGION
+              value: "global"'
+assert_has "gcp Job env GCP_SERVICE_ACCOUNT" frs-gcp '- name: GCP_SERVICE_ACCOUNT
+              value: "llm@proj-1.iam.gserviceaccount.com"'
+assert_has "gcp default models are the Vertex ids" frs-gcp 'claude-haiku-4-5@20251001'
+assert_lacks "gcp default models carry no Bedrock ids" frs-gcp 'anthropic\.claude'
+assert_has "gcp Job runs as the backend service account" frs-gcp "serviceAccountName: test-helpdesk"
+assert_lacks "gcp Job pod has no azure workload identity label" frs-gcp 'azure.workload.identity'
+assert_has "bedrock Job env LLM_PROVIDER" frs-bedrock '- name: LLM_PROVIDER
+              value: "bedrock"'
+assert_lacks "bedrock Job keeps no service account" frs-bedrock 'serviceAccountName:'
+render_fails "two providers fail the render" "set only one of bedrock, azureFoundry, gcpVertex" "$FRS_JOB" \
+  "${FRS_ARGS[@]}" --set firstRunSetup.llm.gcpVertex.projectId=proj-1
+render backend-podlabels templates/backend/deployment.yaml --set 'backend.podLabels.azure\.workload\.identity/use=true'
+assert_has "backend.podLabels reach the backend pod" backend-podlabels 'azure.workload.identity/use: "true"'
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1

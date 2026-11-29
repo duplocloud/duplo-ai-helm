@@ -37,6 +37,10 @@ spec:
         {{- end }}
       labels:
         {{- include "duplo-ai-helpdesk.backend.selectorLabels" . | nindent 8 }}
+        {{- /* Label values must be strings: a --set true would otherwise render as a YAML boolean. */}}
+        {{- range $k, $v := .Values.backend.podLabels }}
+        {{ $k }}: {{ $v | toString | quote }}
+        {{- end }}
     spec:
       {{- if .Values.gracefulDrain.enabled }}
       terminationGracePeriodSeconds: {{ .Values.backend.terminationGracePeriodSeconds }}
@@ -149,6 +153,15 @@ spec:
                 secretKeyRef:
                   name: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
                   key: Hashing__Salt
+            {{- if include "duplo-ai-helpdesk.provisioningTokenPresent" . }}
+            # First-run setup's provisioning token (DUPLOAI-5822), generated on a fresh install and kept in the
+            # chart-managed Secret. Overrides the same key from envFrom's Secret.
+            - name: Authentication__ProvisioningToken
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
+                  key: Authentication__ProvisioningToken
+            {{- end }}
             {{- if $chSecretName }}
             # Read explicitly rather than through envFrom's Secret: when clickhouse.enabled, this
             # key only ever lands in the dedicated clickhouse-secret.yaml, not in secrets.existingSecret

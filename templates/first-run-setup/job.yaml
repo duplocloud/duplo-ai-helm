@@ -1,0 +1,150 @@
+{{- if include "duplo-ai-helpdesk.firstRunSetup.enabled" . }}
+{{- $f := .Values.firstRunSetup }}
+{{- $name := printf "%s-first-run-setup" (include "duplo-ai-helpdesk.fullname" .) }}
+{{- $provider := include "duplo-ai-helpdesk.firstRunSetup.provider" . }}
+{{- $az := $f.llm.azureFoundry | default dict }}
+{{- $gcp := $f.llm.gcpVertex | default dict }}
+# First-run setup (DUPLOAI-5822): seeds a fresh install through the backend's admin API with the provisioning token,
+# so the admin can create a ticket on first login. A post-install hook only, so an upgrade never runs it. Under Argo CD
+# it becomes PostSync and runs on every sync, which is why the script never changes a record that exists. The script
+# exits 0 on every outcome it reaches, so a failed seed does not fail the release: read the Job's log. A pod that never
+# starts within activeDeadlineSeconds still fails the Job, and with it the hook and the release.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: first-run-setup
+  annotations:
+    "helm.sh/hook": post-install
+    "helm.sh/hook-weight": "5"
+    {{- /* No hook-succeeded, so the log stays readable until ttlSecondsAfterFinished removes the Job. */}}
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  {{- /* The script exits 0 on every outcome, so a retry would only repeat an image or scheduling failure. */}}
+  backoffLimit: 0
+  {{- with $f.activeDeadlineSeconds }}
+  activeDeadlineSeconds: {{ . }}
+  {{- end }}
+  {{- with $f.ttlSecondsAfterFinished }}
+  ttlSecondsAfterFinished: {{ . }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "duplo-ai-helpdesk.labels" . | nindent 8 }}
+        app.kubernetes.io/component: first-run-setup
+        {{- if eq $provider "azurefoundry" }}
+        {{- /* AKS workload identity: the webhook injects the federated token for the backend's identity. */}}
+        azure.workload.identity/use: "true"
+        {{- end }}
+    spec:
+      restartPolicy: Never
+      {{- if or (eq $provider "azurefoundry") (eq $provider "gcpvertex") }}
+      {{- /* Azure and GCP: the Job needs a cloud token (Foundry deployments, Vertex preflight), so it runs as the
+             backend's service account, which workload identity maps to the backend's cloud identity. */}}
+      serviceAccountName: {{ include "duplo-ai-helpdesk.serviceAccountName" . }}
+      automountServiceAccountToken: true
+      {{- else }}
+      automountServiceAccountToken: false
+      {{- end }}
+      {{- with include "duplo-ai-helpdesk.nodeSelector" (list . $f.nodeSelector) | fromYaml }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $tolerations := concat (default (list) $f.tolerations) (default (list) .Values.tolerations) }}
+      {{- with $tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: script
+          configMap:
+            name: {{ $name }}
+        - name: token
+          secret:
+            secretName: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
+            items:
+              - key: Authentication__ProvisioningToken
+                path: token
+        - name: tmp
+          emptyDir: {}
+      containers:
+        - name: first-run-setup
+          image: "{{ .Values.duploAgent.image.repository }}:{{ .Values.duploAgent.image.tag }}"
+          imagePullPolicy: {{ .Values.duploAgent.image.pullPolicy }}
+          securityContext:
+            {{- include "duplo-ai-helpdesk.helperSecurityContext" . | nindent 12 }}
+          command: ["python3", "/setup/setup.py"]
+          env:
+            - name: HD_API_BASE
+              value: {{ printf "http://%s-backend:%d" (include "duplo-ai-helpdesk.fullname" .) (.Values.backend.service.port | int) | quote }}
+            - name: HD_TOKEN_FILE
+              value: /token/token
+            - name: AGENT_URL
+              value: {{ .Values.config.agentBaseUrl | default (printf "http://%s-duplo-agent:%d" (include "duplo-ai-helpdesk.fullname" .) (.Values.duploAgent.service.port | int)) | quote }}
+            - name: WORKSPACE_NAME
+              value: {{ $f.workspaceName | default "default" | quote }}
+            - name: LLM_PROVIDER
+              value: {{ $provider | quote }}
+            {{- if eq $provider "bedrock" }}
+            - name: BEDROCK_ROLE_ARN
+              value: {{ $f.llm.bedrock.iamRoleArn | default "" | quote }}
+            - name: BEDROCK_REGION
+              value: {{ include "duplo-ai-helpdesk.firstRunSetup.region" . | quote }}
+            {{- else if eq $provider "azurefoundry" }}
+            - name: AZURE_FOUNDRY_BASE_URL
+              value: {{ $az.baseUrl | default "" | quote }}
+            - name: AZURE_FOUNDRY_CLIENT_ID
+              value: {{ $az.clientId | default "" | quote }}
+            - name: AZURE_FOUNDRY_ACCOUNT_ID
+              value: {{ $az.accountId | default "" | quote }}
+            - name: AZURE_FOUNDRY_DEPLOY
+              value: {{ $az.deployments | default list | toJson | quote }}
+            {{- $org := $az.organization | default dict }}
+            - name: AZURE_FOUNDRY_ORG_NAME
+              value: {{ $org.name | default "" | quote }}
+            - name: AZURE_FOUNDRY_ORG_INDUSTRY
+              value: {{ $org.industry | default "" | quote }}
+            - name: AZURE_FOUNDRY_ORG_COUNTRY
+              value: {{ $org.country | default "" | quote }}
+            {{- else if eq $provider "gcpvertex" }}
+            - name: GCP_PROJECT_ID
+              value: {{ $gcp.projectId | default "" | quote }}
+            - name: GCP_REGION
+              value: {{ $gcp.region | default "global" | quote }}
+            - name: GCP_SERVICE_ACCOUNT
+              value: {{ $gcp.serviceAccount | default "" | quote }}
+            {{- end }}
+            - name: MODELS_JSON
+              value: {{ include "duplo-ai-helpdesk.firstRunSetup.models" . | quote }}
+            {{- /* The script's own budget, under the Job deadline: a Job killed at its deadline fails the hook and the release.
+                   The deadline counts from Job start, so the margin also covers scheduling and the image pull. */}}
+            - name: RUN_BUDGET_SECONDS
+              value: {{ max 30 (sub (int ($f.activeDeadlineSeconds | default 270)) 120) | toString | quote }}
+            - name: SKILL_MD_FILE
+              value: /setup/devops-skill.md
+            - name: HOME
+              value: /tmp
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+          resources:
+            {{- toYaml $f.resources | nindent 12 }}
+          volumeMounts:
+            - name: script
+              mountPath: /setup
+              readOnly: true
+            - name: token
+              mountPath: /token
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+{{- end }}
