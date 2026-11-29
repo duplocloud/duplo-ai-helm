@@ -117,6 +117,8 @@ backend:
     irsaRoleArn: ''
     annotations: {}
   podAnnotations: {}
+  # -- Extra labels on the backend pod, e.g. azure.workload.identity/use: "true" for AKS workload identity.
+  podLabels: {}
   podSecurityContext:
     runAsNonRoot: true
     runAsUser: 1001
@@ -1188,20 +1190,41 @@ firstRunSetup:
   # Argo CD: there, set secrets.authProvisioningToken to run it). Never changes records that already exist.
   enabled: true
   workspaceName: default
+  # -- The keyless LLM provider to seed. Set at most one of bedrock, azureFoundry, gcpVertex; none skips the LLM
+  # provider, models and mapping (logged).
   llm:
     bedrock:
-      # -- IAM role the backend assumes for Bedrock each ticket turn. Empty skips the LLM provider, models and mapping.
+      # -- IAM role the backend assumes for Bedrock each ticket turn.
       iamRoleArn: ''
       # -- Bedrock region. Empty uses config.infraRegion.
       region: ''
-    # -- Base Bedrock model ids, first is the default. Prefixed by region family: us. / eu. / apac., else global.
-    models:
-    - id: anthropic.claude-sonnet-5-5
-      displayName: Claude Sonnet 5.5
-    - id: anthropic.claude-opus-5-5
-      displayName: Claude Opus 5.5
-    - id: anthropic.claude-haiku-4-5-20251001-v1:0
-      displayName: Claude Haiku 4.5
+    azureFoundry:
+      # -- Foundry Anthropic endpoint, https://<resource>.services.ai.azure.com/anthropic.
+      baseUrl: ''
+      # -- Client id of the managed identity the backend signs in as (AKS workload identity; set
+      # backend.serviceAccount.annotations azure.workload.identity/client-id and backend.podLabels to match).
+      clientId: ''
+      # -- ARM resource id of the Foundry account. With deployments, setup creates the missing ones there first.
+      accountId: ''
+      # -- Claude deployments setup creates (best-effort): [{name, model, version, capacity}]. Models are their names.
+      deployments: []
+      # -- The organization that will use Claude. Azure requires it on every Anthropic deployment and asks for the real
+      # organization's values: name, industry (e.g. Technology) and country (two-letter code, e.g. US).
+      organization:
+        name: ''
+        industry: ''
+        country: ''
+    gcpVertex:
+      # -- Project that runs Vertex AI.
+      projectId: ''
+      # -- Vertex region.
+      region: global
+      # -- Service account with Vertex access that the backend's service account impersonates.
+      serviceAccount: ''
+    # -- Models to register, first is the default: [{id, displayName}]. Empty uses the provider's defaults (Bedrock:
+    # Sonnet 5.5, Opus 5.5, Haiku 4.5, region-prefixed us. / eu. / apac., else global.; Vertex: claude-sonnet-4-6,
+    # claude-opus-4-8, claude-haiku-4-5@20251001; Azure Foundry: the deployment names).
+    models: []
   # -- Job deadline; the script stops 120 s before it. 270 keeps the hook under Helm's default 5m --timeout. Raise it
   # (and --timeout) when the backend needs longer to come up; Terraform's helm_release (900 s) sets 840.
   activeDeadlineSeconds: 270

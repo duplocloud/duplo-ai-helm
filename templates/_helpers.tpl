@@ -1600,17 +1600,46 @@ Everything else uses provisioningTokenPresent.
 {{- end }}
 
 {{/*
-firstRunSetup.llm.models as the MODELS_JSON the setup script reads: [{"modelId","displayName"}], each base id given the
-Bedrock cross-region inference-profile prefix of the region's family (us-* -> us., eu-* -> eu., ap-* -> apac., else
-global.). Only `anthropic.` ids are prefixed, so an id that already carries a prefix is kept as is, and other providers'
-ids (e.g. amazon.nova-pro-v1:0) reach Bedrock bare: give those their inference-profile prefix in the value yourself.
+The LLM provider first-run setup seeds: bedrock, azurefoundry, gcpvertex, or "" (none set). More than one fails.
+*/}}
+{{- define "duplo-ai-helpdesk.firstRunSetup.provider" -}}
+{{- $l := .Values.firstRunSetup.llm -}}
+{{- $set := list -}}
+{{- if ($l.bedrock.iamRoleArn | default "" | toString | trim) }}{{ $set = append $set "bedrock" }}{{ end -}}
+{{- if ((($l.azureFoundry | default dict).baseUrl) | default "" | toString | trim) }}{{ $set = append $set "azurefoundry" }}{{ end -}}
+{{- if ((($l.gcpVertex | default dict).projectId) | default "" | toString | trim) }}{{ $set = append $set "gcpvertex" }}{{ end -}}
+{{- if gt (len $set) 1 }}{{ fail "firstRunSetup.llm: set only one of bedrock, azureFoundry, gcpVertex" }}{{ end -}}
+{{- first $set | default "" -}}
+{{- end }}
+
+{{/*
+firstRunSetup.llm.models as the MODELS_JSON the setup script reads: [{"modelId","displayName"}], first is the default.
+Empty models uses the provider's defaults: Bedrock's list, Vertex's list, or the Azure Foundry deployment names.
+Bedrock ids get the cross-region inference-profile prefix of the region's family (us-* -> us., eu-* -> eu., ap-* ->
+apac., else global.). Only `anthropic.` ids are prefixed, so an id that already carries a prefix is kept as is, and
+other providers' ids (e.g. amazon.nova-pro-v1:0) reach Bedrock bare: give those their inference-profile prefix in the
+value yourself.
 */}}
 {{- define "duplo-ai-helpdesk.firstRunSetup.models" -}}
+{{- $provider := include "duplo-ai-helpdesk.firstRunSetup.provider" . -}}
+{{- $models := .Values.firstRunSetup.llm.models | default list -}}
+{{- if not $models -}}
+{{- if eq $provider "gcpvertex" -}}
+{{- $models = list (dict "id" "claude-sonnet-4-6" "displayName" "Claude Sonnet 4.6") (dict "id" "claude-opus-4-8" "displayName" "Claude Opus 4.8") (dict "id" "claude-haiku-4-5@20251001" "displayName" "Claude Haiku 4.5") -}}
+{{- else if eq $provider "azurefoundry" -}}
+{{- range .Values.firstRunSetup.llm.azureFoundry.deployments }}{{ $models = append $models (dict "id" .name) }}{{ end -}}
+{{- else -}}
+{{- $models = list (dict "id" "anthropic.claude-sonnet-5-5" "displayName" "Claude Sonnet 5.5") (dict "id" "anthropic.claude-opus-5-5" "displayName" "Claude Opus 5.5") (dict "id" "anthropic.claude-haiku-4-5-20251001-v1:0" "displayName" "Claude Haiku 4.5") -}}
+{{- end -}}
+{{- end -}}
+{{- $prefix := "" -}}
+{{- if eq $provider "bedrock" -}}
 {{- $region := include "duplo-ai-helpdesk.firstRunSetup.region" . -}}
-{{- $prefix := "global." -}}
+{{- $prefix = "global." -}}
 {{- if hasPrefix "us-" $region }}{{ $prefix = "us." }}{{ else if hasPrefix "eu-" $region }}{{ $prefix = "eu." }}{{ else if hasPrefix "ap-" $region }}{{ $prefix = "apac." }}{{ end -}}
+{{- end -}}
 {{- $out := list -}}
-{{- range .Values.firstRunSetup.llm.models -}}
+{{- range $models -}}
 {{- $id := required "firstRunSetup.llm.models[].id is required" .id | toString -}}
 {{- $p := ternary $prefix "" (hasPrefix "anthropic." $id) -}}
 {{- $out = append $out (dict "modelId" (printf "%s%s" $p $id) "displayName" (.displayName | default $id | toString)) -}}

@@ -2,7 +2,9 @@
 
 Run: python3 -m unittest files/first-run-setup/test_setup.py -v
 """
+import contextlib
 import copy
+import io
 import json
 import os
 import sys
@@ -33,6 +35,19 @@ class FakeBackend:
         self.reject = False
         self.fail_5xx = False
         self.fail_create = set()  # lowercase collection names whose create answers 400
+        # Azure: the Foundry account's deployments by name, and the names whose create Azure refuses ("*" = all).
+        self.az_deployments = {}
+        self.az_refuse = set()
+        self.az_tokens = []  # client assertions the token endpoint received
+        self.az_quota = {}  # deployment name -> quota units available (absent = unlimited)
+        self.az_fic_pending = 0  # token exchanges that fail first (federated credential still propagating)
+        self.az_forbidden = 0  # Azure calls that answer 403 AuthorizationFailed first (role assignment propagating)
+        # GCP: Vertex models that answer 404 (not enabled in Model Garden), and the rawPredict bodies received.
+        self.vertex_missing = set()
+        self.vertex_calls = []
+        self.az_fic_code = "AADSTS700213"  # the AADSTS code a pending federated credential answers with
+        self.gcp_iam_forbidden = 0  # generateAccessToken calls that answer 403 first (token creator propagating)
+        self.vertex_forbidden = 0  # rawPredict calls that answer 403 first (aiplatform.user propagating)
 
     def coll(self, name):
         return self.data.setdefault(name.lower(), {})
@@ -80,6 +95,78 @@ def make_handler(fake):
                 self.end_headers()
                 self.wfile.write(raw)
                 return
+            if path.endswith("/oauth2/v2.0/token") and method == "POST":
+                n = int(self.headers.get("Content-Length") or 0)
+                form = dict(x.split("=", 1) for x in self.rfile.read(n).decode().split("&"))
+                fake.az_tokens.append(form)
+                if fake.az_fic_pending > 0:
+                    fake.az_fic_pending -= 1
+                    return self._send(400, {"error": "invalid_client", "error_description":
+                                            fake.az_fic_code + ": No matching federated identity record found"})
+                return self._send(200, {"access_token": "arm-token", "expires_in": 3600})
+            if "/providers/Microsoft.CognitiveServices/accounts/" in path:
+                if self.headers.get("Authorization") != "Bearer arm-token":
+                    return self._send(401, {"error": {"code": "Unauthorized", "message": "no"}})
+                if fake.az_forbidden > 0:
+                    fake.az_forbidden -= 1
+                    return self._send(403, {"error": {"code": "AuthorizationFailed", "message": "no access yet"}})
+                tail = path.split("/deployments", 1)[1] if "/deployments" in path else None
+                if method == "GET" and tail in ("", "/"):
+                    return self._send(200, {"value": list(fake.az_deployments.values())})
+                name = (tail or "").strip("/")
+                if method == "PUT" and name:
+                    if "*" in fake.az_refuse or name in fake.az_refuse:
+                        return self._send(400, {"error": {"code": "MarketplacePurchaseEligibilityFailed",
+                                                          "message": "offer not eligible"}})
+                    body = self._body()
+                    version = (self.path.split("api-version=", 1) + [""])[1].split("&")[0]
+                    # Older API versions drop modelProviderData, so Azure reports it missing.
+                    if not body["properties"].get("modelProviderData") or version < "2025-12-01":
+                        return self._send(400, {"error": {"code": "InvalidModelProviderData", "message":
+                                                          "ModelProviderData is required for Anthropic model deployments "
+                                                          "but was not provided. Please provide all required fields: "
+                                                          "industry, organizationName, and countryCode."}})
+                    avail = fake.az_quota.get(name)
+                    if avail is not None and body["sku"]["capacity"] > avail:
+                        return self._send(400, {"error": {"code": "InsufficientQuota", "message":
+                                                          "Not enough quota is available to create this deployment. The "
+                                                          "deployment requires %d quota units, but only %d quota units are "
+                                                          "available in Tokens Per Minute (thousands) - claude." % (
+                                                              body["sku"]["capacity"], avail)}})
+                    d = {"name": name, "sku": body["sku"], "properties": dict(body["properties"],
+                                                                             provisioningState="Succeeded")}
+                    fake.az_deployments[name] = d
+                    return self._send(201, d)
+                if method == "GET" and name:
+                    d = fake.az_deployments.get(name)
+                    return self._send(200, d) if d else self._send(404, {"error": {"code": "NotFound", "message": "no"}})
+                return self._send(404, {"error": {"code": "NoRoute", "message": path}})
+            if path == "/computeMetadata/v1/instance/service-accounts/default/token":
+                if self.headers.get("Metadata-Flavor") != "Google":
+                    return self._send(403, {"error": "missing Metadata-Flavor"})
+                return self._send(200, {"access_token": "gke-token", "expires_in": 3600})
+            if path.endswith(":generateAccessToken") and method == "POST":
+                if self.headers.get("Authorization") != "Bearer gke-token":
+                    return self._send(401, {"error": {"code": 401, "message": "no", "status": "UNAUTHENTICATED"}})
+                self._body()
+                if fake.gcp_iam_forbidden > 0:
+                    fake.gcp_iam_forbidden -= 1
+                    return self._send(403, {"error": {"code": 403, "status": "PERMISSION_DENIED", "message":
+                                                      "Permission 'iam.serviceAccounts.getAccessToken' denied"}})
+                return self._send(200, {"accessToken": "vertex-token", "expireTime": "2099-01-01T00:00:00Z"})
+            if path.endswith(":rawPredict") and method == "POST":
+                if self.headers.get("Authorization") != "Bearer vertex-token":
+                    return self._send(401, {"error": {"code": 401, "message": "no", "status": "UNAUTHENTICATED"}})
+                model = path.rsplit("/", 1)[1].split(":")[0]
+                fake.vertex_calls.append((path, self._body()))
+                if fake.vertex_forbidden > 0:
+                    fake.vertex_forbidden -= 1
+                    return self._send(403, {"error": {"code": 403, "status": "PERMISSION_DENIED", "message":
+                                                      "Permission 'aiplatform.endpoints.predict' denied"}})
+                if model in fake.vertex_missing:
+                    return self._send(404, {"error": {"code": 404, "status": "NOT_FOUND", "message":
+                                                      "Publisher model %s was not found" % model}})
+                return self._send(200, {"content": [{"type": "text", "text": "p"}]})
             if fake.fail_5xx:
                 return self._send(503, {"message": "degraded"})
             if fake.reject or self.headers.get("Authorization") != "Bearer dahp_test":
@@ -154,6 +241,7 @@ class SetupTest(unittest.TestCase):
             "HD_TOKEN_FILE": token,
             "AGENT_URL": "http://test-helpdesk-duplo-agent:8000",
             "WORKSPACE_NAME": "default",
+            "LLM_PROVIDER": "bedrock",
             "BEDROCK_ROLE_ARN": ROLE,
             "BEDROCK_REGION": "us-west-2",
             "MODELS_JSON": json.dumps(MODELS),
@@ -297,6 +385,281 @@ class SetupTest(unittest.TestCase):
 
         self.assertEqual(setup.main(env=self.env, sleep=fake_sleep, clock=lambda: clock["now"]), 0)
         self.assertLessEqual(clock["now"], 20)
+
+    def use_azure(self):
+        self.env["LLM_PROVIDER"] = "azurefoundry"
+        self.env["AZURE_FOUNDRY_BASE_URL"] = "https://acme.services.ai.azure.com/anthropic"
+        self.env["AZURE_FOUNDRY_CLIENT_ID"] = "cid-1"
+        self.env["AZURE_FOUNDRY_ACCOUNT_ID"] = ""
+        self.env["AZURE_FOUNDRY_DEPLOY"] = "[]"
+        self.env["MODELS_JSON"] = json.dumps([{"modelId": "claude-sonnet-4-6", "displayName": "claude-sonnet-4-6"}])
+
+    def use_gcp(self):
+        self.env["LLM_PROVIDER"] = "gcpvertex"
+        self.env["GCP_PROJECT_ID"] = "proj-1"
+        self.env["GCP_REGION"] = "global"
+        self.env["GCP_SERVICE_ACCOUNT"] = "llm@proj-1.iam.gserviceaccount.com"
+        base = self.env["HD_API_BASE"]
+        self.env["GCE_METADATA_HOST"] = base.split("://", 1)[1]
+        self.env["IAM_CREDENTIALS_ENDPOINT"] = base
+        self.env["VERTEX_ENDPOINT"] = base
+        self.env["MODELS_JSON"] = json.dumps([{"modelId": "claude-sonnet-4-6", "displayName": "Claude Sonnet 4.6"}])
+
+    ACCOUNT = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/acme"
+    DEPLOY = [{"name": n, "model": n, "version": v, "capacity": 1} for n, v in
+              (("claude-sonnet-4-6", "1"), ("claude-opus-4-7", "1"), ("claude-haiku-4-5", "20251001"))]
+
+    def use_azure_deploy(self):
+        self.use_azure()
+        token = os.path.join(self.tmp.name, "azure-token")
+        with open(token, "w") as f:
+            f.write("federated-jwt")
+        self.env.update({
+            "AZURE_FOUNDRY_ACCOUNT_ID": self.ACCOUNT,
+            "AZURE_FOUNDRY_DEPLOY": json.dumps(self.DEPLOY),
+            "MODELS_JSON": json.dumps([{"modelId": d["name"], "displayName": d["name"]} for d in self.DEPLOY]),
+            "AZURE_FEDERATED_TOKEN_FILE": token,
+            "AZURE_CLIENT_ID": "cid-1",
+            "AZURE_TENANT_ID": "tenant-1",
+            "AZURE_AUTHORITY_HOST": self.env["HD_API_BASE"] + "/",
+            "ARM_ENDPOINT": self.env["HD_API_BASE"],
+            "AZURE_FOUNDRY_ORG_NAME": "Contoso",
+            "AZURE_FOUNDRY_ORG_INDUSTRY": "Law",
+            "AZURE_FOUNDRY_ORG_COUNTRY": "US",
+        })
+
+    def run_logged(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.run_main(), 0)
+        return out.getvalue()
+
+    def test_azure_creates_missing_deployments(self):
+        self.use_azure_deploy()
+        self.fake.az_deployments["claude-haiku-4-5"] = {"name": "claude-haiku-4-5", "properties": {
+            "provisioningState": "Succeeded", "model": {"format": "Anthropic", "name": "claude-haiku-4-5"}}}
+        self.run_logged()
+        puts = [c for c in self.fake.calls if c[0] == "PUT" and "/deployments/" in c[1]]
+        self.assertEqual(sorted(c[1].rsplit("/", 1)[1] for c in puts), ["claude-opus-4-7", "claude-sonnet-4-6"])
+        sonnet = self.fake.az_deployments["claude-sonnet-4-6"]
+        self.assertEqual(sonnet["sku"], {"name": "GlobalStandard", "capacity": 1})
+        self.assertEqual(sonnet["properties"]["model"], {"format": "Anthropic", "name": "claude-sonnet-4-6", "version": "1"})
+        self.assertEqual(sonnet["properties"]["modelProviderData"],
+                         {"organizationName": "Contoso", "industry": "Law", "countryCode": "US"})
+        self.assertEqual(self.fake.az_tokens[0]["client_assertion"], "federated-jwt")
+        self.assertEqual(sorted(m["modelId"] for m in self.fake.items("Models")),
+                         ["claude-haiku-4-5", "claude-opus-4-7", "claude-sonnet-4-6"])
+
+    def test_azure_waits_for_role_propagation(self):
+        # Azure role assignments take minutes to apply; a 403 right after install is not a refusal.
+        self.use_azure_deploy()
+        self.fake.az_forbidden = 3
+        out = self.run_logged()
+        self.assertNotIn("not available", out)
+        self.assertEqual(sorted(m["modelId"] for m in self.fake.items("Models")),
+                         ["claude-haiku-4-5", "claude-opus-4-7", "claude-sonnet-4-6"])
+
+    def test_azure_waits_for_federated_credential(self):
+        self.use_azure_deploy()
+        self.fake.az_fic_pending = 2
+        out = self.run_logged()
+        self.assertNotIn("FAILED", out)
+        self.assertEqual(len(self.fake.items("Models")), 3)
+
+    def test_azure_deploy_refused_skips_llm(self):
+        self.use_azure_deploy()
+        self.fake.az_refuse = {"*"}
+        out = self.run_logged()
+        for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
+            self.assertEqual(self.fake.items(coll), [], coll)
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+        self.assertIn("Anthropic models are not available to this Azure subscription "
+                      "(MarketplacePurchaseEligibilityFailed: offer not eligible)", out)
+        self.assertIn('set helpdesk.values.foundry.mode to "existing" or "none"', out)
+
+    def test_azure_without_organization_says_what_to_set(self):
+        # Azure deploys Claude only with the organization using it; without it the Job names the input to set.
+        self.use_azure_deploy()
+        for k in ("AZURE_FOUNDRY_ORG_NAME", "AZURE_FOUNDRY_ORG_INDUSTRY", "AZURE_FOUNDRY_ORG_COUNTRY"):
+            self.env[k] = ""
+        out = self.run_logged()
+        self.assertEqual(self.fake.items("Providers"), [])
+        self.assertIn("Azure deploys Claude only with the organization that will use it", out)
+        self.assertIn("Cloud Setup Helpdesk step", out)
+        self.assertIn("helpdesk.values.organization_name", out)
+        self.assertNotIn("not available to this Azure subscription", out)
+
+    def test_azure_fits_capacity_to_quota(self):
+        # A subscription with less Claude quota than the default capacity still gets a working deployment.
+        self.use_azure_deploy()
+        self.env["AZURE_FOUNDRY_DEPLOY"] = json.dumps([{"name": "claude-sonnet-4-6", "model": "claude-sonnet-4-6",
+                                                        "version": "1", "capacity": 80}])
+        self.env["MODELS_JSON"] = json.dumps([{"modelId": "claude-sonnet-4-6", "displayName": "claude-sonnet-4-6"}])
+        self.fake.az_quota = {"claude-sonnet-4-6": 30}
+        self.run_logged()
+        self.assertEqual(self.fake.az_deployments["claude-sonnet-4-6"]["sku"]["capacity"], 30)
+        self.assertEqual([m["modelId"] for m in self.fake.items("Models")], ["claude-sonnet-4-6"])
+
+    def test_azure_partial_deployments(self):
+        self.use_azure_deploy()
+        self.fake.az_refuse = {"claude-opus-4-7"}
+        self.run_logged()
+        self.assertEqual(sorted(m["modelId"] for m in self.fake.items("Models")),
+                         ["claude-haiku-4-5", "claude-sonnet-4-6"])
+        mapping = self.fake.items("ModelMappings")[0]
+        sonnet = next(m for m in self.fake.items("Models") if m["modelId"] == "claude-sonnet-4-6")
+        self.assertEqual(mapping["defaultModelId"], sonnet["id"])
+
+    def test_azure_no_federated_token(self):
+        self.use_azure_deploy()
+        os.remove(self.env["AZURE_FEDERATED_TOKEN_FILE"])
+        out = self.run_logged()
+        self.assertIn("FAILED Azure Claude deployments", out)
+        self.assertEqual(self.fake.items("Providers"), [])
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+
+    def test_vertex_preflight_ok_seeds(self):
+        self.use_gcp()
+        self.run_logged()
+        self.assertEqual(len(self.fake.vertex_calls), 1)
+        path, body = self.fake.vertex_calls[0]
+        self.assertEqual(path, "/v1/projects/proj-1/locations/global/publishers/anthropic/models/claude-sonnet-4-6:rawPredict")
+        self.assertEqual(body["max_tokens"], 1)
+        self.assertEqual(body["anthropic_version"], "vertex-2023-10-16")
+        self.assertEqual(len(self.fake.items("Providers")), 1)
+
+    def test_vertex_not_enabled_skips_llm(self):
+        self.use_gcp()
+        self.fake.vertex_missing = {"claude-sonnet-4-6"}
+        out = self.run_logged()
+        for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
+            self.assertEqual(self.fake.items(coll), [], coll)
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+        self.assertIn("Claude is not enabled in Vertex AI Model Garden for project proj-1 (404: Publisher model "
+                      "claude-sonnet-4-6 was not found). Enable the Anthropic Claude models there, then re-run "
+                      "first-run setup; the LLM provider was not created.", out)
+
+    def run_clocked(self, budget):
+        """main() with a fake clock that advances only on sleep; returns (log, seconds slept)."""
+        self.env["RUN_BUDGET_SECONDS"] = str(budget)
+        clock = {"now": 0.0}
+
+        def fake_sleep(seconds):
+            clock["now"] += seconds
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(setup.main(env=self.env, sleep=fake_sleep, clock=lambda: clock["now"]), 0)
+        return out.getvalue(), clock["now"]
+
+    def test_vertex_waits_for_token_creator_grant(self):
+        # GCP IAM grants made just before the install take minutes to apply; a 403 then is not a refusal.
+        self.use_gcp()
+        self.fake.gcp_iam_forbidden = 3
+        out, _ = self.run_clocked(720)
+        self.assertNotIn("FAILED", out)
+        self.assertEqual(len(self.fake.items("Providers")), 1)
+
+    def test_vertex_waits_for_aiplatform_grant(self):
+        self.use_gcp()
+        self.fake.vertex_forbidden = 3
+        out, _ = self.run_clocked(720)
+        self.assertNotIn("not enabled", out)
+        self.assertEqual(len(self.fake.items("Providers")), 1)
+
+    def test_vertex_persistent_403_names_both_causes(self):
+        # A 403 that never clears is either Model Garden or the grant: say both, and stop within the budget.
+        self.use_gcp()
+        self.fake.vertex_forbidden = 10 ** 6
+        out, slept = self.run_clocked(720)
+        self.assertEqual(self.fake.items("Providers"), [])
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+        self.assertIn("Vertex AI refused Claude for project proj-1", out)
+        self.assertIn("Model Garden", out)
+        self.assertIn("roles/aiplatform.user", out)
+        self.assertLessEqual(slept, 720)
+
+    def test_vertex_regional_endpoint(self):
+        self.assertEqual(setup.vertex_endpoint({"GCP_REGION": "global"}), "https://aiplatform.googleapis.com")
+        self.assertEqual(setup.vertex_endpoint({}), "https://aiplatform.googleapis.com")
+        self.assertEqual(setup.vertex_endpoint({"GCP_REGION": "us-east5"}), "https://us-east5-aiplatform.googleapis.com")
+        self.assertEqual(setup.vertex_endpoint({"GCP_REGION": "us-east5", "VERTEX_ENDPOINT": "http://x/"}), "http://x")
+
+    def test_azure_waits_for_federated_credential_no_record(self):
+        # A federated credential that hasn't propagated can also answer AADSTS70021.
+        self.use_azure_deploy()
+        self.fake.az_fic_code = "AADSTS70021"
+        self.fake.az_fic_pending = 2
+        out = self.run_logged()
+        self.assertNotIn("FAILED", out)
+        self.assertEqual(len(self.fake.items("Models")), 3)
+
+    def test_azure_failed_existing_deployment_not_registered(self):
+        self.use_azure_deploy()
+        self.fake.az_deployments["claude-haiku-4-5"] = {"name": "claude-haiku-4-5", "properties": {
+            "provisioningState": "Failed", "model": {"format": "Anthropic", "name": "claude-haiku-4-5"}}}
+        out = self.run_logged()
+        self.assertIn("deployment 'claude-haiku-4-5' exists but is Failed", out)
+        self.assertEqual(sorted(m["modelId"] for m in self.fake.items("Models")),
+                         ["claude-opus-4-7", "claude-sonnet-4-6"])
+
+    def test_azure_still_provisioning_has_its_own_message(self):
+        self.use_azure_deploy()
+        for d in self.DEPLOY:
+            self.fake.az_deployments[d["name"]] = {"name": d["name"], "properties": {
+                "provisioningState": "Creating", "model": {"format": "Anthropic", "name": d["model"]}}}
+        out, _ = self.run_clocked(60)
+        self.assertIn("still provisioning", out)
+        self.assertNotIn("not available to this Azure subscription", out)
+        self.assertIn("Re-run first-run setup once", out)
+        self.assertEqual(self.fake.items("Providers"), [])
+
+    def test_azure_no_models_skips_llm(self):
+        self.use_azure()
+        self.env["MODELS_JSON"] = "[]"
+        out = self.run_logged()
+        self.assertIn("LLM: skipping provider, models, mapping (no models", out)
+        for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
+            self.assertEqual(self.fake.items(coll), [], coll)
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+
+    def test_network_error_is_a_status_not_an_exception(self):
+        status, data = setup._http_json("GET", "http://127.0.0.1:1/x", {}, timeout=2)
+        self.assertEqual(status, 0)
+        self.assertEqual(setup._cloud_error(data)[0], "NetworkError")
+
+    def test_vertex_no_metadata(self):
+        self.use_gcp()
+        self.env["GCE_METADATA_HOST"] = "127.0.0.1:1"
+        out = self.run_logged()
+        self.assertIn("FAILED Vertex check", out)
+        self.assertEqual(self.fake.items("Providers"), [])
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+
+    def test_azure_provider_seeds(self):
+        self.use_azure()
+        self.assertEqual(self.run_main(), 0)
+        provider = self.fake.items("Providers")[0]
+        self.assertEqual((provider["categoryId"], provider["type"], provider["name"]), ("llm", "azurefoundry", "azurefoundry"))
+        cred = provider["credentials"][0]
+        self.assertEqual({d["key"]: d["value"] for d in cred["dataEx"]},
+                         {"baseUrl": "https://acme.services.ai.azure.com/anthropic", "clientId": "cid-1"})
+        scope = self.fake.items("Scopes")[0]
+        self.assertEqual(scope["name"], "azurefoundry-default")
+        models = self.fake.items("Models")
+        self.assertEqual([(m["modelId"], m["providerType"]) for m in models], [("claude-sonnet-4-6", "azurefoundry")])
+        self.assertEqual(self.fake.items("ModelMappings")[0]["models"][0]["llmScopeId"], scope["id"])
+
+    def test_gcp_provider_seeds(self):
+        self.use_gcp()
+        self.assertEqual(self.run_main(), 0)
+        provider = self.fake.items("Providers")[0]
+        self.assertEqual((provider["type"], provider["name"], provider["accountId"]), ("gcpvertex", "gcpvertex", "proj-1"))
+        cred = provider["credentials"][0]
+        self.assertEqual({d["key"]: d["value"] for d in cred["dataEx"]},
+                         {"cloudRoleToAssume": "llm@proj-1.iam.gserviceaccount.com", "region": "global"})
+        self.assertEqual(self.fake.items("Scopes")[0]["name"], "gcpvertex-default")
+        self.assertEqual([m["providerType"] for m in self.fake.items("Models")], ["gcpvertex"])
 
     def test_no_role_skips_llm(self):
         self.env["BEDROCK_ROLE_ARN"] = ""
