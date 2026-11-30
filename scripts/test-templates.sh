@@ -1688,6 +1688,8 @@ assert_has "the client ClickHouse Service stays ClusterIP" ch-svc \
   $'spec:\n  type: ClusterIP\n  selector:'
 assert_has "the governing ClickHouse Service is headless" ch-svc \
   $'  name: test-clickhouse-headless\n'
+assert_has "the headless ClickHouse Service sets clusterIP to None" ch-svc \
+  '  clusterIP: None'
 long_ch_release=$(printf 'r%.0s' {1..51})
 if helm template "$long_ch_release" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only templates/clickhouse/service.yaml \
   >"$RENDER_DIR/ch-long.yaml" 2>"$RENDER_DIR/ch-long.err"; then

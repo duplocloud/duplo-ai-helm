@@ -1091,7 +1091,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `duploAgent.apiAuth.enforce` | `false` | Inject `CCA_API_AUTH_TOKEN` into the agent so it **enforces** the bearer header (401 without it). The token itself is always minted; this only controls enforcement. Flip true once the backend is confirmed sending and every other agent caller has been audited. |
 | `secrets.agentApiAuthToken` | `""` | Explicit shared bearer token. Empty = auto-generate on first mint and reuse across upgrades. The token is always minted; set this to bring your own value or to rotate. |
 | `secrets.agentApiAuthTokenPrevious` | `""` | The token being replaced, during a rotation only (chart-managed Secret only — with `secrets.existingSecret` the previous token goes in your own Secret's `CCA_API_AUTH_TOKEN_PREVIOUS`). Both sides accept it on **inbound** requests and neither ever sends it, which is what stops a 401 while the backend and agent Deployments roll independently — mid-roll a pod holding the new token talks to a pod holding the old one, and a failed agent callback is a fail-closed deny on a human approval. Rotating takes **three** upgrades, not two: a rolled pod sends only its own current value, so going straight to (token=new, previous=old) still 401s when a rolled pod calls one that has not rolled yet. Every pod must accept the new value before any pod sends it — (1) `Previous=<new>, Token=<old>`, (2) `Previous=<old>, Token=<new>`, (3) `Previous=''` — letting both Deployments finish rolling between each step. |
-| `global.nodeSelector` | `{}` | nodeSelector applied to **every** pod, sub-charts included (ClickHouse, MongoDB, Langfuse web/worker/postgresql/redis/s3, nfs-server, and their optional pods). Recommended way to pin a release to a tenant's nodes. A sub-chart's own `nodeSelector` **replaces** it rather than merging. See [Pod Scheduling](#pod-scheduling--nodeselector--tolerations). ClickHouse does not deploy Keeper |
+| `global.nodeSelector` | `{}` | nodeSelector applied to **every** pod, including ClickHouse and the sub-charts (MongoDB, Langfuse web/worker/postgresql/redis/s3, nfs-server, and their optional pods). Recommended way to pin a release to a tenant's nodes. A sub-chart's own `nodeSelector` **replaces** it rather than merging. See [Pod Scheduling](#pod-scheduling--nodeselector--tolerations). ClickHouse does not deploy Keeper |
 | `nodeSelector` | `{}` | nodeSelector applied to this chart's own pods only — sub-charts cannot read it (per-component `nodeSelector` merges on top and wins; `global.nodeSelector` merges underneath). On a pinned release every pair here must also be in `global.nodeSelector`, or the render fails; for a key meant only for this chart's own pods, use `<component>.nodeSelector` |
 | `global.customCA.enabled` | `false` | Trust an extra CA (internal PKI, TLS-inspecting egress proxy) in backend, duploAgent, helpdeskMcp, coreMcp, collector, slackBackend and teamsBackend. See [Custom CA bundle](#custom-ca-bundle-internal-pki--tls-inspecting-proxies) |
 | `global.customCA.existingConfigMap` / `existingSecret` / `pem` | `""` | The CA source; set exactly one. With `pem` the chart creates ConfigMap `<fullname>-custom-ca` and rolls the pods when it changes |
@@ -1584,10 +1584,7 @@ Every component exposes `nodeSelector`, `tolerations`, and `affinity`. The top-l
 `nodeSelector` and `tolerations` are applied to all of this chart's own pods; per-component
 values are merged/appended on top.
 
-To pin a release to one tenant's nodes, set **`global.nodeSelector`**. Helm sub-charts cannot
-read the parent's top-level `nodeSelector`, only `global`, so `global.nodeSelector` is the one
-key every pod inherits — this chart's own pods, the ClickHouse and MongoDB sub-charts, and the
-whole Langfuse stack:
+To pin a release to one tenant's nodes, set **`global.nodeSelector`**. Helm sub-charts cannot read the parent's top-level `nodeSelector`, only `global`, so `global.nodeSelector` is the one key every pod inherits. That covers this chart's own pods, including ClickHouse, the MongoDB sub-chart, and the Langfuse sub-chart:
 
 ```yaml
 global:
@@ -1600,11 +1597,7 @@ Sub-chart pods include each sub-chart's optional pods: MongoDB's arbiter, hidden
 CronJob, and Langfuse's postgresql read replicas and backup CronJob, valkey replicas and minio
 provisioning Job.
 
-> ⚠️ **A sub-chart `nodeSelector` replaces `global.nodeSelector`; it does not add to it.** This
-> chart's own pods merge their selectors: per-component, then top-level, then `global`, with the
-> more specific one winning on a shared key. Sub-chart pods (ClickHouse, MongoDB, Langfuse) don't
-> merge. Their default *is* `global.nodeSelector`, and any explicit value, `{}` included, takes
-> its place:
+> ⚠️ **A sub-chart `nodeSelector` replaces `global.nodeSelector`. It does not add to it, and `clickhouse.nodeSelector` does the same.** Pods in this chart otherwise merge their selectors: per-component, then top-level, then `global`, with the more specific one winning on a shared key. For MongoDB, Langfuse, and ClickHouse the default *is* `global.nodeSelector`, and any explicit value, `{}` included, takes its place:
 >
 > ```yaml
 > global:
