@@ -230,9 +230,50 @@ AZURE_NOT_AVAILABLE = (
     "Anthropic models are not available to this Azure subscription ({code}: {message}). Enable Claude for the "
     'subscription in Azure AI Foundry, or set helpdesk.values.foundry.mode to "existing" or "none"; the LLM provider '
     "was not created.")
+AZURE_DEPLOYMENT_FAILED = (
+    "Azure accepted the Claude deployments and then failed them ({code}: {message}). Azure fails a Claude deployment "
+    "when Anthropic won't register the organization sent with it (organization {name}, industry {industry}, country "
+    "{country}); check those on the Cloud Setup Helpdesk step (country is a two-letter code such as US). Azure's reason "
+    "is in the Foundry account's Activity log. Delete the failed deployments in Azure AI Foundry, then re-run first-run "
+    "setup; the LLM provider was not created.")
 AZURE_STILL_PROVISIONING = (
     "Azure is still provisioning the Claude deployments ({code}: {message}). Re-run first-run setup once they show "
     "Succeeded in Azure AI Foundry; the LLM provider was not created.")
+
+
+# The industries Azure accepts on a Claude deployment; any other value fails the deployment
+# (AnthropicOrganizationCreationFailed) minutes after Azure accepts it.
+AZURE_INDUSTRIES = ("technology", "finance", "healthcare", "education", "retail", "manufacturing", "government",
+                    "media", "other")
+# Word starts that map a free-text industry onto one of them, checked in order.
+AZURE_INDUSTRY_WORDS = (
+    ("financ", "finance"), ("bank", "finance"), ("insur", "finance"), ("fintech", "finance"),
+    ("health", "healthcare"), ("medic", "healthcare"), ("pharma", "healthcare"), ("hospital", "healthcare"),
+    ("tech", "technology"), ("software", "technology"), ("saas", "technology"), ("it", "technology"),
+    ("educat", "education"), ("school", "education"), ("universit", "education"),
+    ("retail", "retail"), ("ecommerce", "retail"), ("e-commerce", "retail"),
+    ("manufactur", "manufacturing"), ("government", "government"),
+    ("media", "media"), ("entertain", "media"), ("publish", "media"),
+)
+
+
+def azure_industry(value):
+    """The industry to send Azure for a free-text one: itself when Azure accepts it, else the closest, else other."""
+    text = " ".join((value or "").lower().split())
+    if text in AZURE_INDUSTRIES:
+        return text
+    words = re.findall(r"[a-z][a-z-]*", text)
+    for start, industry in AZURE_INDUSTRY_WORDS:
+        if any(w == start if len(start) < 3 else w.startswith(start) for w in words):
+            return industry
+    return "other"
+
+
+def azure_organization(env):
+    """The organization Azure requires on a Claude deployment, from the env (industry as entered, country upper-cased)."""
+    return {"organizationName": (env.get("AZURE_FOUNDRY_ORG_NAME") or "").strip(),
+            "industry": (env.get("AZURE_FOUNDRY_ORG_INDUSTRY") or "").strip(),
+            "countryCode": (env.get("AZURE_FOUNDRY_ORG_COUNTRY") or "").strip().upper()}
 
 
 def azure_arm_token(env, api):
@@ -297,10 +338,12 @@ def ensure_azure_deployments(env, deployments, api):
         raise RuntimeError("listing the Foundry deployments failed (HTTP %s): %s: %s" % ((status,) + _cloud_error(data)))
     existing = {d.get("name"): d for d in data.get("value") or []}
     # Azure requires the organization using an Anthropic model on every Claude deployment.
-    org = {k: (env.get(v) or "").strip() for k, v in (("organizationName", "AZURE_FOUNDRY_ORG_NAME"),
-                                                     ("industry", "AZURE_FOUNDRY_ORG_INDUSTRY"),
-                                                     ("countryCode", "AZURE_FOUNDRY_ORG_COUNTRY"))}
-    properties_extra = {"modelProviderData": dict(org, countryCode=org["countryCode"].upper())} if all(org.values()) else {}
+    org = azure_organization(env)
+    if org["industry"] and azure_industry(org["industry"]) != org["industry"].lower():
+        log("  industry %r is not one Azure accepts (%s); sending %r"
+            % (org["industry"], ", ".join(AZURE_INDUSTRIES), azure_industry(org["industry"])))
+    org["industry"] = azure_industry(org["industry"]) if org["industry"] else ""
+    properties_extra = {"modelProviderData": org} if all(org.values()) else {}
     ready, pending, refusal = [], [], None
     for d in deployments:
         name = d["name"]
@@ -538,8 +581,12 @@ def llm_models(env, api, step, provider_type, models, bedrock_converse=make_bedr
             if not names:
                 code, message = refusal or ("NoDeployment", "no Claude deployment became ready")
                 text = {"InvalidModelProviderData": AZURE_NEEDS_ORGANIZATION,
+                        "DeploymentFailed": AZURE_DEPLOYMENT_FAILED,
                         "StillProvisioning": AZURE_STILL_PROVISIONING}.get(code, AZURE_NOT_AVAILABLE)
-                log(text.format(code=code, message=message))
+                org = azure_organization(env)
+                log(text.format(code=code, message=message, name=org["organizationName"] or "(none)",
+                                industry=azure_industry(org["industry"]) if org["industry"] else "(none)",
+                                country=org["countryCode"] or "(none)"))
                 return None
             matched = [m for m in models if m["modelId"] in names]
             if not matched:

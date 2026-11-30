@@ -59,6 +59,10 @@ class FakeBackend:
         self.az_quota = {}  # deployment name -> quota units available (absent = unlimited)
         self.az_fic_pending = 0  # token exchanges that fail first (federated credential still propagating)
         self.az_forbidden = 0  # Azure calls that answer 403 AuthorizationFailed first (role assignment propagating)
+        # Azure accepts a Claude deployment with any industry, then fails it (AnthropicOrganizationCreationFailed)
+        # unless the industry is one Anthropic knows.
+        self.az_industries = {"technology", "finance", "healthcare", "education", "retail", "manufacturing",
+                              "government", "media", "other"}
         # GCP: Vertex models that answer 404 (not enabled in Model Garden), and the rawPredict bodies received.
         self.vertex_missing = set()
         self.vertex_calls = []
@@ -151,8 +155,10 @@ def make_handler(fake):
                                                           "deployment requires %d quota units, but only %d quota units are "
                                                           "available in Tokens Per Minute (thousands) - claude." % (
                                                               body["sku"]["capacity"], avail)}})
+                    industry = body["properties"]["modelProviderData"].get("industry", "")
+                    state = "Succeeded" if industry.lower() in fake.az_industries else "Failed"
                     d = {"name": name, "sku": body["sku"], "properties": dict(body["properties"],
-                                                                             provisioningState="Succeeded")}
+                                                                             provisioningState=state)}
                     fake.az_deployments[name] = d
                     return self._send(201, d)
                 if method == "GET" and name:
@@ -461,7 +467,7 @@ class SetupTest(unittest.TestCase):
             "AZURE_AUTHORITY_HOST": self.env["HD_API_BASE"] + "/",
             "ARM_ENDPOINT": self.env["HD_API_BASE"],
             "AZURE_FOUNDRY_ORG_NAME": "Contoso",
-            "AZURE_FOUNDRY_ORG_INDUSTRY": "Law",
+            "AZURE_FOUNDRY_ORG_INDUSTRY": "Technology",
             "AZURE_FOUNDRY_ORG_COUNTRY": "US",
         })
 
@@ -482,7 +488,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(sonnet["sku"], {"name": "GlobalStandard", "capacity": 1})
         self.assertEqual(sonnet["properties"]["model"], {"format": "Anthropic", "name": "claude-sonnet-4-6", "version": "1"})
         self.assertEqual(sonnet["properties"]["modelProviderData"],
-                         {"organizationName": "Contoso", "industry": "Law", "countryCode": "US"})
+                         {"organizationName": "Contoso", "industry": "technology", "countryCode": "US"})
         self.assertEqual(self.fake.az_tokens[0]["client_assertion"], "federated-jwt")
         self.assertEqual(sorted(m["modelId"] for m in self.fake.items("Models")),
                          ["claude-haiku-4-5", "claude-opus-4-7", "claude-sonnet-4-6"])
@@ -525,6 +531,33 @@ class SetupTest(unittest.TestCase):
         self.assertIn("Cloud Setup Helpdesk step", out)
         self.assertIn("helpdesk.values.organization_name", out)
         self.assertNotIn("not available to this Azure subscription", out)
+
+    def test_azure_industry_sent_as_one_azure_accepts(self):
+        # Azure fails a Claude deployment whose industry Anthropic doesn't know; the wizard's field is free text.
+        for given, sent in (("Financial Services", "finance"), ("  HEALTHCARE ", "healthcare"),
+                            ("Information Technology", "technology"), ("duploqa02", "other"), ("Law", "other")):
+            with self.subTest(given=given):
+                self.assertEqual(setup.azure_industry(given), sent)
+
+    def test_azure_unknown_industry_deploys_as_other(self):
+        self.use_azure_deploy()
+        self.env["AZURE_FOUNDRY_ORG_INDUSTRY"] = "duploqa02"
+        out = self.run_logged()
+        self.assertEqual(self.fake.az_deployments["claude-sonnet-4-6"]["properties"]["modelProviderData"]["industry"],
+                         "other")
+        self.assertIn("industry 'duploqa02' is not one Azure accepts", out)
+        self.assertEqual(len(self.fake.items("Models")), 3)
+
+    def test_azure_failed_deployments_name_the_organization(self):
+        # A deployment Azure accepts and then fails is not "Claude unavailable": say what was sent and what to do.
+        self.use_azure_deploy()
+        self.fake.az_industries = set()
+        out = self.run_logged()
+        self.assertEqual(self.fake.items("Providers"), [])
+        self.assertNotIn("not available to this Azure subscription", out)
+        self.assertIn("Azure accepted the Claude deployments and then failed them", out)
+        self.assertIn("organization Contoso, industry technology, country US", out)
+        self.assertIn("Delete the failed deployments", out)
 
     def test_azure_fits_capacity_to_quota(self):
         # A subscription with less Claude quota than the default capacity still gets a working deployment.
