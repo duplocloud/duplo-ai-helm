@@ -832,6 +832,11 @@ duploAgent:
       subPath: workspaces
     mountPath: /data
     subPath: ''
+    # Read-only extension data for the agent; never mounted into the dind sidecar.
+    extensionData:
+      enabled: false
+      mountPath: /data/extensions
+      subPath: extensions
   serviceAccount:
     create: true
     name: ''

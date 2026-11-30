@@ -912,6 +912,9 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `teamsBackend.envFromSecret.data.MS_APP_ID` | `""` | Microsoft App ID from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_PASSWORD` | `""` | Microsoft App Password from Azure Bot resource |
 | `teamsBackend.envFromSecret.data.MS_APP_TENANT_ID` | `""` | Microsoft Entra tenant ID |
+| `duploAgent.persistence.extensionData.enabled` | `false` | Mount the shared volume's `extensions` subPath read-only into the agent container only (never the dind sidecar) and set `CCA_EXTENSION_DATA_DIR` to its mount path. Needs `duploAgent.persistence.enabled` |
+| `duploAgent.persistence.extensionData.mountPath` | `/data/extensions` | Where the extension data appears in the agent container |
+| `duploAgent.persistence.extensionData.subPath` | `extensions` | Subpath of the shared volume to mount |
 | `duploAgent.dind.enabled` | `true` | Run a privileged Docker-in-Docker sidecar so the agent can execute `docker run`. Works with egress enforcement on, but the allowlist does not bound docker (see [Network egress allowlist](#network-egress-allowlist)) |
 | `duploAgent.dind.egress.enabled` | `false` | Opt-in. Seal dind: per-ticket Docker API sockets and container egress through the same per-ticket allowlist as Bash, switched by the same Global toggle (off: any host, on any port; the per-ticket Docker API checks apply either way). `false` keeps the shared-daemon layout — one daemon every ticket drives directly, outside the allowlist. Needs an agent image that ships `/opt/cca-dind` |
 | `duploAgent.dind.egress.apiMode` | `enforce` | `CCA_DIND_DOCKER_API_MODE`. `audit` forwards unlisted Docker API endpoints and fields with an `AUDIT` log line (isolation and escape checks still apply); use it for a first rollout. Anything but `audit`/`enforce` fails the render |
