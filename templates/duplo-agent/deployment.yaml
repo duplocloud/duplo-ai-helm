@@ -177,7 +177,7 @@ spec:
             - name: RELEASE_TAG
               value: {{ .Values.duploAgent.image.tag | default "" | toString | quote }}
             # Pod name and namespace for the busy note the agent writes on its annotations (core/utils/drain.py).
-            # The chart grants the write to its managed service account (rbac.yaml).
+            # The chart grants the write to the configured agent service account by default (rbac.yaml).
             - name: POD_NAME
               valueFrom:
                 fieldRef:

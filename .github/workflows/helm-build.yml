@@ -140,7 +140,7 @@ jobs:
           grep -q 'topologySpreadConstraints' /tmp/flag-on.yaml
 
       # gracefulDrain is ON by default (agent drain + PDB), so the plain values.yaml render must carry
-      # the drain shape and grant the chart-managed agent account its busy-note RBAC.
+      # the drain shape and grant the configured agent account its busy-note RBAC.
       - name: Helm template (defaults keep the agent drain on)
         run: |
           set -euo pipefail
@@ -207,16 +207,22 @@ jobs:
             --show-only templates/duplo-agent/rbac.yaml > /tmp/fallback-sa.yaml
           grep -q '^kind: ServiceAccount$' /tmp/fallback-sa.yaml
           grep -A2 '  - kind: ServiceAccount$' /tmp/fallback-sa.yaml | grep -q 'name: test-helpdesk-duplo-agent$'
-          # An existing named account is used as-is unless the caller requests a grant.
+          # An existing named account gets RBAC by default and keeps its existing ServiceAccount.
           external_sa=(--set duploAgent.serviceAccount.create=false --set duploAgent.serviceAccount.name=external-agent)
           helm template test . "${agent_values[@]}" "${external_sa[@]}" > /tmp/external-sa.yaml
           grep -q 'serviceAccountName: external-agent$' /tmp/external-sa.yaml
-          if grep -Eq '^# Source: helpdesk/templates/duplo-agent/(serviceaccount|rbac).yaml$' /tmp/external-sa.yaml; then
-            echo "expected the external service account and its grants to be managed outside the chart" >&2; exit 1
+          if grep -q '^# Source: helpdesk/templates/duplo-agent/serviceaccount.yaml$' /tmp/external-sa.yaml; then
+            echo "expected the external service account to be managed outside the chart" >&2; exit 1
           fi
-          helm template test . "${agent_values[@]}" "${external_sa[@]}" --set duploAgent.rbac.create=true \
+          helm template test . "${agent_values[@]}" "${external_sa[@]}" \
             --show-only templates/duplo-agent/rbac.yaml > /tmp/external-rbac.yaml
           grep -A2 '  - kind: ServiceAccount$' /tmp/external-rbac.yaml | grep -q 'name: external-agent$'
+          helm template test . "${agent_values[@]}" "${external_sa[@]}" --set duploAgent.rbac.create=false \
+            > /tmp/external-no-rbac.yaml
+          grep -q 'serviceAccountName: external-agent$' /tmp/external-no-rbac.yaml
+          if grep -q '^# Source: helpdesk/templates/duplo-agent/rbac.yaml$' /tmp/external-no-rbac.yaml; then
+            echo "expected no agent RBAC for the external account with duploAgent.rbac.create=false" >&2; exit 1
+          fi
           helm template test . "${agent_values[@]}" --set duploAgent.rbac.create=false > /tmp/no-agent-rbac.yaml
           grep -q '^# Source: helpdesk/templates/duplo-agent/serviceaccount.yaml$' /tmp/no-agent-rbac.yaml
           if grep -q '^# Source: helpdesk/templates/duplo-agent/rbac.yaml$' /tmp/no-agent-rbac.yaml; then
@@ -224,10 +230,10 @@ jobs:
           fi
           # Bound to the shared "default" service account, the Role would reach other pods: refuse it.
           if helm template test . "${agent_values[@]}" \
-            --set duploAgent.rbac.create=true \
+            --set duploAgent.serviceAccount.create=false \
             --set duploAgent.serviceAccount.name=default \
             > /dev/null 2>/tmp/default-sa.err; then
-            echo "expected duploAgent.rbac.create=true with the default service account to fail" >&2; exit 1
+            echo "expected agent RBAC with the default service account to fail" >&2; exit 1
           fi
           grep -q 'to the "default" service account' /tmp/default-sa.err
 

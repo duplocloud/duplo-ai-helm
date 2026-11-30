@@ -1232,11 +1232,7 @@ ServiceAccount name for the duploAgent
 {{- end }}
 
 {{- define "duplo-ai-helpdesk.duploAgent.rbacCreate" -}}
-{{- $create := .Values.duploAgent.rbac.create -}}
-{{- if eq $create nil -}}
-{{- $create = include "duplo-ai-helpdesk.duploAgent.serviceAccountCreate" . -}}
-{{- end }}
-{{- if and .Values.duploAgent.enabled $create }}true{{ end }}
+{{- if and .Values.duploAgent.enabled .Values.duploAgent.rbac.create }}true{{ end }}
 {{- end }}
 
 {{- define "duplo-ai-helpdesk.duploAgent.podStatusRules" -}}

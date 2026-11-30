@@ -823,8 +823,8 @@ duploAgent:
     irsaRoleArn: ''
     annotations: {}
   rbac:
-    # null grants pods/status patch to chart-managed accounts. Set true or false to override.
-    create: null
+    # Grant pods/status patch to the configured agent account. Set false to manage the grant separately.
+    create: true
   podAnnotations: {}
   podSecurityContext: {}
   securityContext:

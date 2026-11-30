@@ -817,7 +817,8 @@ on the upgrader chart and add this namespaced rule to its `rbac.extraRules`, pre
 ```
 
 Helm's `--reuse-values` can carry forward the old `duploAgent.rbac.create=false` default. Use
-`--reset-then-reuse-values` to pick up the new default, or set `duploAgent.rbac.create=true` explicitly
+`--reset-then-reuse-values` to pick up the new default and preserve explicit customer overrides.
+To turn on chart-managed RBAC for a release that explicitly set `false`, set `duploAgent.rbac.create=true`
 after verifying the Helm identity can grant the permission.
 
 ### Upgrader bootstrap hook cleanup
@@ -898,7 +899,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `backend.preStopSleepSeconds` / `duploAgent.preStopSleepSeconds` | `30` | preStop endpoint-propagation sleep (only when `gracefulDrain.enabled`) |
 | `backend.podDisruptionBudget.enabled` / `duploAgent.podDisruptionBudget.enabled` | `false` / `true` | PDBs (`maxUnavailable: 1`): a node drain evicts one pod at a time. The agent's is on by default (a no-op at one replica); the backend's is opt-in |
 | `duploAgent.serviceAccount.create` / `duploAgent.serviceAccount.name` | `true` / `""` | A blank name creates a dedicated release-named account. To use an existing account, set `create=false` and supply its name |
-| `duploAgent.rbac.create` | `null` | Grants a chart-managed account `patch` on `pods/status` in the release namespace. The agent annotates its pod with its deletion cost and asks Karpenter to avoid voluntary disruption while a turn is active. For an existing account, provision the permission outside the chart or explicitly set `true` to have Helm bind it. Set `false` to omit the Role and RoleBinding. The chart rejects a binding to the shared `default` account. See [Agent pod annotation permissions](#agent-pod-annotation-permissions) |
+| `duploAgent.rbac.create` | `true` | Grants the configured agent account `patch` on `pods/status` in the release namespace, including an existing named account. The agent annotates its pod with its deletion cost and asks Karpenter to avoid voluntary disruption while a turn is active. Set `false` to omit the Role and RoleBinding. The chart rejects a binding to the shared `default` account. See [Agent pod annotation permissions](#agent-pod-annotation-permissions) |
 | `backend.topologySpreadConstraints` / `duploAgent.topologySpreadConstraints` | `[]` | Optional pod spread (raw k8s syntax); recommended with gracefulDrain + `replicaCount >= 2` |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
 | `config.googleCloudProject` | `""` | GCP project ID for Vertex AI calls. Required when `config.cloudProvider=GCP` |
