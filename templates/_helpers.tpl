@@ -429,25 +429,16 @@ field instead of failing loudly.
 {{- end -}}
 
 {{/*
-Fully qualified name the ClickHouse sub-chart gives its own resources (Service,
-Secret, StatefulSet). Mirrors common.names.fullname (vendored in the sub-chart)
-exactly, by calling that same shared named template with a context shaped the
-way the sub-chart's own templates call it — rather than re-guessing the
-<release>-clickhouse convention, which diverges the moment clickhouse.
-fullnameOverride is set.
+Name of the chart-owned ClickHouse Service. The backend connection string and Langfuse both use <release>-clickhouse.
 */}}
 {{- define "duplo-ai-helpdesk.clickHouseFullname" -}}
-{{- include "common.names.fullname" (dict "Values" .Values.clickhouse "Chart" (dict "Name" "clickhouse") "Release" .Release) -}}
+{{- printf "%s-clickhouse" .Release.Name -}}
 {{- end -}}
 
 {{/*
-ClickHouse admin password: clickhouse.auth.password if set, else generated once
-and persisted across upgrades by reading it back from this release's own
-Secret — same lookup-then-randAlphaNum pattern secret.yaml already uses for
-Authentication__JwtSharedSecret and Encryption__MasterKey. This is the single
-source of truth for the password: clickhouse.auth.existingSecret (values.yaml)
-points the sub-chart at the Secret this value is rendered into, so the
-sub-chart never generates a password of its own to drift out of sync with it.
+ClickHouse admin password. clickhouse.auth.password when set, otherwise generated once and read back from this
+release's Secret on later upgrades, the same lookup-then-randAlphaNum pattern secret.yaml uses for
+Authentication__JwtSharedSecret and Encryption__MasterKey. The StatefulSet reads this value from that Secret.
 */}}
 {{- define "duplo-ai-helpdesk.clickHouseAdminPassword" -}}
 {{- if .Values.clickhouse.auth.password }}
@@ -822,8 +813,8 @@ Fail at render time instead. */}}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- /* Langfuse's ClickHouse is ALWAYS the chart's shared instance (the top-level
-       clickhouse sub-chart). Bundling an isolated one via
+{{- /* Langfuse's ClickHouse is ALWAYS the chart's shared instance
+       (templates/clickhouse). Bundling an isolated one via
        langfuse-stack.clickhouse.deploy=true is not supported and is rejected
        outright rather than half-working: values.yaml pins
        langfuse-stack.clickhouse.host to the shared Service, and the vendored
@@ -832,11 +823,14 @@ Fail at render time instead. */}}
        ever connects to while CLICKHOUSE_URL still pointed at the shared one --
        paying for an instance with no consumer. */}}
 {{- if $langfuse.clickhouse.deploy }}
-{{- fail "langfuse-stack.clickhouse.deploy=true is not supported. Langfuse uses the chart's shared ClickHouse instance (the top-level clickhouse sub-chart): langfuse-stack.clickhouse.host is pinned to it, and the Langfuse chart resolves .host before .deploy, so a bundled instance would be deployed but never connected to. Leave deploy=false and set clickhouse.enabled=true." }}
+{{- fail (print
+  "langfuse-stack.clickhouse.deploy=true is not supported. Langfuse uses the chart's shared ClickHouse instance. "
+  "langfuse-stack.clickhouse.host is pinned to it, and the Langfuse chart resolves .host before .deploy, "
+  "so a bundled instance would be deployed but never connected to. Leave deploy=false and set clickhouse.enabled=true.") }}
 {{- end }}
 {{- /* The shared instance must actually be deployed. deploy=false only tells
        Langfuse "don't bundle your own ClickHouse" -- it does not itself enable
-       the chart's top-level clickhouse sub-chart. Without this check, that
+       the chart's ClickHouse. Without this check, that
        combination renders fine but leaves Langfuse pointed at a
        "helpdesk-clickhouse" host that was never deployed, surfacing only
        later as a runtime crash-loop (confirmed live) instead of a render-time
@@ -849,7 +843,7 @@ Fail at render time instead. */}}
        instance's own configuration, and a mismatch renders clean and fails
        only at runtime:
        - host / auth.existingSecret are pinned to "<release>-clickhouse" (the
-         sub-chart's unaliased fullname), so a non-default release name that
+         chart-owned Service), so a non-default release name that
          the operator dutifully fixed for postgresql/redis/s3 (as the guard
          above tells them to) would still leave Langfuse pointed at a
          nonexistent ClickHouse host AND a nonexistent Secret.
@@ -874,7 +868,10 @@ Fail at render time instead. */}}
 {{- fail "langfuse-stack.clickhouse.database must not be \"audit\" -- that database belongs to the Audit Logs feature on the same shared instance, and both features run their own migrations against their database. Use a distinct name (default: langfuse)." }}
 {{- end }}
 {{- if ne $langfuse.clickhouse.database "langfuse" }}
-{{- fail (printf "langfuse-stack.clickhouse.database is %q but the shared instance only pre-creates \"langfuse\" (clickhouse.startdbScripts/02-create-langfuse-database.sh). Langfuse's migrations never CREATE DATABASE, so a database that is not pre-created fails with ClickHouse error 81. Either use the default name or add a matching startdbScripts entry." $langfuse.clickhouse.database) }}
+{{- fail (printf (print
+  "langfuse-stack.clickhouse.database is %q but the shared instance only pre-creates \"langfuse\" "
+  "(templates/clickhouse/configmap.yaml). Langfuse's migrations never CREATE DATABASE, "
+  "so a database that is not pre-created fails with ClickHouse error 81. Use the default name.") $langfuse.clickhouse.database) }}
 {{- end }}
 {{- end }}
 {{- /* Node-scheduling isolation check, for every pod a sub-chart renders.
@@ -899,8 +896,6 @@ Fail at render time instead. */}}
          global.nodeSelector instead of adding to it, so a map that lacks a
          pinned key drops that key (full-dump values files carry `{}` on
          every component);
-       - ClickHouse Keeper (off in this chart) has no global default, so it
-         must repeat the pin itself;
        - postgresql's password-update Job has no nodeSelector setting at all.
        Inheritance comes from tpl-string defaults that render
        global.nodeSelector: in values.yaml for the main clickhouse and mongodb
@@ -923,9 +918,6 @@ Fail at render time instead. */}}
 {{- $pods := list }}
 {{- if $ch.enabled }}
 {{- $pods = append $pods (dict "key" "clickhouse.nodeSelector" "value" $ch.nodeSelector "scope" $ch) }}
-{{- if dig "keeper" "enabled" false $ch }}
-{{- $pods = append $pods (dict "key" "clickhouse.keeper.nodeSelector" "value" (dig "keeper" "nodeSelector" nil $ch) "scope" $ch "hint" "ClickHouse Keeper has no global.nodeSelector default (keeper is off in this chart), so set clickhouse.keeper.nodeSelector to every pinned pair") }}
-{{- end }}
 {{- end }}
 {{- if $mongo.enabled }}
 {{- $pods = append $pods (dict "key" "mongodb.nodeSelector" "value" $mongo.nodeSelector "scope" $mongo) }}
@@ -1679,6 +1671,12 @@ Qdrant selector labels
 {{- define "duplo-ai-helpdesk.qdrant.selectorLabels" -}}
 {{ include "duplo-ai-helpdesk.selectorLabels" . }}
 app.kubernetes.io/component: qdrant
+{{- end }}
+
+{{/* Selector for the chart-owned ClickHouse Service and StatefulSet. */}}
+{{- define "duplo-ai-helpdesk.clickhouse.selectorLabels" -}}
+{{ include "duplo-ai-helpdesk.selectorLabels" . }}
+app.kubernetes.io/component: clickhouse
 {{- end }}
 
 {{/*

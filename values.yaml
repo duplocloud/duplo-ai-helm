@@ -370,59 +370,35 @@ mongodbBackup:
     subPath: ''
     resourcePolicy: keep
 clickhouse:
-  global:
-    security:
-      allowInsecureImages: true
-  image:
-    registry: quay.io
-    repository: duplocloud/langfuse-clickhouse
   enabled: true
+  image:
+    repository: quay.io/duplocloud/dhi-clickhouse-server
+    tag: 25.8.33-debian13-5e67aabd16d6
+    digest: sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa
+    pullPolicy: IfNotPresent
   tolerations: *id001
+  # A string is tpl-rendered against these values. An explicit map, including {}, replaces it instead of merging.
+  # The isolation check reads the same value.
   nodeSelector: '{{- toYaml .Values.global.nodeSelector }}'
-  resourcesPreset: medium
-  shards: 1
-  replicaCount: 1
-  keeper:
-    enabled: false
   auth:
     username: audit
     password: ''
-    existingSecret: '{{ .Release.Name }}-clickhouse-auth'
-    existingSecretKey: admin-password
-  startdbScripts:
-    01-create-audit-database.sh: '#!/bin/bash
-
-      clickhouse-client --user "$CLICKHOUSE_ADMIN_USER" --password "$CLICKHOUSE_ADMIN_PASSWORD"
-      --query "CREATE DATABASE IF NOT EXISTS audit"
-
-      '
-    02-create-langfuse-database.sh: '#!/bin/bash
-
-      clickhouse-client --user "$CLICKHOUSE_ADMIN_USER" --password "$CLICKHOUSE_ADMIN_PASSWORD"
-      --query "CREATE DATABASE IF NOT EXISTS langfuse"
-
-      '
-  configdFiles:
-    low-memory.xml: "<clickhouse>\n  <mark_cache_size>67108864</mark_cache_size>\n\
-      \  <uncompressed_cache_size>0</uncompressed_cache_size>\n  <background_pool_size>2</background_pool_size>\n\
-      \  <merge_tree>\n    <number_of_free_entries_in_pool_to_execute_mutation>2</number_of_free_entries_in_pool_to_execute_mutation>\n\
-      \    <number_of_free_entries_in_pool_to_lower_max_size_of_merge>2</number_of_free_entries_in_pool_to_lower_max_size_of_merge>\n\
-      \    <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>2</number_of_free_entries_in_pool_to_execute_optimize_entire_partition>\n\
-      \  </merge_tree>\n  <query_log remove=\"1\"/>\n  <query_thread_log remove=\"\
-      1\"/>\n  <query_views_log remove=\"1\"/>\n  <trace_log remove=\"1\"/>\n  <metric_log\
-      \ remove=\"1\"/>\n  <asynchronous_metric_log remove=\"1\"/>\n  <part_log remove=\"\
-      1\"/>\n  <processors_profile_log remove=\"1\"/>\n  <text_log remove=\"1\"/>\n\
-      \  <error_log remove=\"1\"/>\n  <latency_log remove=\"1\"/>\n  <query_metric_log\
-      \ remove=\"1\"/>\n</clickhouse>\n"
-  usersdFiles:
-    low-memory.xml: "<clickhouse>\n  <profiles>\n    <default>\n      <max_threads>1</max_threads>\n\
-      \      <max_memory_usage>536870912</max_memory_usage>\n      <max_bytes_before_external_sort>268435456</max_bytes_before_external_sort>\n\
-      \      <max_bytes_before_external_group_by>268435456</max_bytes_before_external_group_by>\n\
-      \    </default>\n  </profiles>\n</clickhouse>\n"
+  # 500m/1024Mi request. Langfuse shares this pod for trace storage.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1024Mi
+      ephemeral-storage: 50Mi
+    limits:
+      cpu: 750m
+      memory: 1536Mi
+      ephemeral-storage: 2Gi
   persistence:
     enabled: true
     size: 20Gi
     storageClass: ''
+    accessModes:
+    - ReadWriteOnce
     existingClaim: ''
 externalClickhouse:
   connectionUrl: ''

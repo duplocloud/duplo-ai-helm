@@ -1,0 +1,136 @@
+{{- if .Values.clickhouse.enabled }}
+{{- if dig "keeper" "enabled" false .Values.clickhouse }}
+{{- fail "clickhouse.keeper.enabled is not supported. This chart runs one ClickHouse server and does not deploy Keeper." }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-clickhouse
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clickhouse
+spec:
+  serviceName: {{ .Release.Name }}-clickhouse
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "duplo-ai-helpdesk.clickhouse.selectorLabels" . | nindent 6 }}
+  {{- if and .Values.clickhouse.persistence.enabled (not .Values.clickhouse.persistence.existingClaim) }}
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  {{- end }}
+  template:
+    metadata:
+      annotations:
+        # The entrypoint reads the password and the config files only at start.
+        checksum/secret: {{ include (print $.Template.BasePath "/clickhouse-secret.yaml") . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath "/clickhouse/configmap.yaml") . | sha256sum }}
+        {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
+      labels:
+        {{- include "duplo-ai-helpdesk.clickhouse.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        fsGroup: 1001
+      containers:
+        - name: clickhouse
+          securityContext:
+            runAsUser: 1001
+            runAsGroup: 1001
+            runAsNonRoot: true
+          image: {{ include "duplo-ai-helpdesk.imageRef" .Values.clickhouse.image | quote }}
+          imagePullPolicy: {{ .Values.clickhouse.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8123
+              protocol: TCP
+            - name: tcp
+              containerPort: 9000
+              protocol: TCP
+          env:
+            - name: CLICKHOUSE_USER
+              value: {{ .Values.clickhouse.auth.username | quote }}
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-clickhouse-auth
+                  key: admin-password
+            # The entrypoint writes this into the audit user's file. 1 lets that user create databases and grant.
+            - name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT
+              value: "1"
+          # First boot runs init against a server bound to 127.0.0.1, so a pod-IP probe fails until the real server
+          # starts. The startup probe holds liveness off through that window.
+          startupProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.clickhouse.resources | nindent 12 }}
+          volumeMounts:
+            - name: clickhouse-config
+              mountPath: /etc/clickhouse-server/config.d/low-memory.xml
+              subPath: config-low-memory.xml
+            - name: clickhouse-config
+              mountPath: /etc/clickhouse-server/users.d/low-memory.xml
+              subPath: users-low-memory.xml
+            - name: clickhouse-config
+              mountPath: /docker-entrypoint-initdb.d/create-databases.sql
+              subPath: create-databases.sql
+            {{- if .Values.clickhouse.persistence.enabled }}
+            - name: data
+              mountPath: /var/lib/clickhouse
+            {{- end }}
+      volumes:
+        - name: clickhouse-config
+          configMap:
+            name: {{ .Release.Name }}-clickhouse
+        {{- if and .Values.clickhouse.persistence.enabled .Values.clickhouse.persistence.existingClaim }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.clickhouse.persistence.existingClaim }}
+        {{- end }}
+      {{- $chSelector := dict "value" .Values.clickhouse.nodeSelector "scope" .Values.clickhouse }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.subchartNodeSelector" (list . $chSelector) | fromYaml }}
+      nodeSelector:
+        {{- toYaml (default (dict) $nodeSelector) | nindent 8 }}
+      {{- with .Values.clickhouse.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if and .Values.clickhouse.persistence.enabled (not .Values.clickhouse.persistence.existingClaim) }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          {{- toYaml .Values.clickhouse.persistence.accessModes | nindent 10 }}
+        {{- if .Values.clickhouse.persistence.storageClass }}
+        storageClassName: {{ .Values.clickhouse.persistence.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.clickhouse.persistence.size }}
+  {{- end }}
+{{- end }}

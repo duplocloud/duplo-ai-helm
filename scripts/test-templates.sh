@@ -1665,24 +1665,34 @@ assert_contains "a 43-character release name keeps the self-hosted StatefulSet n
 echo
 echo "default ClickHouse and Audit Logs"
 
-CLICKHOUSE_STATEFULSET=charts/clickhouse/templates/statefulset.yaml
+CLICKHOUSE_STATEFULSET=templates/clickhouse/statefulset.yaml
 render_all audit-default
 assert_has "default installs render the bundled ClickHouse StatefulSet" audit-default \
-  '# Source: helpdesk/charts/clickhouse/templates/statefulset.yaml'
+  '# Source: helpdesk/templates/clickhouse/statefulset.yaml'
+assert_has "ClickHouse runs the pinned Quay image" audit-default \
+  'image: "quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa"'
+assert_has "ClickHouse mounts its data volume at /var/lib/clickhouse" audit-default \
+  'mountPath: /var/lib/clickhouse'
+assert_has "ClickHouse adds its low-memory file beside the image config" audit-default \
+  'mountPath: /etc/clickhouse-server/config.d/low-memory.xml'
+assert_has "the ClickHouse Service publishes 8123 and 9000" audit-default \
+  $'    - name: http\n      port: 8123\n      targetPort: http\n    - name: tcp\n      port: 9000\n      targetPort: tcp'
+assert_has "ClickHouse authenticates as the audit user" audit-default \
+  'value: "audit"'
 assert_has "default installs enable Audit Logs" audit-default 'Audit__ClickHouse__Enabled: "true"'
 assert_has "default installs reference the bundled Secret even with a shared application Secret" audit-default \
   $'name: test-clickhouse-auth\n                  key: Audit__ClickHouse__ConnectionString'
 
 render_all audit-disabled --set clickhouse.enabled=false
 assert_lacks "explicit opt-out omits all bundled ClickHouse resources" audit-disabled \
-  '^# Source: helpdesk/(charts/clickhouse/|templates/clickhouse-secret\.yaml)'
+  '^# Source: helpdesk/(charts/clickhouse/|templates/clickhouse/|templates/clickhouse-secret\.yaml)'
 assert_has "explicit opt-out disables Audit Logs without an external store" audit-disabled \
   'Audit__ClickHouse__Enabled: "false"'
 
 render_all audit-external-secret --set clickhouse.enabled=false \
   --set externalClickhouse.existingSecret=external-audit --set externalClickhouse.existingSecretKey=connection
 assert_lacks "external Secret with opt-out omits the bundled ClickHouse StatefulSet" audit-external-secret \
-  '^# Source: helpdesk/charts/clickhouse/'
+  '^# Source: helpdesk/(charts/clickhouse/|templates/clickhouse/)'
 assert_has "external Secret with opt-out keeps Audit Logs enabled" audit-external-secret \
   'Audit__ClickHouse__Enabled: "true"'
 assert_has "external audit connection uses the configured Secret and key" audit-external-secret \
@@ -1863,9 +1873,8 @@ expect_unpinned "a custom nfs-server nodeSelector without the global pairs fails
   --set nfs-server.enabled=true --set backend.persistence.storageClass= --set nfs-server.nodeSelector.a=b
 
 # Pods that cannot inherit global.nodeSelector: the check asks for an explicit selector instead.
-expect_unpinned "ClickHouse Keeper without its own nodeSelector fails a pinned render" \
-  "clickhouse.keeper.nodeSelector (missing tenantname: duploservices-t1)" \
-  --set global.nodeSelector.tenantname=duploservices-t1 --set clickhouse.keeper.enabled=true
+render_fails "ClickHouse Keeper is not part of this chart" \
+  "does not deploy Keeper" "$CLICKHOUSE_STATEFULSET" --set clickhouse.keeper.enabled=true
 expect_unpinned "postgresql's password-update Job fails a pinned render" \
   "langfuse-stack.postgresql.passwordUpdateJob (missing tenantname: duploservices-t1) -- this Job has no nodeSelector setting" \
   --set global.nodeSelector.tenantname=duploservices-t1 --set langfuse-stack.postgresql.passwordUpdateJob.enabled=true
@@ -1896,20 +1905,16 @@ render_all unpinned-explicit-empty --set-json 'clickhouse.nodeSelector={}' \
   --set-json 'langfuse-stack.s3.nodeSelector={}'
 pass "explicit empty sub-chart nodeSelectors still render when nothing is pinned"
 
-# Every optional pod the sub-charts can render, not just the default topology: replica-set MongoDB
-# with arbiter, hidden member and backup CronJob; Keeper; postgresql read replicas and backup
-# CronJob; valkey replicas; minio provisioning; nfs-server. global.nodeSelector must reach each
-# one, so a pod added by a future sub-chart bump without the default fails here.
+# ClickHouse Keeper is absent here. clickhouse.keeper.enabled fails the render, and the chart runs one server.
 render_all pinned-full-topology --set global.nodeSelector.tenantname=duploservices-t1 \
   --set backend.persistence.storageClass= --set nfs-server.enabled=true \
   --set mongodb.architecture=replicaset --set mongodb.hidden.enabled=true --set mongodb.backup.enabled=true \
-  --set clickhouse.keeper.enabled=true --set clickhouse.keeper.nodeSelector.tenantname=duploservices-t1 \
   --set langfuse-stack.postgresql.architecture=replication --set langfuse-stack.postgresql.backup.enabled=true \
   --set langfuse-stack.redis.architecture=replication --set langfuse-stack.s3.provisioning.enabled=true
 full="$(grep -cE '^kind: (Deployment|StatefulSet|Job|CronJob)$' "$RENDER_DIR/pinned-full-topology.yaml" || true)"
 pinned="$(grep -c "$TENANT_SELECTOR" "$RENDER_DIR/pinned-full-topology.yaml" || true)"
 missing=""
-for name in mongodb-arbiter mongodb-hidden mongodb-mongodump clickhouse-keeper langfuse-stack-postgresql-read \
+for name in mongodb-arbiter mongodb-hidden mongodb-mongodump langfuse-stack-postgresql-read \
   langfuse-stack-postgresql-primary-pgdumpall langfuse-stack-redis-replicas langfuse-stack-s3-provisioning nfs-server; do
   grep -q "^  name: helpdesk-$name$" "$RENDER_DIR/pinned-full-topology.yaml" || missing="$missing $name"
 done
