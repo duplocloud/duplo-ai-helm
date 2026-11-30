@@ -470,12 +470,14 @@ class VertexCheckError(RuntimeError):
     """The check call itself failed (not a 404/403 refusal): other status, or network."""
 
 
-def vertex_preflight(env, model_id, api, retry_403=True):
+def vertex_preflight(env, model_id, api, retry_403=True, token=None, started=None):
     """One tiny request to Claude on Vertex. Returns "ok" when it answers, else (code, message, text) of the refusal,
     text being the message template to log. retry_403=False makes a 403 or network error final at once (IAM has
-    already propagated once another model answered)."""
-    started = api.clock()
-    token = gcp_vertex_token(env, api, started)
+    already propagated once another model answered). token/started: from the caller, who mints the token once."""
+    if started is None:
+        started = api.clock()
+    if token is None:
+        token = gcp_vertex_token(env, api, started)
     region = (env.get("GCP_REGION") or "global").strip()
     url = "%s/v1/projects/%s/locations/%s/publishers/anthropic/models/%s:rawPredict" % (
         vertex_endpoint(env), env["GCP_PROJECT_ID"], region, model_id)
@@ -502,12 +504,14 @@ def check_vertex_models(env, models, api):
     answered, a 403 drops the model. Before any answer a 403 is retried (IAM may still be propagating). Any other
     error, or too little run budget left, stops the checks and keeps the rest unchecked."""
     kept, refused = [], []
+    started = api.clock()
+    token = gcp_vertex_token(env, api, started)  # once; a failure here (bad service account binding) fails the step
     for i, m in enumerate(models):
         if api.remaining() < BEDROCK_CHECK_SECONDS:
             log("  run budget nearly spent; registering %s unchecked" % ", ".join(x["modelId"] for x in models[i:]))
             return kept + list(models[i:]), refused
         try:
-            result = vertex_preflight(env, m["modelId"], api, retry_403=not kept)
+            result = vertex_preflight(env, m["modelId"], api, retry_403=not kept, token=token, started=started)
         except VertexCheckError as e:
             log("  %s unchecked (%s); registering %s unchecked" % (
                 m["modelId"], e, ", ".join(x["modelId"] for x in models[i:])))

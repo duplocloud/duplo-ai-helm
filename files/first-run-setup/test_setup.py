@@ -66,6 +66,7 @@ class FakeBackend:
         # GCP: Vertex models that answer 404 (not enabled in Model Garden), and the rawPredict bodies received.
         self.vertex_missing = set()
         self.vertex_calls = []
+        self.token_calls = 0
         self.vertex_forbidden_models = set()  # models that always answer 403
         self.vertex_drop_models = set()  # models whose call is cut off without an answer (network error)
         self.az_fic_code = "AADSTS700213"  # the AADSTS code a pending federated credential answers with
@@ -172,6 +173,7 @@ def make_handler(fake):
                     return self._send(403, {"error": "missing Metadata-Flavor"})
                 return self._send(200, {"access_token": "gke-token", "expires_in": 3600})
             if path.endswith(":generateAccessToken") and method == "POST":
+                fake.token_calls += 1
                 if self.headers.get("Authorization") != "Bearer gke-token":
                     return self._send(401, {"error": {"code": 401, "message": "no", "status": "UNAUTHENTICATED"}})
                 self._body()
@@ -679,6 +681,12 @@ class SetupTest(unittest.TestCase):
         out = self.run_logged()
         self.assertIn("unchecked", out)
         self.assertEqual([m["modelId"] for m in self.fake.items("Models")], self.VERTEX_SIX)
+
+    def test_vertex_mints_the_token_once(self):
+        self.use_vertex_six()
+        self.run_logged()
+        self.assertEqual(self.fake.token_calls, 1)
+        self.assertEqual(len(self.fake.vertex_calls), 6)
 
     def run_clocked(self, budget):
         """main() with a fake clock that advances only on sleep; returns (log, seconds slept)."""
