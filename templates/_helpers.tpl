@@ -1629,7 +1629,7 @@ value yourself.
 {{- else if eq $provider "azurefoundry" -}}
 {{- range .Values.firstRunSetup.llm.azureFoundry.deployments }}{{ $models = append $models (dict "id" .name) }}{{ end -}}
 {{- else -}}
-{{- $models = list (dict "id" "anthropic.claude-sonnet-5-5" "displayName" "Claude Sonnet 5.5") (dict "id" "anthropic.claude-opus-5-5" "displayName" "Claude Opus 5.5") (dict "id" "anthropic.claude-haiku-4-5-20251001-v1:0" "displayName" "Claude Haiku 4.5") -}}
+{{- $models = list (dict "id" "anthropic.claude-sonnet-5-5" "displayName" "Claude Sonnet 5.5") (dict "id" "anthropic.claude-sonnet-5" "displayName" "Claude Sonnet 5") (dict "id" "anthropic.claude-opus-5-5" "displayName" "Claude Opus 5.5") (dict "id" "anthropic.claude-sonnet-4-6" "displayName" "Claude Sonnet 4.6") (dict "id" "anthropic.claude-haiku-4-5-20251001-v1:0" "displayName" "Claude Haiku 4.5") -}}
 {{- end -}}
 {{- end -}}
 {{- $prefix := "" -}}

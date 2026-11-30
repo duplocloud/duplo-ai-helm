@@ -3149,6 +3149,7 @@ fi
 
 render frs-us "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=us-west-2
 assert_has "us-* regions use the us. prefix" frs-us 'us.anthropic.claude-sonnet-5-5'
+assert_has "bedrock default models: Sonnet 5.5, Sonnet 5, Opus 5.5, Sonnet 4.6, Haiku 4.5" frs-us '[{\"displayName\":\"Claude Sonnet 5.5\",\"modelId\":\"us.anthropic.claude-sonnet-5-5\"},{\"displayName\":\"Claude Sonnet 5\",\"modelId\":\"us.anthropic.claude-sonnet-5\"},{\"displayName\":\"Claude Opus 5.5\",\"modelId\":\"us.anthropic.claude-opus-5-5\"},{\"displayName\":\"Claude Sonnet 4.6\",\"modelId\":\"us.anthropic.claude-sonnet-4-6\"},{\"displayName\":\"Claude Haiku 4.5\",\"modelId\":\"us.anthropic.claude-haiku-4-5-20251001-v1:0\"}]'
 render frs-ap "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=ap-southeast-2
 assert_has "ap-* regions use the apac. prefix" frs-ap 'apac.anthropic.claude-sonnet-5-5'
 render frs-other "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=ca-central-1
@@ -3260,7 +3261,8 @@ assert_has "gcp Job runs as the backend service account" frs-gcp "serviceAccount
 assert_lacks "gcp Job pod has no azure workload identity label" frs-gcp 'azure.workload.identity'
 assert_has "bedrock Job env LLM_PROVIDER" frs-bedrock '- name: LLM_PROVIDER
               value: "bedrock"'
-assert_lacks "bedrock Job keeps no service account" frs-bedrock 'serviceAccountName:'
+assert_has "bedrock Job runs as the backend service account (IRSA may assume the LLM role for the model check)" frs-bedrock "serviceAccountName: test-helpdesk"
+assert_has "bedrock Job mounts the service account token (IRSA)" frs-bedrock "automountServiceAccountToken: true"
 render_fails "two providers fail the render" "set only one of bedrock, azureFoundry, gcpVertex" "$FRS_JOB" \
   "${FRS_ARGS[@]}" --set firstRunSetup.llm.gcpVertex.projectId=proj-1
 render backend-podlabels templates/backend/deployment.yaml --set 'backend.podLabels.azure\.workload\.identity/use=true'
