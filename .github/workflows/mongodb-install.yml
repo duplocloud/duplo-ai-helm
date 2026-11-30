@@ -39,7 +39,7 @@ jobs:
             repositoryKey: mongodb.selfHosted.hardenedImage.repository
             repository: quay.io/duplocloud/dhi-mongodb
             hardened: 'true'
-            toolsImage: quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-8b19fefa7e92
+            toolsImage: quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-a51179ea3527
             backupImage: ''
           - name: upstream
             repositoryKey: mongodb.selfHosted.image.repository
@@ -287,7 +287,7 @@ jobs:
       NS: mongo-migrate
       RELEASE: hd
       UPSTREAM_TOOLS: quay.io/duplocloud/mongodb:7.0.14
-      HARDENED_TOOLS: quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-8b19fefa7e92
+      HARDENED_TOOLS: quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-a51179ea3527
     steps:
       - uses: actions/checkout@v4
 
