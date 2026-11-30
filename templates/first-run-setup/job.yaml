@@ -75,6 +75,18 @@ spec:
                 path: token
         - name: tmp
           emptyDir: {}
+        {{- if .Values.qdrant.enabled }}
+        {{- /* The bundled Qdrant's API key, so setup can register Qdrant as the Knowledge Base provider. The chart's own
+               Qdrant Secret is created in the main release, before this post-install hook runs. */}}
+        - name: qdrant-api-key
+          secret:
+            secretName: {{ include "duplo-ai-helpdesk.qdrant.secretName" . }}
+            {{- /* A missing auth.existingSecret (or key) fails only the Qdrant step, not the pod, the hook and the release. */}}
+            optional: true
+            items:
+              - key: {{ include "duplo-ai-helpdesk.qdrant.secretKey" . }}
+                path: api-key
+        {{- end }}
       containers:
         - name: first-run-setup
           image: "{{ .Values.duploAgent.image.repository }}:{{ .Values.duploAgent.image.tag }}"
@@ -90,7 +102,7 @@ spec:
             - name: AGENT_URL
               value: {{ .Values.config.agentBaseUrl | default (printf "http://%s-duplo-agent:%d" (include "duplo-ai-helpdesk.fullname" .) (.Values.duploAgent.service.port | int)) | quote }}
             - name: WORKSPACE_NAME
-              value: {{ $f.workspaceName | default "default" | quote }}
+              value: {{ $f.workspaceName | default "devops" | quote }}
             - name: LLM_PROVIDER
               value: {{ $provider | quote }}
             {{- if eq $provider "bedrock" }}
@@ -122,6 +134,10 @@ spec:
             - name: GCP_SERVICE_ACCOUNT
               value: {{ $gcp.serviceAccount | default "" | quote }}
             {{- end }}
+            {{- with include "duplo-ai-helpdesk.firstRunSetup.embedding" . }}
+            - name: EMBEDDING_MODEL_JSON
+              value: {{ . | quote }}
+            {{- end }}
             - name: MODELS_JSON
               value: {{ include "duplo-ai-helpdesk.firstRunSetup.models" . | quote }}
             {{- /* The script's own budget, under the Job deadline: a Job killed at its deadline fails the hook and the release.
@@ -130,6 +146,13 @@ spec:
               value: {{ max 30 (sub (int ($f.activeDeadlineSeconds | default 270)) 120) | toString | quote }}
             - name: SKILL_MD_FILE
               value: /setup/devops-skill.md
+            {{- if .Values.qdrant.enabled }}
+            {{- /* The URL the backend's KB worker and the agent both use. Namespace-qualified, without the cluster domain. */}}
+            - name: QDRANT_URL
+              value: {{ printf "http://%s-qdrant.%s.svc:%d" (include "duplo-ai-helpdesk.fullname" .) .Release.Namespace (.Values.qdrant.service.port | int) | quote }}
+            - name: QDRANT_API_KEY_FILE
+              value: /qdrant/api-key
+            {{- end }}
             - name: HOME
               value: /tmp
             - name: PYTHONDONTWRITEBYTECODE
@@ -147,4 +170,9 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.qdrant.enabled }}
+            - name: qdrant-api-key
+              mountPath: /qdrant
+              readOnly: true
+            {{- end }}
 {{- end }}
