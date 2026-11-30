@@ -806,9 +806,9 @@ A busy agent can drain for up to `duploAgent.terminationGracePeriodSeconds`. Set
 EKS managed node group updates.
 
 The Helm identity needs permission to manage Roles and RoleBindings and grant `patch` on `pods/status`.
-The optional bootstrap hook includes these permissions for a new upgrader. Before an existing direct-mode
-upgrader applies this release, an administrator must enable `rbac.namespaceScopeExtensions.subchartRbac`
-on the upgrader chart and add this namespaced rule to its `rbac.extraRules`, preserving existing entries:
+Before a direct-mode upgrader applies this release, ensure its permissions allow both operations. An
+administrator can enable `rbac.namespaceScopeExtensions.subchartRbac` on the upgrader chart and add
+this namespaced rule to its `rbac.extraRules`, preserving existing entries:
 
 ```yaml
 - apiGroups: [""]
@@ -898,7 +898,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `backend.terminationGracePeriodSeconds` / `duploAgent.terminationGracePeriodSeconds` | `1800` / `7200` | Drain grace per component (the agent's matches its 2 h turn limit, `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT`) — consumed only when `gracefulDrain.enabled`. With the flag off, an agent value that is neither the chart default nor `fallbackGracePeriodSeconds` fails the render (see the upgrade note under [Deploy](#deploy)) |
 | `backend.preStopSleepSeconds` / `duploAgent.preStopSleepSeconds` | `30` | preStop endpoint-propagation sleep (only when `gracefulDrain.enabled`) |
 | `backend.podDisruptionBudget.enabled` / `duploAgent.podDisruptionBudget.enabled` | `false` / `true` | PDBs (`maxUnavailable: 1`): a node drain evicts one pod at a time. The agent's is on by default (a no-op at one replica); the backend's is opt-in |
-| `duploAgent.serviceAccount.create` / `duploAgent.serviceAccount.name` | `true` / `""` | A blank name creates a dedicated release-named account. To use an existing account, set `create=false` and supply its name |
+| `duploAgent.serviceAccount.create` / `duploAgent.serviceAccount.name` | `true` / `""` | The chart creates a dedicated account by default. To use an existing account with agent RBAC enabled, set `create=false` and supply its dedicated name |
 | `duploAgent.rbac.create` | `true` | Grants the configured agent account `patch` on `pods/status` in the release namespace, including an existing named account. The agent annotates its pod with its deletion cost and asks Karpenter to avoid voluntary disruption while a turn is active. Set `false` to omit the Role and RoleBinding. The chart rejects a binding to the shared `default` account. See [Agent pod annotation permissions](#agent-pod-annotation-permissions) |
 | `backend.topologySpreadConstraints` / `duploAgent.topologySpreadConstraints` | `[]` | Optional pod spread (raw k8s syntax); recommended with gracefulDrain + `replicaCount >= 2` |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |

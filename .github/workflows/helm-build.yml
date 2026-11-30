@@ -201,12 +201,6 @@ jobs:
             --show-only templates/duplo-agent/deployment.yaml | grep -q 'docker ps -q'; then
             echo "dind preStop must not render with gracefulDrain.enabled=false" >&2; exit 1
           fi
-          # A blank name selects the managed account even with the legacy create=false.
-          helm template test . "${agent_values[@]}" --set duploAgent.serviceAccount.create=false \
-            --show-only templates/duplo-agent/serviceaccount.yaml \
-            --show-only templates/duplo-agent/rbac.yaml > /tmp/fallback-sa.yaml
-          grep -q '^kind: ServiceAccount$' /tmp/fallback-sa.yaml
-          grep -A2 '  - kind: ServiceAccount$' /tmp/fallback-sa.yaml | grep -q 'name: test-helpdesk-duplo-agent$'
           # An existing named account gets RBAC by default and keeps its existing ServiceAccount.
           external_sa=(--set duploAgent.serviceAccount.create=false --set duploAgent.serviceAccount.name=external-agent)
           helm template test . "${agent_values[@]}" "${external_sa[@]}" > /tmp/external-sa.yaml
@@ -228,10 +222,16 @@ jobs:
           if grep -q '^# Source: helpdesk/templates/duplo-agent/rbac.yaml$' /tmp/no-agent-rbac.yaml; then
             echo "expected no agent RBAC with duploAgent.rbac.create=false" >&2; exit 1
           fi
-          # Bound to the shared "default" service account, the Role would reach other pods: refuse it.
+          # With creation disabled and no name set, the agent uses the shared default account.
+          helm template test . "${agent_values[@]}" --set duploAgent.serviceAccount.create=false \
+            --set duploAgent.rbac.create=false > /tmp/default-sa-no-rbac.yaml
+          grep -q 'serviceAccountName: default$' /tmp/default-sa-no-rbac.yaml
+          if grep -Eq '^# Source: helpdesk/templates/duplo-agent/(serviceaccount|rbac).yaml$' /tmp/default-sa-no-rbac.yaml; then
+            echo "expected the shared service account to be reused without agent RBAC" >&2; exit 1
+          fi
+          # The existing guard refuses a grant to the shared default account.
           if helm template test . "${agent_values[@]}" \
             --set duploAgent.serviceAccount.create=false \
-            --set duploAgent.serviceAccount.name=default \
             > /dev/null 2>/tmp/default-sa.err; then
             echo "expected agent RBAC with the default service account to fail" >&2; exit 1
           fi

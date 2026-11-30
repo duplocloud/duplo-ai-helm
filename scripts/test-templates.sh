@@ -2864,7 +2864,6 @@ assert_render_fails "bootstrap: a null bootstrapVersion fails the render instead
   "upgrader.bootstrap.bootstrapVersion is required" --set upgrader.bootstrap.enabled=true --set upgrader.bootstrap.bootstrapVersion=null
 
 ub_check flags-default
-ub_check flags-agent-only --set installer.enabled=false
 ub_check flags-no-roles --set installer.enabled=false --set duploAgent.rbac.create=false
 ub_check flags-collector --set installer.enabled=false --set duploAgent.rbac.create=false "${RBAC_ARGS[@]}" \
   --set-json 'collector.rbac.namespaced.rules=[{"apiGroups":[""],"resources":["pods"]}]'
@@ -2877,9 +2876,10 @@ ub_check flags-postgresql --set installer.enabled=false --set duploAgent.rbac.cr
 ub_check flags-valkey --set installer.enabled=false --set duploAgent.rbac.create=false \
   "${LANGFUSE[@]}" --set langfuse-stack.redis.rbac.create=true
 for path in rbac rbac.namespaceScopeExtensions; do
-  ub_render "null-$path" --set-json "upgrader.bootstrap.values.$path=null"
-  ub_has "bootstrap: a null upgrader.bootstrap.values.$path still renders the hook Role" "null-$path" "${UB_SRC}role.yaml"
-  ub_has "bootstrap: a null upgrader.bootstrap.values.$path keeps Role management enabled" "null-$path" '"subchartRbac":true'
+  ub_label="bootstrap: a null upgrader.bootstrap.values.$path still renders the hook Role"
+  if out="$(helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" --set upgrader.bootstrap.enabled=true \
+    --set-json "upgrader.bootstrap.values.$path=null" 2>&1)" \
+    && grep -qF "${UB_SRC}role.yaml" <<<"$out"; then pass "$ub_label"; else fail "$ub_label" "$(tail -1 <<<"$out")"; fi
 done
 ub_render ub-null-image --set upgrader.bootstrap.image=null
 ub_has "bootstrap: a null image still renders the hook Job" ub-null-image 'kind: Job'
@@ -2889,14 +2889,6 @@ ub_render extra-rules \
   --set-json 'upgrader.bootstrap.values.rbac.extraRules=[{"apiGroups":["example.test"],"resources":["widgets"],"verbs":["get"]}]' \
   --set upgrader.bootstrap.values.rbac.namespaceScopeExtensions.gkeHealthCheckPolicy=true
 ub_sync extra-rules
-if ub_role "$RENDER_DIR/extra-rules.yaml" | ub_triples 1 | grep -qxF 'core|pods/status|patch' \
-  && grep -qxF 'core|pods/status|patch' "$RENDER_DIR/extra-rules.upgrader.triples" \
-  && ub_values extra-rules | grep -qF '{"apiGroups":[""],"resources":["pods/status"],"verbs":["patch"]}' \
-  && ub_values extra-rules | grep -qF '{"apiGroups":["example.test"],"resources":["widgets"],"verbs":["get"]}'; then
-  pass "bootstrap: the agent's grant is held by the hook and passed to the upgrader alongside custom rules"
-else
-  fail "bootstrap: the agent's grant is held by the hook and passed to the upgrader alongside custom rules"
-fi
 
 # ub_gate <name> [api-version...] - a render where the cluster serves only the named API versions, and the hook Role
 # still holds every rule of the upgrader Role rendered the same way

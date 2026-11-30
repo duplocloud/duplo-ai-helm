@@ -817,13 +817,11 @@ duploAgent:
     mountPath: /data
     subPath: ''
   serviceAccount:
-    # Set create=false with a name to use an existing account. A blank name always creates one.
     create: true
     name: ''
     irsaRoleArn: ''
     annotations: {}
   rbac:
-    # Grant pods/status patch to the configured agent account. Set false to manage the grant separately.
     create: true
   podAnnotations: {}
   podSecurityContext: {}
