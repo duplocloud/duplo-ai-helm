@@ -55,7 +55,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: rc-1.0.0-cf4782e
+    tag: rc-1.0.0-3a9ede2
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -117,7 +117,6 @@ backend:
     irsaRoleArn: ''
     annotations: {}
   podAnnotations: {}
-  # -- Extra labels on the backend pod, e.g. azure.workload.identity/use: "true" for AKS workload identity.
   podLabels: {}
   podSecurityContext:
     runAsNonRoot: true
@@ -161,7 +160,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: rc-1.0.0-efeced9
+    tag: rc-1.0.0-f3fc53f
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -439,7 +438,7 @@ xterm:
     targetPort: 8080
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: rc-1.0.0-80ed647
+    tag: rc-1.0.0-18294a8
     pullPolicy: IfNotPresent
   privileged: false
   resources: {}
@@ -737,7 +736,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: rc-1.0.0-2200a40
+    tag: rc-1.0.0-21e868b
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 7200
@@ -876,7 +875,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: rc-1.0.0-4199206
+    tag: rc-1.0.0-3b1f01b
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -927,7 +926,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: rc-1.0.0-4199206
+    tag: rc-1.0.0-3b1f01b
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -989,7 +988,7 @@ helpdeskMcp:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: rc-1.0.0-d0f85a8
+    tag: rc-1.0.0-68f48eb
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1182,60 +1181,31 @@ bedrockSubscription:
   nodeSelector: {}
   tolerations: []
 firstRunSetup:
-  # -- Seed a fresh install so a ticket works on first login (DUPLOAI-5822): the bundled agent, a Bedrock LLM provider,
-  # models, the System model mapping, a devops skill + persona and a workspace. Runs once, as a post-install hook,
-  # with a provisioning token the chart generates on a fresh install (never on upgrade, never under helm template /
-  # Argo CD: there, set secrets.authProvisioningToken to run it). Never changes records that already exist.
   enabled: true
-  # -- Name of the starter workspace setup creates.
   workspaceName: devops
-  # -- The Knowledge Base's default embedding model, registered on Bedrock when the chart bundles Qdrant
-  # (qdrant.enabled). The agent runs embeddings with its own AWS identity: duploAgent.serviceAccount.irsaRoleArn needs
-  # bedrock:InvokeModel on the model. Setup leaves an existing model alone and never takes the default from one.
   embedding:
     enabled: true
-    # -- Bedrock model id. Empty: Cohere Embed v4 with the Bedrock region's profile, us. / eu., else global.
     modelId: ''
     dimension: 1536
     displayName: Cohere Embed v4
-  # -- The keyless LLM provider to seed. Set at most one of bedrock, azureFoundry, gcpVertex; none skips the LLM
-  # provider, models and mapping (logged).
   llm:
     bedrock:
-      # -- IAM role the backend assumes for Bedrock each ticket turn.
       iamRoleArn: ''
-      # -- Bedrock region. Empty uses config.infraRegion.
       region: ''
     azureFoundry:
-      # -- Foundry Anthropic endpoint, https://<resource>.services.ai.azure.com/anthropic.
       baseUrl: ''
-      # -- Client id of the managed identity the backend signs in as (AKS workload identity; set
-      # backend.serviceAccount.annotations azure.workload.identity/client-id and backend.podLabels to match).
       clientId: ''
-      # -- ARM resource id of the Foundry account. With deployments, setup creates the missing ones there first.
       accountId: ''
-      # -- Claude deployments setup creates (best-effort): [{name, model, version, capacity}]. Models are their names.
       deployments: []
-      # -- The organization that will use Claude. Azure requires it on every Anthropic deployment and asks for the real
-      # organization's values: name, industry (e.g. Technology) and country (two-letter code, e.g. US).
       organization:
         name: ''
         industry: ''
         country: ''
     gcpVertex:
-      # -- Project that runs Vertex AI.
       projectId: ''
-      # -- Vertex region.
       region: global
-      # -- Service account with Vertex access that the backend's service account impersonates.
       serviceAccount: ''
-    # -- Models to register, first is the default: [{id, displayName}]. Empty uses the provider's defaults (Bedrock:
-    # Sonnet 5.5, Sonnet 5, Opus 5.5, Sonnet 4.6, Haiku 4.5, region-prefixed us. / eu. / apac., else global., and
-    # only those that answer in the account are registered; Vertex: claude-sonnet-4-6,
-    # claude-opus-4-8, claude-haiku-4-5@20251001; Azure Foundry: the deployment names).
     models: []
-  # -- Job deadline; the script stops 120 s before it. 270 keeps the hook under Helm's default 5m --timeout. Raise it
-  # (and --timeout) when the backend needs longer to come up; Terraform's helm_release (900 s) sets 840.
   activeDeadlineSeconds: 270
   ttlSecondsAfterFinished: 86400
   resources:
@@ -1309,9 +1279,6 @@ installer:
   tolerations: []
   affinity: {}
 qdrant:
-  # -- Run the bundled Qdrant vector database for the Knowledge Base. On a fresh install, first-run setup registers it
-  # as the `qdrant` provider with its API key. Needs a PersistentVolume (persistence.size). Under Argo CD set
-  # auth.existingSecret, or every sync generates a new key.
   enabled: true
   image:
     repository: qdrant/qdrant
