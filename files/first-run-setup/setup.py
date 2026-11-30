@@ -7,12 +7,22 @@ DevKit's run.sh does:
 
   agent -> keyless LLM provider + credential + LLM scope -> models -> System model mapping
         -> devops skill + persona -> workspace
+  (and first, when the chart bundles Qdrant: Qdrant vector-database provider + API-key credential;
+   and last, on Bedrock with Qdrant: the Knowledge Base's default embedding model, Cohere Embed v4)
 
 The LLM provider is the cloud's own: Bedrock (an IAM role the backend assumes; setup first checks which Claude
 models answer and registers only those), Azure Foundry (the backend's managed
 identity; setup first creates the Claude deployments, best-effort) or Vertex AI (a service account the backend
 impersonates; setup first checks Claude answers). When the cloud refuses Claude, the LLM steps are skipped with a
 message saying why and what to do.
+
+When the chart runs its bundled Qdrant, setup registers it as the Knowledge Base's vector-database provider with the
+API key from the Qdrant Secret, so an admin can create a knowledge base without copying the key out of the cluster.
+It creates no scope over that provider: the scope would hand the master key to any ticket it is attached to, and
+knowledge bases get their own read-only, per-collection scope from the backend instead. On Bedrock it also registers
+the default embedding model, so a knowledge base can be created straight away. The agent runs embeddings with its own
+AWS identity (duploAgent.serviceAccount.irsaRoleArn), not the backend's Bedrock role, and the backend embeds a probe
+string through the agent before it saves the model, so this step runs last and waits for the agent to come up.
 
 Every step finds its record by name (or endpoint) before creating it and never changes one that exists, so a
 re-run (Argo CD runs post-install hooks on every sync) is a no-op. The one exception is a System mapping that no
@@ -36,6 +46,14 @@ CREDENTIAL_NAME = "default"  # the LLM provider is named after its type, its sco
 MAPPING_NAME = "default models"
 SKILL_NAME = "devops"
 PERSONA_NAME = "devops"
+QDRANT_PROVIDER_NAME = "qdrant"
+QDRANT_CATEGORY = "vectorDatabase"  # BuiltInProviderCategories.VectorDatabase; the KB backend checks it
+DEFAULT_WORKSPACE = "devops"
+EMBED_ATTEMPTS = 12  # the backend's agent probe, retried while the agent starts (EMBED_PAUSE apart)
+EMBED_PAUSE = 10
+EMBED_HELP = ("the agent could not embed with %s. The agent calls Bedrock with its own AWS identity: give "
+              "duploAgent.serviceAccount.irsaRoleArn bedrock:InvokeModel on it (and enable the model in the agent's "
+              "region), then register it under AI Admin > Knowledge Base > Models. Backend said: %s")
 
 
 def log(msg):
@@ -642,6 +660,85 @@ def ensure_workspace(api, name, persona_id, agent_id):
     return ws["id"]
 
 
+def ensure_qdrant_provider(api, url, api_key):
+    # The backend reads the Qdrant URL from the provider's accountId and the key from any credential's DataEx entry
+    # "apiKey" (QdrantConnectionResolver), and finds Qdrant providers by the exact, lowercase type "qdrant".
+    # An admin may already have registered this Qdrant under another name, so match the endpoint, not the name.
+    want = url.rstrip("/")
+    providers = api.list("Providers")
+    provider = next((p for p in providers
+                     if (p.get("type") or "").lower() == "qdrant"
+                     and (p.get("accountId") or "").rstrip("/") == want), None)
+    if provider:
+        _found("Qdrant provider", provider.get("name"), provider["id"])
+    elif _by_name(providers, QDRANT_PROVIDER_NAME):
+        # Some other record holds the name: never put the bundled key on a provider that points elsewhere.
+        raise RuntimeError("a provider named %r exists but is not the bundled Qdrant (%s); register it under "
+                           "AI Admin > Knowledge Base with another name" % (QDRANT_PROVIDER_NAME, url))
+    else:
+        provider = api.create("Providers", {
+            "name": QDRANT_PROVIDER_NAME,
+            "description": "Bundled Qdrant (Helm chart)",
+            "type": "qdrant",
+            "categoryId": QDRANT_CATEGORY,
+            "accountId": url,
+        })
+        _made("Qdrant provider", QDRANT_PROVIDER_NAME, provider["id"])
+    pid = provider["id"]
+    # An existing provider may carry its key under another credential name; only a provider with no credentials
+    # at all gets ours (a re-run after the credential create failed).
+    if provider.get("credentials") or api.get("Providers/%s/credentials/%s" % (pid, CREDENTIAL_NAME)):
+        log("  the Qdrant provider has a credential, leaving it alone")
+        return pid
+    api.create("Providers/%s/credentials" % pid, {
+        "name": CREDENTIAL_NAME,
+        "dataEx": [{"key": "apiKey", "value": api_key, "type": "secret", "isSensitive": True}],
+    })
+    log("  created credential %r (apiKey from the Qdrant Secret)" % CREDENTIAL_NAME)  # never log the key itself
+    return pid
+
+
+def qdrant_config(env):
+    """(url, api key) for the bundled Qdrant. Raises when the key file is missing or empty."""
+    url = env["QDRANT_URL"].strip()
+    with open(env.get("QDRANT_API_KEY_FILE") or "") as f:
+        key = f.read().strip()
+    if not key:
+        raise RuntimeError("the Qdrant API key file is empty")
+    return url, key
+
+
+def ensure_embedding_model(api, spec, sleep):
+    """Register the Knowledge Base's embedding model unless one with that model id exists. Default only if none is."""
+    models = api.list("EmbeddingModels")
+    model_id = spec["modelId"]
+    existing = next((m for m in models if m.get("modelId") == model_id), None)
+    if existing:
+        return _found("embedding model", model_id, existing["id"])
+    body = {
+        "modelId": model_id,
+        "provider": spec.get("provider") or "bedrock",
+        "dimension": int(spec["dimension"]),
+        "displayName": spec.get("displayName") or model_id,
+        "enabled": True,
+        # Never take the default from a model an admin chose: the backend keeps a single default.
+        "isDefault": not any(m.get("isDefault") for m in models),
+    }
+    for attempt in range(1, EMBED_ATTEMPTS + 1):
+        try:
+            created = api.create("EmbeddingModels", body)
+            return _made("embedding model", model_id, created["id"])
+        except ApiError as e:
+            # A failed probe answers 400 "Could not validate embedding model"; anything else is not worth a retry.
+            probe = e.status == 400 and "could not validate" in str(e).lower()
+            if not probe:
+                raise
+            if attempt == EMBED_ATTEMPTS or api.remaining() <= EMBED_PAUSE + 5:
+                raise RuntimeError(EMBED_HELP % (model_id, e))
+            log("  the agent can't embed yet (attempt %d/%d); retrying in %ds" % (attempt, EMBED_ATTEMPTS, EMBED_PAUSE))
+            sleep(EMBED_PAUSE)
+
+
 def wait_healthy(api, sleep, timeout=300):
     deadline = api.clock() + timeout
     while True:
@@ -684,6 +781,11 @@ def run(env, sleep, clock, bedrock_converse=make_bedrock_converse):
             log("  FAILED %s: %s" % (name, e))
             return None
 
+    # Qdrant first: it needs neither the agent nor the LLM, and the LLM steps can spend most of the run budget.
+    if (env.get("QDRANT_URL") or "").strip():
+        step("Qdrant provider", lambda: ensure_qdrant_provider(api, *qdrant_config(env)))
+    else:
+        log("Qdrant: not bundled (qdrant.enabled=false); skipping the vector-database provider")
     agent_id = step("agent", ensure_agent, api, env["AGENT_URL"])
     llm = llm_config(env)
     if not llm:
@@ -703,7 +805,13 @@ def run(env, sleep, clock, bedrock_converse=make_bedrock_converse):
     with open(env["SKILL_MD_FILE"]) as f:
         skill_md = f.read()
     persona_id = step("persona", ensure_persona, api, skill_md)
-    step("workspace", ensure_workspace, api, env.get("WORKSPACE_NAME") or "default", persona_id, agent_id)
+    step("workspace", ensure_workspace, api, env.get("WORKSPACE_NAME") or DEFAULT_WORKSPACE, persona_id, agent_id)
+    # Last: the backend probes the model through the agent, and the agent may still be starting.
+    embed = json.loads(env.get("EMBEDDING_MODEL_JSON") or "null")
+    if embed:
+        step("embedding model", ensure_embedding_model, api, embed, sleep)
+    else:
+        log("Embedding model: none to register (needs Bedrock and the bundled Qdrant; firstRunSetup.embedding)")
     log("First-run setup finished%s" % (" with failures: " + ", ".join(failures) if failures else ""))
 
 

@@ -65,6 +65,7 @@ class FakeBackend:
         self.az_fic_code = "AADSTS700213"  # the AADSTS code a pending federated credential answers with
         self.gcp_iam_forbidden = 0  # generateAccessToken calls that answer 403 first (token creator propagating)
         self.vertex_forbidden = 0  # rawPredict calls that answer 403 first (aiplatform.user propagating)
+        self.embed_probe_fail = 0  # EmbeddingModels creates whose agent probe fails first (agent not up, no Bedrock)
 
     def coll(self, name):
         return self.data.setdefault(name.lower(), {})
@@ -194,6 +195,12 @@ def make_handler(fake):
             coll = parts[0]
             if method == "GET" and len(parts) == 1:
                 return self._send(200, {"data": {"items": fake.items(coll)}})
+            if method == "POST" and len(parts) == 1 and coll.lower() == "embeddingmodels" and fake.embed_probe_fail > 0:
+                # The backend embeds a probe string through the agent before it saves the model.
+                fake.embed_probe_fail -= 1
+                body = self._body()
+                return self._send(400, {"message": "Could not validate embedding model '%s': Embedding provider "
+                                                   "call failed." % body.get("modelId")})
             if method == "POST" and len(parts) == 1:
                 if coll.lower() in fake.fail_create:
                     return self._send(400, {"message": "rejected"})
@@ -257,7 +264,7 @@ class SetupTest(unittest.TestCase):
             "HD_API_BASE": "http://127.0.0.1:%d" % self.server.server_address[1],
             "HD_TOKEN_FILE": token,
             "AGENT_URL": "http://test-helpdesk-duplo-agent:8000",
-            "WORKSPACE_NAME": "default",
+            "WORKSPACE_NAME": "devops",
             "LLM_PROVIDER": "bedrock",
             "BEDROCK_ROLE_ARN": ROLE,
             "BEDROCK_REGION": "us-west-2",
@@ -327,7 +334,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(personas[0]["skillIds"], [skills[0]["id"]])
 
         workspaces = f.items("Workspaces")
-        self.assertEqual([w["name"] for w in workspaces], ["default"])
+        self.assertEqual([w["name"] for w in workspaces], ["devops"])
         self.assertEqual(workspaces[0]["personaIds"], [personas[0]["id"]])
         self.assertEqual(workspaces[0]["agentIds"], [agents[0]["id"]])
 
@@ -393,7 +400,7 @@ class SetupTest(unittest.TestCase):
 
     def test_keeps_existing_workspace(self):
         # An admin's own workspace of the same name, without the agent: left as it is.
-        ws = self.fake.seed("Workspaces", {"name": "default", "personaIds": [], "agentIds": []})
+        ws = self.fake.seed("Workspaces", {"name": "devops", "personaIds": [], "agentIds": []})
         before = copy.deepcopy(ws)
         self.assertEqual(self.run_main(), 0)
         self.assertEqual(self.fake.items("Workspaces"), [before])
@@ -793,6 +800,170 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
         self.assertIn("sts:AssumeRole", out)
         self.assertIn("First-run setup finished\n", out)
+
+    # -- Qdrant (bundled vector database) ------------------------------------------------------------------------
+
+    QDRANT_URL = "http://test-helpdesk-qdrant.ns.svc:6333"
+    QDRANT_KEY = "qdrant-master-key-123"
+
+    def with_qdrant(self, key=QDRANT_KEY):
+        path = os.path.join(self.tmp.name, "qdrant-api-key")
+        if key is not None:
+            with open(path, "w") as f:
+                f.write(key + "\n")
+        self.env.update(QDRANT_URL=self.QDRANT_URL, QDRANT_API_KEY_FILE=path)
+
+    def run_quiet(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.run_main(), 0)
+        return out.getvalue()
+
+    def qdrant_providers(self):
+        return [p for p in self.fake.items("Providers") if p.get("type") == "qdrant"]
+
+    def test_registers_bundled_qdrant_with_its_key(self):
+        self.with_qdrant()
+        log = self.run_quiet()
+        [q] = self.qdrant_providers()
+        self.assertEqual((q["name"], q["categoryId"], q["accountId"]), ("qdrant", "vectorDatabase", self.QDRANT_URL))
+        [cred] = q["credentials"]
+        self.assertEqual(cred["dataEx"], [{"key": "apiKey", "value": self.QDRANT_KEY, "type": "secret",
+                                           "isSensitive": True}])
+        # No scope over the Qdrant provider: it would hand the master key to tickets.
+        self.assertFalse([s for s in self.fake.items("Scopes") if s["providerId"] == q["id"]])
+        self.assertNotIn(self.QDRANT_KEY, log)
+        self.assertIn("finished\n", log)
+
+    def test_qdrant_rerun_changes_nothing(self):
+        self.with_qdrant()
+        self.run_quiet()
+        before = copy.deepcopy(self.fake.data)
+        self.fake.calls.clear()
+        self.run_quiet()
+        self.assertEqual(self.fake.writes(), [])
+        self.assertEqual(self.fake.data, before)
+
+    def test_no_qdrant_when_not_bundled(self):
+        log = self.run_quiet()
+        self.assertEqual(self.qdrant_providers(), [])
+        self.assertIn("Qdrant: not bundled", log)
+
+    def test_keeps_admin_registered_qdrant(self):
+        # An admin registered this Qdrant under another name and credential: matched by endpoint, left alone.
+        self.fake.seed("Providers", {"name": "kb-store", "type": "qdrant", "categoryId": "vectorDatabase",
+                                     "accountId": self.QDRANT_URL + "/",
+                                     "credentials": [{"name": "admin", "dataEx": [{"key": "apiKey", "value": "k"}]}]})
+        self.with_qdrant()
+        self.run_quiet()
+        [q] = self.qdrant_providers()
+        self.assertEqual(q["name"], "kb-store")
+        self.assertEqual([c["name"] for c in q["credentials"]], ["admin"])
+
+    def test_never_puts_the_key_on_another_provider_named_qdrant(self):
+        # An external Qdrant an admin named "qdrant": the bundled key must not land on it.
+        other = self.fake.seed("Providers", {"name": "qdrant", "type": "qdrant", "categoryId": "vectorDatabase",
+                                             "accountId": "https://qdrant.example.com:6333"})
+        self.with_qdrant()
+        log = self.run_quiet()
+        self.assertEqual([p["id"] for p in self.qdrant_providers()], [other["id"]])
+        self.assertNotIn("credentials", self.fake.coll("Providers")[other["id"]])
+        self.assertIn("with failures: Qdrant provider", log)
+
+    def test_qdrant_adds_missing_credential_on_rerun(self):
+        # A first run whose credential create failed left the provider without one.
+        self.fake.seed("Providers", {"name": "qdrant", "type": "qdrant", "categoryId": "vectorDatabase",
+                                     "accountId": self.QDRANT_URL})
+        self.with_qdrant()
+        self.run_quiet()
+        [q] = self.qdrant_providers()
+        self.assertEqual([d["value"] for d in q["credentials"][0]["dataEx"]], [self.QDRANT_KEY])
+
+    def test_unreadable_qdrant_key_fails_only_that_step(self):
+        self.with_qdrant(key=None)
+        log = self.run_quiet()
+        self.assertEqual(self.qdrant_providers(), [])
+        self.assertEqual([w["name"] for w in self.fake.items("Workspaces")], ["devops"])
+        self.assertIn("with failures: Qdrant provider", log)
+
+    def test_empty_qdrant_key_is_not_registered(self):
+        self.with_qdrant(key="")
+        log = self.run_quiet()
+        self.assertEqual(self.qdrant_providers(), [])
+        self.assertIn("Qdrant API key file is empty", log)
+
+    # -- Embedding model (Knowledge Base, AWS turnkey) ---------------------------------------------------------------
+
+    EMBED = {"modelId": "us.cohere.embed-v4:0", "dimension": 1536, "displayName": "Cohere Embed v4"}
+
+    def with_embedding(self):
+        self.with_qdrant()
+        self.env["EMBEDDING_MODEL_JSON"] = json.dumps(self.EMBED)
+
+    def test_workspace_defaults_to_devops(self):
+        del self.env["WORKSPACE_NAME"]
+        self.run_quiet()
+        self.assertEqual([w["name"] for w in self.fake.items("Workspaces")], ["devops"])
+
+    def test_registers_default_embedding_model(self):
+        self.with_embedding()
+        log = self.run_quiet()
+        [m] = self.fake.items("EmbeddingModels")
+        self.assertEqual((m["modelId"], m["provider"], m["dimension"], m["displayName"], m["enabled"], m["isDefault"]),
+                         ("us.cohere.embed-v4:0", "bedrock", 1536, "Cohere Embed v4", True, True))
+        self.assertIn("finished\n", log)
+
+    def test_embedding_rerun_changes_nothing(self):
+        self.with_embedding()
+        self.run_quiet()
+        before = copy.deepcopy(self.fake.data)
+        self.fake.calls.clear()
+        self.run_quiet()
+        self.assertEqual(self.fake.writes(), [])
+        self.assertEqual(self.fake.data, before)
+
+    def test_no_embedding_model_without_config(self):
+        self.with_qdrant()
+        log = self.run_quiet()
+        self.assertEqual(self.fake.items("EmbeddingModels"), [])
+        self.assertIn("Embedding model: none to register", log)
+
+    def test_keeps_admin_default_embedding_model(self):
+        admin = self.fake.seed("EmbeddingModels", {"modelId": "amazon.titan-embed-text-v2:0", "provider": "bedrock",
+                                                   "dimension": 1024, "enabled": True, "isDefault": True})
+        self.with_embedding()
+        self.run_quiet()
+        ours = next(m for m in self.fake.items("EmbeddingModels") if m["id"] != admin["id"])
+        self.assertFalse(ours["isDefault"])
+        self.assertTrue(self.fake.coll("EmbeddingModels")[admin["id"]]["isDefault"])
+
+    def test_keeps_existing_model_with_same_id(self):
+        self.fake.seed("EmbeddingModels", {"modelId": "us.cohere.embed-v4:0", "provider": "bedrock",
+                                           "dimension": 1536, "enabled": False, "isDefault": False})
+        self.with_embedding()
+        self.fake.calls.clear()
+        self.run_quiet()
+        self.assertFalse([c for c in self.fake.writes() if "EmbeddingModels" in c[1]])
+        self.assertEqual(len(self.fake.items("EmbeddingModels")), 1)
+
+    def test_embedding_waits_for_the_agent(self):
+        # The backend probes the model through the agent, which may still be starting.
+        self.with_embedding()
+        self.fake.embed_probe_fail = 3
+        log = self.run_quiet()
+        self.assertEqual(len(self.fake.items("EmbeddingModels")), 1)
+        self.assertIn("finished\n", log)
+
+    def test_embedding_probe_keeps_failing_says_what_to_fix(self):
+        self.with_embedding()
+        self.fake.embed_probe_fail = 1000
+        log = self.run_quiet()
+        self.assertEqual(self.fake.items("EmbeddingModels"), [])
+        self.assertIn("duploAgent.serviceAccount.irsaRoleArn", log)
+        self.assertIn("with failures: embedding model", log)
+        self.assertEqual([w["name"] for w in self.fake.items("Workspaces")], ["devops"])
+        posts = [c for c in self.fake.calls if c == ("POST", PREFIX + "EmbeddingModels")]
+        self.assertLessEqual(len(posts), setup.EMBED_ATTEMPTS)
 
 
 if __name__ == "__main__":

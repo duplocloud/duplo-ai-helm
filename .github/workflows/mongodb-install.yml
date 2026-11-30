@@ -339,6 +339,9 @@ jobs:
             enabled: false
           installer:
             enabled: false
+          # Qdrant is on by default; it would schedule a StatefulSet and a 25Gi PVC beside the migration hook.
+          qdrant:
+            enabled: false
           upgrader:
             bootstrap:
               enabled: false

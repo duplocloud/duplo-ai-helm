@@ -1189,7 +1189,17 @@ firstRunSetup:
   # with a provisioning token the chart generates on a fresh install (never on upgrade, never under helm template /
   # Argo CD: there, set secrets.authProvisioningToken to run it). Never changes records that already exist.
   enabled: true
-  workspaceName: default
+  # -- Name of the starter workspace setup creates.
+  workspaceName: devops
+  # -- The Knowledge Base's default embedding model, registered on Bedrock when the chart bundles Qdrant
+  # (qdrant.enabled). The agent runs embeddings with its own AWS identity: duploAgent.serviceAccount.irsaRoleArn needs
+  # bedrock:InvokeModel on the model. Setup leaves an existing model alone and never takes the default from one.
+  embedding:
+    enabled: true
+    # -- Bedrock model id. Empty: Cohere Embed v4 with the Bedrock region's profile, us. / eu., else global.
+    modelId: ''
+    dimension: 1536
+    displayName: Cohere Embed v4
   # -- The keyless LLM provider to seed. Set at most one of bedrock, azureFoundry, gcpVertex; none skips the LLM
   # provider, models and mapping (logged).
   llm:
@@ -1301,7 +1311,10 @@ installer:
   tolerations: []
   affinity: {}
 qdrant:
-  enabled: false
+  # -- Run the bundled Qdrant vector database for the Knowledge Base. On a fresh install, first-run setup registers it
+  # as the `qdrant` provider with its API key. Needs a PersistentVolume (persistence.size). Under Argo CD set
+  # auth.existingSecret, or every sync generates a new key.
+  enabled: true
   image:
     repository: qdrant/qdrant
     tag: v1.18.2
