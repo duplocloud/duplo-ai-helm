@@ -1041,7 +1041,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `duploAgent.dind.egress.apiMode` | `enforce` | `CCA_DIND_DOCKER_API_MODE`. `audit` forwards unlisted Docker API endpoints and fields with an `AUDIT` log line (isolation and escape checks still apply); use it for a first rollout. Anything but `audit`/`enforce` fails the render |
 | `duploAgent.dind.egress.toolsResources` | requests `10m`/`16Mi`, limits `100m`/`64Mi` | Resources for the `cca-dind-tools` init container, which copies `/opt/cca-dind` from the agent image for the dind sidecar; set for namespaces whose `ResourceQuota` counts requests |
 | `duploAgent.dind.image.repository` | `quay.io/duplocloud/docker` | DinD daemon image repository (multi-arch, built from `docker.io/library/docker`) |
-| `duploAgent.dind.image.tag` | `29.9.3-dind-p1` | DinD daemon image tag (29.9.3-dind-p1 or newer for CVE-2024-41110) |
+| `duploAgent.dind.image.tag` | `29.9.3-dind-p2` | DinD daemon image tag (29.9.3-dind-p1 or newer for CVE-2024-41110) |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
 | `bootstrap.networkEgress.enabled` | `false` | Initial value of the Global **Enforce network egress** toggle (see [Network egress allowlist](#network-egress-allowlist)). The backend writes it (`Bootstrap__NetworkEgress__Enabled`) into its settings at startup only when no value is stored; after that the toggle on Admin → Agent Policies → Network Egress decides, both ways, on the next message — no redeploy — and this value is ignored. Must be an unquoted `true`/`false`: anything else fails the render, since the backend would refuse to start on it |
