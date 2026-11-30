@@ -3174,6 +3174,8 @@ else
 fi
 render qdrant-default templates/qdrant/statefulset.yaml
 assert_has "Qdrant runs by default" qdrant-default 'name: test-helpdesk-qdrant'
+assert_has "Qdrant pulls the pinned Quay digest" qdrant-default \
+  'image: "quay.io/duplocloud/dhi-qdrant@sha256:6bc2ad33d34ffb4f726ced46b4646333ca4974e7901b2fa634705e2f951c155c"'
 
 render frs-qdrant-existing "$FRS_JOB" "${FRS_ARGS[@]}" \
   --set qdrant.auth.existingSecret=my-qdrant --set qdrant.auth.existingSecretKey=key

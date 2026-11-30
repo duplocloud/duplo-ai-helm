@@ -43,7 +43,7 @@ spec:
         - name: qdrant
           securityContext:
             {{- toYaml .Values.qdrant.securityContext | nindent 12 }}
-          image: "{{ .Values.qdrant.image.repository }}:{{ .Values.qdrant.image.tag }}"
+          image: {{ include "duplo-ai-helpdesk.imageRef" .Values.qdrant.image | quote }}
           imagePullPolicy: {{ .Values.qdrant.image.pullPolicy }}
           ports:
             - name: http
