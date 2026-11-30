@@ -1281,8 +1281,9 @@ installer:
 qdrant:
   enabled: true
   image:
-    repository: qdrant/qdrant
-    tag: v1.18.2
+    repository: quay.io/duplocloud/dhi-qdrant
+    tag: 1.20.2-debian13-6bc2ad33d34f
+    digest: sha256:6bc2ad33d34ffb4f726ced46b4646333ca4974e7901b2fa634705e2f951c155c
     pullPolicy: IfNotPresent
   replicaCount: 1
   auth:
