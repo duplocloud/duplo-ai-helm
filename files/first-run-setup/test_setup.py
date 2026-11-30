@@ -756,6 +756,29 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(len(self.fake.items("Workspaces")), 1)
         self.assertIn("Ask AWS (Support or Sales) to enable Claude in Amazon Bedrock", out)
 
+    def test_bedrock_check_use_case_not_submitted_keeps_models_and_says_so(self):
+        msg = ("Model use case details have not been submitted for this account. Fill out the Anthropic use case "
+               "details form before using the model. If you have already filled out the form, try again in 15 minutes.")
+        self.refuse = {m["modelId"]: ("AccessDeniedException", msg) for m in MODELS}
+        out = self.run_logged()
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+        self.assertIn("use case details", out)
+        self.assertNotIn("Ask AWS (Support or Sales)", out)
+
+    def test_bedrock_check_network_error_stops_checking(self):
+        self.refuse = {MODELS[0]["modelId"]: TimeoutError("connect timed out")}
+        out = self.run_logged()
+        self.assertEqual(self.converse_calls, [MODELS[0]["modelId"]])
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+        self.assertIn("unchecked", out)
+
+    def test_bedrock_check_respects_run_budget(self):
+        self.env["RUN_BUDGET_SECONDS"] = "40"
+        out = self.run_logged()
+        self.assertEqual(self.converse_calls, [])
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+        self.assertIn("run budget", out)
+
     def test_bedrock_check_without_boto3_registers_unchecked(self):
         self.converse_factory = lambda env: None
         out = self.run_logged()

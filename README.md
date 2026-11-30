@@ -222,7 +222,9 @@ away. A `post-install` hook Job (`<release>-first-run-setup`) calls the backend'
 - the models in `firstRunSetup.llm.models` (Sonnet 5.5, Sonnet 5, Opus 5.5, Sonnet 4.6, Haiku 4.5 by default), given
   the region's cross-region inference-profile prefix (`us.`, `eu.`, `apac.`, else `global.`). On Bedrock, setup first
   sends each model a one-token request as the LLM role and registers only those that answer, so a model AWS refuses
-  in the account (for example "not available for this account") is left out and logged;
+  in the account (for example "not available for this account") is left out and logged. A model AWS refuses only
+  because the account's Anthropic use case details are missing (or were submitted in the last 15 minutes) is kept. The
+  setup Job runs as the backend's service account, the identity the LLM role trusts;
 - the System model mapping, with the first registered model as the default (with the default list, Sonnet 4.6 when
   AWS refuses the 5.x models);
 - a starter `devops` skill and persona;

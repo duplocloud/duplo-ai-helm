@@ -42,9 +42,10 @@ spec:
         {{- end }}
     spec:
       restartPolicy: Never
-      {{- if or (eq $provider "azurefoundry") (eq $provider "gcpvertex") }}
-      {{- /* Azure and GCP: the Job needs a cloud token (Foundry deployments, Vertex preflight), so it runs as the
-             backend's service account, which workload identity maps to the backend's cloud identity. */}}
+      {{- if or (eq $provider "azurefoundry") (eq $provider "gcpvertex") (eq $provider "bedrock") }}
+      {{- /* The Job needs a cloud identity (Bedrock model check, Foundry deployments, Vertex preflight), so it runs as
+             the backend's service account, which IRSA or workload identity maps to the backend's cloud identity. On
+             AWS that is the only identity the LLM role trusts. */}}
       serviceAccountName: {{ include "duplo-ai-helpdesk.serviceAccountName" . }}
       automountServiceAccountToken: true
       {{- else }}

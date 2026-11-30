@@ -3214,7 +3214,8 @@ assert_has "gcp Job runs as the backend service account" frs-gcp "serviceAccount
 assert_lacks "gcp Job pod has no azure workload identity label" frs-gcp 'azure.workload.identity'
 assert_has "bedrock Job env LLM_PROVIDER" frs-bedrock '- name: LLM_PROVIDER
               value: "bedrock"'
-assert_lacks "bedrock Job keeps no service account" frs-bedrock 'serviceAccountName:'
+assert_has "bedrock Job runs as the backend service account (IRSA may assume the LLM role for the model check)" frs-bedrock "serviceAccountName: test-helpdesk"
+assert_has "bedrock Job mounts the service account token (IRSA)" frs-bedrock "automountServiceAccountToken: true"
 render_fails "two providers fail the render" "set only one of bedrock, azureFoundry, gcpVertex" "$FRS_JOB" \
   "${FRS_ARGS[@]}" --set firstRunSetup.llm.gcpVertex.projectId=proj-1
 render backend-podlabels templates/backend/deployment.yaml --set 'backend.podLabels.azure\.workload\.identity/use=true'

@@ -425,8 +425,13 @@ BEDROCK_NOT_AVAILABLE = (
     "AWS refuses every Claude model in firstRunSetup.llm.models in this account ({detail}). Ask AWS (Support or "
     "Sales) to enable Claude in Amazon Bedrock for this account, then re-run first-run setup; the LLM provider was "
     "not created.")
+BEDROCK_USE_CASE_PENDING = (
+    "  {model}: AWS has no Anthropic use case details for this account yet, or received them in the last 15 minutes "
+    "({message}). Registering it unchecked; submit the details in the Amazon Bedrock console if Claude keeps refusing.")
 # Bedrock error codes that mean "this model will not answer in this account": refused, Legacy, or an unknown id.
 BEDROCK_REFUSALS = ("AccessDeniedException", "ResourceNotFoundException", "ValidationException")
+# Seconds of run budget one check call may need (connect and read timeouts, one retry).
+BEDROCK_CHECK_SECONDS = 45
 
 
 def make_bedrock_converse(env):
@@ -437,7 +442,7 @@ def make_bedrock_converse(env):
         from botocore.config import Config
     except ImportError:
         return None
-    config = Config(connect_timeout=10, read_timeout=20, retries={"max_attempts": 2})
+    config = Config(connect_timeout=5, read_timeout=15, retries={"mode": "standard", "total_max_attempts": 2})
     region = env["BEDROCK_REGION"]
     creds = boto3.client("sts", region_name=region, config=config).assume_role(
         RoleArn=env["BEDROCK_ROLE_ARN"], RoleSessionName="first-run-setup")["Credentials"]
@@ -451,28 +456,41 @@ def make_bedrock_converse(env):
     return converse
 
 
-def check_bedrock_models(models, converse):
+def check_bedrock_models(models, converse, remaining=lambda: float("inf")):
     """The models that answer (order kept), and the refusals as (modelId, code, message). A refusal drops the model;
-    any other error keeps it unchecked, so a passing error never drops a model for good."""
+    any other error keeps it unchecked, so a passing error never drops a model for good. A missing (or just
+    submitted) use case form keeps the model too: AWS answers once the form is in. A network error, or too little run
+    budget left, stops the checks and keeps the rest unchecked."""
     kept, refused = [], []
-    for m in models:
+    for i, m in enumerate(models):
+        if remaining() < BEDROCK_CHECK_SECONDS:
+            log("  run budget nearly spent; registering %s unchecked" % ", ".join(x["modelId"] for x in models[i:]))
+            return kept + list(models[i:]), refused
         try:
             converse(m["modelId"])
         except Exception as e:  # noqa: BLE001 - botocore's ClientError, or anything else (network, timeout)
             err = (getattr(e, "response", None) or {}).get("Error") or {}
             code = err.get("Code") or type(e).__name__
-            if code in BEDROCK_REFUSALS:
-                refused.append((m["modelId"], code, err.get("Message") or str(e)))
-                log("  %s refused: %s: %s" % (m["modelId"], code, err.get("Message") or e))
+            message = err.get("Message") or str(e)
+            if code == "AccessDeniedException" and "use case" in message.lower():
+                log(BEDROCK_USE_CASE_PENDING.format(model=m["modelId"], message=message))
+            elif code in BEDROCK_REFUSALS:
+                refused.append((m["modelId"], code, message))
+                log("  %s refused: %s: %s" % (m["modelId"], code, message))
                 continue
-            log("  %s unchecked (%s: %s); registering it anyway" % (m["modelId"], code, err.get("Message") or e))
+            elif not err:
+                log("  %s unchecked (%s: %s); Bedrock unreachable, registering %s unchecked" % (
+                    m["modelId"], code, message, ", ".join(x["modelId"] for x in models[i:])))
+                return kept + list(models[i:]), refused
+            else:
+                log("  %s unchecked (%s: %s); registering it anyway" % (m["modelId"], code, message))
         else:
             log("  %s answers" % m["modelId"])
         kept.append(m)
     return kept, refused
 
 
-def bedrock_models(env, models, converse_factory):
+def bedrock_models(env, models, converse_factory, remaining=lambda: float("inf")):
     """The Bedrock models to register, or None (logged) when AWS refuses all of them."""
     try:
         converse = converse_factory(env)
@@ -482,7 +500,7 @@ def bedrock_models(env, models, converse_factory):
     if converse is None:
         log("  Bedrock check skipped (boto3 missing); registering firstRunSetup.llm.models unchecked")
         return models
-    kept, refused = check_bedrock_models(models, converse)
+    kept, refused = check_bedrock_models(models, converse, remaining)
     if not kept:
         log(BEDROCK_NOT_AVAILABLE.format(detail="; ".join("%s: %s" % (mid, code) for mid, code, _ in refused)))
         return None
@@ -513,7 +531,7 @@ def llm_models(env, api, step, provider_type, models, bedrock_converse=make_bedr
             return matched
     if provider_type == "bedrock" and models:
         log("Bedrock check:")
-        return bedrock_models(env, models, bedrock_converse)
+        return bedrock_models(env, models, bedrock_converse, api.remaining)
     if provider_type == "gcpvertex" and models:
         model_id = (env.get("GCP_PREFLIGHT_MODEL") or "").strip() or models[0]["modelId"]
         result = step("Vertex check", vertex_preflight, env, model_id, api)
