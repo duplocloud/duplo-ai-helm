@@ -3258,6 +3258,7 @@ assert_has "gcp Job env GCP_REGION defaults to global" frs-gcp '- name: GCP_REGI
 assert_has "gcp Job env GCP_SERVICE_ACCOUNT" frs-gcp '- name: GCP_SERVICE_ACCOUNT
               value: "llm@proj-1.iam.gserviceaccount.com"'
 assert_has "gcp default models are the Vertex ids" frs-gcp 'claude-haiku-4-5@20251001'
+assert_has "gcp default models: Sonnet 5.5, Opus 5.5, Sonnet 5, Sonnet 4.6, Opus 4.8, Haiku 4.5 (newest first)" frs-gcp '[{\"displayName\":\"Claude Sonnet 5.5\",\"modelId\":\"claude-sonnet-5-5\"},{\"displayName\":\"Claude Opus 5.5\",\"modelId\":\"claude-opus-5-5\"},{\"displayName\":\"Claude Sonnet 5\",\"modelId\":\"claude-sonnet-5\"},{\"displayName\":\"Claude Sonnet 4.6\",\"modelId\":\"claude-sonnet-4-6\"},{\"displayName\":\"Claude Opus 4.8\",\"modelId\":\"claude-opus-4-8\"},{\"displayName\":\"Claude Haiku 4.5\",\"modelId\":\"claude-haiku-4-5@20251001\"}]'
 assert_lacks "gcp default models carry no Bedrock ids" frs-gcp 'anthropic\.claude'
 assert_has "gcp Job runs as the backend service account" frs-gcp "serviceAccountName: test-helpdesk"
 assert_lacks "gcp Job pod has no azure workload identity label" frs-gcp 'azure.workload.identity'
