@@ -1,13 +1,15 @@
 """First-run setup for a fresh DuploCloud AI install (DUPLOAI-5822).
 
-Runs once, as the chart's post-install hook Job, on the bundled agent image (Python stdlib only). Using the
+Runs once, as the chart's post-install hook Job, on the bundled agent image (Python stdlib, plus boto3 for the
+Bedrock model check when the image has it). Using the
 backend's provisioning token (a 24 h Administrator API token) it seeds what a first ticket needs, the same way the
 DevKit's run.sh does:
 
   agent -> keyless LLM provider + credential + LLM scope -> models -> System model mapping
         -> devops skill + persona -> workspace
 
-The LLM provider is the cloud's own: Bedrock (an IAM role the backend assumes), Azure Foundry (the backend's managed
+The LLM provider is the cloud's own: Bedrock (an IAM role the backend assumes; setup first checks which Claude
+models answer and registers only those), Azure Foundry (the backend's managed
 identity; setup first creates the Claude deployments, best-effort) or Vertex AI (a service account the backend
 impersonates; setup first checks Claude answers). When the cloud refuses Claude, the LLM steps are skipped with a
 message saying why and what to do.
@@ -419,7 +421,75 @@ def vertex_preflight(env, model_id, api):
     raise RuntimeError("Vertex check failed (HTTP %s): %s: %s" % ((status, code, message)))
 
 
-def llm_models(env, api, step, provider_type, models):
+BEDROCK_NOT_AVAILABLE = (
+    "AWS refuses every Claude model in firstRunSetup.llm.models in this account ({detail}). Ask AWS (Support or "
+    "Sales) to enable Claude in Amazon Bedrock for this account, then re-run first-run setup; the LLM provider was "
+    "not created.")
+# Bedrock error codes that mean "this model will not answer in this account": refused, Legacy, or an unknown id.
+BEDROCK_REFUSALS = ("AccessDeniedException", "ResourceNotFoundException", "ValidationException")
+
+
+def make_bedrock_converse(env):
+    """A function that sends one model a 1-token Converse call as the portal's Bedrock role (raises on refusal).
+    None when the image has no boto3; raises when the role cannot be assumed."""
+    try:
+        import boto3
+        from botocore.config import Config
+    except ImportError:
+        return None
+    config = Config(connect_timeout=10, read_timeout=20, retries={"max_attempts": 2})
+    region = env["BEDROCK_REGION"]
+    creds = boto3.client("sts", region_name=region, config=config).assume_role(
+        RoleArn=env["BEDROCK_ROLE_ARN"], RoleSessionName="first-run-setup")["Credentials"]
+    client = boto3.client(
+        "bedrock-runtime", region_name=region, config=config, aws_access_key_id=creds["AccessKeyId"],
+        aws_secret_access_key=creds["SecretAccessKey"], aws_session_token=creds["SessionToken"])
+
+    def converse(model_id):
+        client.converse(modelId=model_id, messages=[{"role": "user", "content": [{"text": "ping"}]}],
+                        inferenceConfig={"maxTokens": 1})
+    return converse
+
+
+def check_bedrock_models(models, converse):
+    """The models that answer (order kept), and the refusals as (modelId, code, message). A refusal drops the model;
+    any other error keeps it unchecked, so a passing error never drops a model for good."""
+    kept, refused = [], []
+    for m in models:
+        try:
+            converse(m["modelId"])
+        except Exception as e:  # noqa: BLE001 - botocore's ClientError, or anything else (network, timeout)
+            err = (getattr(e, "response", None) or {}).get("Error") or {}
+            code = err.get("Code") or type(e).__name__
+            if code in BEDROCK_REFUSALS:
+                refused.append((m["modelId"], code, err.get("Message") or str(e)))
+                log("  %s refused: %s: %s" % (m["modelId"], code, err.get("Message") or e))
+                continue
+            log("  %s unchecked (%s: %s); registering it anyway" % (m["modelId"], code, err.get("Message") or e))
+        else:
+            log("  %s answers" % m["modelId"])
+        kept.append(m)
+    return kept, refused
+
+
+def bedrock_models(env, models, converse_factory):
+    """The Bedrock models to register, or None (logged) when AWS refuses all of them."""
+    try:
+        converse = converse_factory(env)
+    except Exception as e:  # noqa: BLE001 - cannot assume the role etc.: register unchecked
+        log("  Bedrock check skipped (%s); registering firstRunSetup.llm.models unchecked" % e)
+        return models
+    if converse is None:
+        log("  Bedrock check skipped (boto3 missing); registering firstRunSetup.llm.models unchecked")
+        return models
+    kept, refused = check_bedrock_models(models, converse)
+    if not kept:
+        log(BEDROCK_NOT_AVAILABLE.format(detail="; ".join("%s: %s" % (mid, code) for mid, code, _ in refused)))
+        return None
+    return kept
+
+
+def llm_models(env, api, step, provider_type, models, bedrock_converse=make_bedrock_converse):
     """The models to register after the cloud's own pre-steps, or None to skip the LLM steps (logged)."""
     if provider_type == "azurefoundry":
         deploy = json.loads(env.get("AZURE_FOUNDRY_DEPLOY") or "[]")
@@ -441,6 +511,9 @@ def llm_models(env, api, step, provider_type, models):
                     "deployment: %s)" % ", ".join(names))
                 return None
             return matched
+    if provider_type == "bedrock" and models:
+        log("Bedrock check:")
+        return bedrock_models(env, models, bedrock_converse)
     if provider_type == "gcpvertex" and models:
         model_id = (env.get("GCP_PREFLIGHT_MODEL") or "").strip() or models[0]["modelId"]
         result = step("Vertex check", vertex_preflight, env, model_id, api)
@@ -563,7 +636,7 @@ def wait_healthy(api, sleep, timeout=300):
             sleep(5)
 
 
-def run(env, sleep, clock):
+def run(env, sleep, clock, bedrock_converse=make_bedrock_converse):
     with open(env["HD_TOKEN_FILE"]) as f:
         token = f.read().strip()
     # One budget for the whole run, under the Job's activeDeadlineSeconds: a Job killed at its deadline fails the
@@ -600,7 +673,8 @@ def run(env, sleep, clock):
             "skipping provider, models, mapping")
     elif agent_id:
         provider_type, provider_fields, cred_data = llm
-        models = llm_models(env, api, step, provider_type, json.loads(env.get("MODELS_JSON") or "[]"))
+        models = llm_models(env, api, step, provider_type, json.loads(env.get("MODELS_JSON") or "[]"),
+                            bedrock_converse)
         if models == []:
             log("LLM: skipping provider, models, mapping (no models: set firstRunSetup.llm.models)")
         elif models is not None:
@@ -615,10 +689,10 @@ def run(env, sleep, clock):
     log("First-run setup finished%s" % (" with failures: " + ", ".join(failures) if failures else ""))
 
 
-def main(env=None, sleep=time.sleep, clock=time.monotonic):
+def main(env=None, sleep=time.sleep, clock=time.monotonic, bedrock_converse=make_bedrock_converse):
     env = os.environ if env is None else env
     try:
-        run(env, sleep, clock)
+        run(env, sleep, clock, bedrock_converse)
     except Exception as e:  # noqa: BLE001 - never fail the Helm release
         log("First-run setup stopped: %s" % e)
     return 0

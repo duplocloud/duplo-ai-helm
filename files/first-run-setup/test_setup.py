@@ -26,6 +26,23 @@ MODELS = [
 ]
 
 
+FIVE = [
+    {"modelId": "us.anthropic.claude-sonnet-5-5", "displayName": "Claude Sonnet 5.5"},
+    {"modelId": "us.anthropic.claude-sonnet-5", "displayName": "Claude Sonnet 5"},
+    {"modelId": "us.anthropic.claude-opus-5-5", "displayName": "Claude Opus 5.5"},
+    {"modelId": "us.anthropic.claude-sonnet-4-6", "displayName": "Claude Sonnet 4.6"},
+    {"modelId": "us.anthropic.claude-haiku-4-5-20251001-v1:0", "displayName": "Claude Haiku 4.5"},
+]
+
+
+class FakeClientError(Exception):
+    """Shaped like botocore's ClientError: .response["Error"] has Code and Message."""
+
+    def __init__(self, code, message):
+        super().__init__("%s: %s" % (code, message))
+        self.response = {"Error": {"Code": code, "Message": message}}
+
+
 class FakeBackend:
     """Collections keyed by lowercase name, names lowercased on create, like the real backend."""
 
@@ -247,6 +264,18 @@ class SetupTest(unittest.TestCase):
             "MODELS_JSON": json.dumps(MODELS),
             "SKILL_MD_FILE": skill,
         }
+        # Bedrock check: model id -> (code, message) or an Exception instance to raise for it.
+        self.refuse = {}
+        self.converse_calls = []
+        self.converse_factory = lambda env: self.fake_converse
+
+    def fake_converse(self, model_id):
+        self.converse_calls.append(model_id)
+        r = self.refuse.get(model_id)
+        if isinstance(r, Exception):
+            raise r
+        if r:
+            raise FakeClientError(*r)
 
     def tearDown(self):
         self.server.shutdown()
@@ -254,7 +283,7 @@ class SetupTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_main(self):
-        return setup.main(env=self.env, sleep=lambda s: None)
+        return setup.main(env=self.env, sleep=lambda s: None, bedrock_converse=self.converse_factory)
 
     def test_fresh_install_seeds_everything(self):
         self.assertEqual(self.run_main(), 0)
@@ -383,7 +412,8 @@ class SetupTest(unittest.TestCase):
         def fake_sleep(seconds):
             clock["now"] += seconds
 
-        self.assertEqual(setup.main(env=self.env, sleep=fake_sleep, clock=lambda: clock["now"]), 0)
+        self.assertEqual(setup.main(env=self.env, sleep=fake_sleep, clock=lambda: clock["now"],
+                                    bedrock_converse=self.converse_factory), 0)
         self.assertLessEqual(clock["now"], 20)
 
     def use_azure(self):
@@ -549,7 +579,8 @@ class SetupTest(unittest.TestCase):
 
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(setup.main(env=self.env, sleep=fake_sleep, clock=lambda: clock["now"]), 0)
+            self.assertEqual(setup.main(env=self.env, sleep=fake_sleep, clock=lambda: clock["now"],
+                                    bedrock_converse=self.converse_factory), 0)
         return out.getvalue(), clock["now"]
 
     def test_vertex_waits_for_token_creator_grant(self):
@@ -669,6 +700,76 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(len(self.fake.items("Workspaces")), 1)
         for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
             self.assertEqual(self.fake.items(coll), [], coll)
+
+    def system_mapping(self):
+        mappings = self.fake.items("ModelMappings")
+        self.assertEqual(len(mappings), 1)
+        by_id = {m["id"]: m["modelId"] for m in self.fake.items("Models")}
+        return [by_id[p["modelId"]] for p in mappings[0]["models"]], by_id[mappings[0]["defaultModelId"]]
+
+    def test_bedrock_check_all_answer_keeps_order(self):
+        self.run_logged()
+        self.assertEqual(self.converse_calls, [m["modelId"] for m in MODELS])
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+
+    def test_bedrock_check_refused_default_falls_to_next(self):
+        self.refuse = {MODELS[0]["modelId"]: (
+            "AccessDeniedException", "anthropic.claude-sonnet-5-5 is not available for this account.")}
+        out = self.run_logged()
+        self.assertNotIn(MODELS[0]["modelId"], [m["modelId"] for m in self.fake.items("Models")])
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS[1:]], MODELS[1]["modelId"]))
+        self.assertIn(MODELS[0]["modelId"], out)
+        self.assertIn("is not available for this account", out)
+
+    def test_bedrock_check_all_5x_refused_falls_back_to_sonnet_4_6(self):
+        self.env["MODELS_JSON"] = json.dumps(FIVE)
+        self.refuse = {m["modelId"]: ("AccessDeniedException", "not available for this account")
+                       for m in FIVE[:3]}
+        self.run_logged()
+        self.assertEqual(self.system_mapping(),
+                         ([m["modelId"] for m in FIVE[3:]], "us.anthropic.claude-sonnet-4-6"))
+
+    def test_bedrock_check_user_list_checked_in_its_own_order(self):
+        self.env["MODELS_JSON"] = json.dumps([FIVE[4], FIVE[3]])
+        self.run_logged()
+        self.assertEqual(self.converse_calls, [FIVE[4]["modelId"], FIVE[3]["modelId"]])
+        self.assertEqual(self.system_mapping()[1], FIVE[4]["modelId"])
+
+    def test_bedrock_check_legacy_and_unknown_dropped(self):
+        self.refuse = {MODELS[0]["modelId"]: ("ResourceNotFoundException", "This model version is Legacy."),
+                       MODELS[1]["modelId"]: ("ValidationException", "The provided model identifier is invalid.")}
+        self.run_logged()
+        self.assertEqual(self.system_mapping(), ([MODELS[2]["modelId"]], MODELS[2]["modelId"]))
+
+    def test_bedrock_check_transient_error_keeps_model(self):
+        self.refuse = {MODELS[0]["modelId"]: ("ThrottlingException", "Too many requests"),
+                       MODELS[1]["modelId"]: TimeoutError("read timed out")}
+        out = self.run_logged()
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+        self.assertIn("unchecked", out)
+
+    def test_bedrock_check_none_answer_skips_llm(self):
+        self.refuse = {m["modelId"]: ("AccessDeniedException", "not available for this account") for m in MODELS}
+        out = self.run_logged()
+        for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
+            self.assertEqual(self.fake.items(coll), [], coll)
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+        self.assertIn("Ask AWS (Support or Sales) to enable Claude in Amazon Bedrock", out)
+
+    def test_bedrock_check_without_boto3_registers_unchecked(self):
+        self.converse_factory = lambda env: None
+        out = self.run_logged()
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+        self.assertIn("boto3 missing", out)
+
+    def test_bedrock_check_cannot_assume_role_registers_unchecked(self):
+        def factory(env):
+            raise RuntimeError("AccessDenied: sts:AssumeRole")
+        self.converse_factory = factory
+        out = self.run_logged()
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+        self.assertIn("sts:AssumeRole", out)
+        self.assertIn("First-run setup finished\n", out)
 
 
 if __name__ == "__main__":
