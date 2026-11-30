@@ -1222,7 +1222,8 @@ firstRunSetup:
       # -- Service account with Vertex access that the backend's service account impersonates.
       serviceAccount: ''
     # -- Models to register, first is the default: [{id, displayName}]. Empty uses the provider's defaults (Bedrock:
-    # Sonnet 5.5, Opus 5.5, Haiku 4.5, region-prefixed us. / eu. / apac., else global.; Vertex: claude-sonnet-4-6,
+    # Sonnet 5.5, Sonnet 5, Opus 5.5, Sonnet 4.6, Haiku 4.5, region-prefixed us. / eu. / apac., else global., and
+    # only those that answer in the account are registered; Vertex: claude-sonnet-4-6,
     # claude-opus-4-8, claude-haiku-4-5@20251001; Azure Foundry: the deployment names).
     models: []
   # -- Job deadline; the script stops 120 s before it. 270 keeps the hook under Helm's default 5m --timeout. Raise it

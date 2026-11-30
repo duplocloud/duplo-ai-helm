@@ -3149,6 +3149,7 @@ fi
 
 render frs-us "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=us-west-2
 assert_has "us-* regions use the us. prefix" frs-us 'us.anthropic.claude-sonnet-5-5'
+assert_has "bedrock default models: Sonnet 5.5, Sonnet 5, Opus 5.5, Sonnet 4.6, Haiku 4.5" frs-us '[{\"displayName\":\"Claude Sonnet 5.5\",\"modelId\":\"us.anthropic.claude-sonnet-5-5\"},{\"displayName\":\"Claude Sonnet 5\",\"modelId\":\"us.anthropic.claude-sonnet-5\"},{\"displayName\":\"Claude Opus 5.5\",\"modelId\":\"us.anthropic.claude-opus-5-5\"},{\"displayName\":\"Claude Sonnet 4.6\",\"modelId\":\"us.anthropic.claude-sonnet-4-6\"},{\"displayName\":\"Claude Haiku 4.5\",\"modelId\":\"us.anthropic.claude-haiku-4-5-20251001-v1:0\"}]'
 render frs-ap "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=ap-southeast-2
 assert_has "ap-* regions use the apac. prefix" frs-ap 'apac.anthropic.claude-sonnet-5-5'
 render frs-other "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=ca-central-1

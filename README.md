@@ -219,9 +219,12 @@ away. A `post-install` hook Job (`<release>-first-run-setup`) calls the backend'
 - the bundled agent (at the backend's `AgentBaseUrl`);
 - a Bedrock **LLM provider** named `bedrock`, with an IAM-role credential and an LLM scope. The backend assumes the
   role each ticket turn and hands the agent short-lived credentials;
-- the models in `firstRunSetup.llm.models` (Sonnet 5.5, Opus 5.5, Haiku 4.5 by default), given the region's
-  cross-region inference-profile prefix (`us.`, `eu.`, `apac.`, else `global.`);
-- the System model mapping, with the first model as the default;
+- the models in `firstRunSetup.llm.models` (Sonnet 5.5, Sonnet 5, Opus 5.5, Sonnet 4.6, Haiku 4.5 by default), given
+  the region's cross-region inference-profile prefix (`us.`, `eu.`, `apac.`, else `global.`). On Bedrock, setup first
+  sends each model a one-token request as the LLM role and registers only those that answer, so a model AWS refuses
+  in the account (for example "not available for this account") is left out and logged;
+- the System model mapping, with the first registered model as the default (with the default list, Sonnet 4.6 when
+  AWS refuses the 5.x models);
 - a starter `devops` skill and persona;
 - a workspace named `firstRunSetup.workspaceName` (`default`) with that persona. It has no cloud scope: add scopes
   under AI Admin when the agent should reach your cloud accounts.
@@ -238,7 +241,7 @@ setup skips the LLM provider, models and mapping, and logs it. Each provider sig
 | `firstRunSetup.llm.azureFoundry.accountId` / `.deployments` | `''` / `[]` | Azure: the Foundry account's ARM id and the Claude deployments (`{name, model, version, capacity}`) setup creates there first, best-effort. If the subscription can't deploy Anthropic models the Job says so and skips the LLM; the install still succeeds. |
 | `firstRunSetup.llm.azureFoundry.organization.name` / `.industry` / `.country` | `''` | Azure: the organization that will use Claude. Azure requires it on every Anthropic deployment and asks for the real organization's values (country is a two-letter code such as `US`). Without it the Job says what to set. |
 | `firstRunSetup.llm.gcpVertex.projectId` / `.region` / `.serviceAccount` | `''` / `global` / `''` | GCP: the Vertex project and region, and the service account the backend impersonates. Setup first sends Vertex one tiny request and skips the LLM, with instructions, if Claude isn't enabled in Model Garden. |
-| `firstRunSetup.llm.models` | `[]` | Models to register (`{id, displayName}`), default first. Empty: Bedrock Sonnet 5.5 / Opus 5.5 / Haiku 4.5; Vertex `claude-sonnet-4-6` / `claude-opus-4-8` / `claude-haiku-4-5@20251001`; Azure the deployment names. |
+| `firstRunSetup.llm.models` | `[]` | Models to register (`{id, displayName}`), default first. Empty: Bedrock Sonnet 5.5 / Sonnet 5 / Opus 5.5 / Sonnet 4.6 / Haiku 4.5 (only those that answer are registered); Vertex `claude-sonnet-4-6` / `claude-opus-4-8` / `claude-haiku-4-5@20251001`; Azure the deployment names. |
 | `firstRunSetup.workspaceName` | `default` | Name of the starter workspace. |
 | `firstRunSetup.activeDeadlineSeconds` | `270` | Job deadline; the script stops 120 s before it. Keep it under Helm's `--timeout` (default 5m). |
 | `firstRunSetup.ttlSecondsAfterFinished` | `86400` | How long the finished Job (and its log) is kept. |
