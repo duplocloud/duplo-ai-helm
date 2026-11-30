@@ -1677,6 +1677,28 @@ assert_has "ClickHouse adds its low-memory file beside the image config" audit-d
   'mountPath: /etc/clickhouse-server/config.d/low-memory.xml'
 assert_has "the ClickHouse Service publishes 8123 and 9000" audit-default \
   $'    - name: http\n      port: 8123\n      targetPort: http\n    - name: tcp\n      port: 9000\n      targetPort: tcp'
+assert_has "the StatefulSet governs the headless ClickHouse Service" audit-default \
+  'serviceName: test-clickhouse-headless'
+assert_has "ClickHouse sets a RuntimeDefault seccomp profile" audit-default \
+  $'        fsGroup: 1001\n        seccompProfile:\n          type: RuntimeDefault\n      containers:\n        - name: clickhouse'
+assert_has "the ClickHouse container drops all capabilities" audit-default \
+  $'            allowPrivilegeEscalation: false\n            capabilities:\n              drop:\n                - ALL'
+render ch-svc templates/clickhouse/service.yaml
+assert_has "the client ClickHouse Service stays ClusterIP" ch-svc \
+  $'spec:\n  type: ClusterIP\n  selector:'
+assert_has "the governing ClickHouse Service is headless" ch-svc \
+  $'  name: test-clickhouse-headless\n'
+long_ch_release=$(printf 'r%.0s' {1..51})
+if helm template "$long_ch_release" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only templates/clickhouse/service.yaml \
+  >"$RENDER_DIR/ch-long.yaml" 2>"$RENDER_DIR/ch-long.err"; then
+  fail "a 51-character release is rejected when the headless name would match the client" "the render succeeded"
+else
+  if grep -q 'Use a shorter release name' "$RENDER_DIR/ch-long.err"; then
+    pass "a 51-character release is rejected when the headless name would match the client"
+  else
+    fail "a 51-character release is rejected when the headless name would match the client" "$(cat "$RENDER_DIR/ch-long.err")"
+  fi
+fi
 assert_has "ClickHouse authenticates as the audit user" audit-default \
   'value: "audit"'
 assert_has "default installs enable Audit Logs" audit-default 'Audit__ClickHouse__Enabled: "true"'

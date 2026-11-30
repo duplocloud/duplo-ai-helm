@@ -429,10 +429,21 @@ field instead of failing loudly.
 {{- end -}}
 
 {{/*
-Name of the chart-owned ClickHouse Service. The backend connection string and Langfuse both use <release>-clickhouse.
+Name of the chart-owned ClickHouse Service. The backend connection string and Langfuse both use [release]-clickhouse.
 */}}
 {{- define "duplo-ai-helpdesk.clickHouseFullname" -}}
 {{- printf "%s-clickhouse" .Release.Name -}}
+{{- end -}}
+
+{{/*
+Governing Service for the StatefulSet. The Bitnami chart published this name, with the same 63-character truncation, so
+an upgrade updates that Service instead of creating a second one.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseHeadless" -}}
+{{- $base := printf "%s-clickhouse" .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- $name := printf "%s-headless" $base | trunc 63 | trimSuffix "-" -}}
+{{- if eq $name $base }}{{ fail "ClickHouse Service names collide. Use a shorter release name." }}{{ end -}}
+{{- $name -}}
 {{- end -}}
 
 {{/*

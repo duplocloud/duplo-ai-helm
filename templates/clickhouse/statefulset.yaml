@@ -11,7 +11,7 @@ metadata:
     {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
     app.kubernetes.io/component: clickhouse
 spec:
-  serviceName: {{ .Release.Name }}-clickhouse
+  serviceName: {{ include "duplo-ai-helpdesk.clickHouseHeadless" . }}
   replicas: 1
   selector:
     matchLabels:
@@ -37,9 +37,15 @@ spec:
       {{- end }}
       securityContext:
         fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: clickhouse
           securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
             runAsUser: 1001
             runAsGroup: 1001
             runAsNonRoot: true

@@ -147,6 +147,10 @@ external Audit Logs ClickHouse is configured. Langfuse requires the bundled inst
 - **Upgrades.** A stored `clickhouse.enabled: false` takes precedence over the new default.
   Helm's `--reuse-values` can also carry forward the old default. To enable ClickHouse on an
   existing release, set `clickhouse.enabled: true` in the effective upgrade values and check placement.
+- **Bitnami volume.** An upgrade from the Bitnami subchart leaves `data-[RELEASE_NAME]-clickhouse-shard0-0`
+  in the namespace and mounts a new empty `data-[RELEASE_NAME]-clickhouse-0`. The old claim holds the
+  Bitnami tree from `/bitnami/clickhouse`. This server reads `/var/lib/clickhouse` and does not mount
+  that claim, so Audit Logs history and Langfuse traces on it are not served.
 - **External ClickHouse.** With bundled ClickHouse enabled, the backend uses it even when an
   external connection is configured. Set `clickhouse.enabled: false` to keep using an external
   Audit Logs store. Use `externalClickhouse.existingSecret` with a shared application Secret,
