@@ -236,6 +236,10 @@ AZURE_DEPLOYMENT_FAILED = (
     "{country}); check those on the Cloud Setup Helpdesk step (country is a two-letter code such as US). Azure's reason "
     "is in the Foundry account's Activity log. Delete the failed deployments in Azure AI Foundry, then re-run first-run "
     "setup; the LLM provider was not created.")
+AZURE_EXISTING_FAILED = (
+    "Claude deployments on the Foundry account already exist and are Failed: {message}. First-run setup never changes "
+    "existing deployments. Delete them in Azure AI Foundry, then re-run first-run setup; the LLM provider was not "
+    "created.")
 AZURE_STILL_PROVISIONING = (
     "Azure is still provisioning the Claude deployments ({code}: {message}). Re-run first-run setup once they show "
     "Succeeded in Azure AI Foundry; the LLM provider was not created.")
@@ -245,16 +249,17 @@ AZURE_STILL_PROVISIONING = (
 # (AnthropicOrganizationCreationFailed) minutes after Azure accepts it.
 AZURE_INDUSTRIES = ("technology", "finance", "healthcare", "education", "retail", "manufacturing", "government",
                     "media", "other")
-# Word starts that map a free-text industry onto one of them, checked in order.
-AZURE_INDUSTRY_WORDS = (
-    ("financ", "finance"), ("bank", "finance"), ("insur", "finance"), ("fintech", "finance"),
-    ("health", "healthcare"), ("medic", "healthcare"), ("pharma", "healthcare"), ("hospital", "healthcare"),
-    ("tech", "technology"), ("software", "technology"), ("saas", "technology"), ("it", "technology"),
-    ("educat", "education"), ("school", "education"), ("universit", "education"),
-    ("retail", "retail"), ("ecommerce", "retail"), ("e-commerce", "retail"),
-    ("manufactur", "manufacturing"), ("government", "government"),
-    ("media", "media"), ("entertain", "media"), ("publish", "media"),
-)
+# Free-text industries onto the accepted ones, checked in order (health before finance: "Health Insurance").
+AZURE_INDUSTRY_PATTERNS = tuple((re.compile(p), industry) for p, industry in (
+    (r"\bhealth|\bmedic|\bpharma|\bhospitals?\b|\bbiotech|\blife sciences?\b", "healthcare"),
+    (r"\bfinanc|\bbank|\binsur|\bfintech", "finance"),
+    (r"\bedtech|\beducat|\bschool|\buniversit", "education"),
+    (r"\btech|\bsoftware|\bsaas|\bit\b|\btelecom", "technology"),
+    (r"\bretail|\be-?commerce", "retail"),
+    (r"\bmanufactur", "manufacturing"),
+    (r"\bgovernment|\bpublic sector\b|\bdefen[cs]e\b", "government"),
+    (r"\bmedia\b|\bentertain|\bpublish", "media"),
+))
 
 
 def azure_industry(value):
@@ -262,11 +267,7 @@ def azure_industry(value):
     text = " ".join((value or "").lower().split())
     if text in AZURE_INDUSTRIES:
         return text
-    words = re.findall(r"[a-z][a-z-]*", text)
-    for start, industry in AZURE_INDUSTRY_WORDS:
-        if any(w == start if len(start) < 3 else w.startswith(start) for w in words):
-            return industry
-    return "other"
+    return next((industry for pattern, industry in AZURE_INDUSTRY_PATTERNS if pattern.search(text)), "other")
 
 
 def azure_organization(env):
@@ -339,11 +340,14 @@ def ensure_azure_deployments(env, deployments, api):
     existing = {d.get("name"): d for d in data.get("value") or []}
     # Azure requires the organization using an Anthropic model on every Claude deployment.
     org = azure_organization(env)
-    if org["industry"] and azure_industry(org["industry"]) != org["industry"].lower():
-        log("  industry %r is not one Azure accepts (%s); sending %r"
-            % (org["industry"], ", ".join(AZURE_INDUSTRIES), azure_industry(org["industry"])))
-    org["industry"] = azure_industry(org["industry"]) if org["industry"] else ""
+    if all(org.values()):
+        industry = azure_industry(org["industry"])
+        if industry != org["industry"].lower():
+            log("  industry %r is not one Azure accepts (%s); sending %r"
+                % (org["industry"], ", ".join(AZURE_INDUSTRIES), industry))
+        org["industry"] = industry
     properties_extra = {"modelProviderData": org} if all(org.values()) else {}
+    existing_failed = []  # "name (organization …, industry …, country …)" as each was created
     ready, pending, refusal = [], [], None
     for d in deployments:
         name = d["name"]
@@ -352,7 +356,11 @@ def ensure_azure_deployments(env, deployments, api):
             if state.lower() in ("failed", "canceled"):
                 # Never touch an existing deployment; one that can't serve is not registered.
                 log("  deployment %r exists but is %s; not registered (delete it and re-run setup)" % (name, state))
-                refusal = refusal or ("DeploymentFailed", "deployment %s is %s" % (name, state))
+                sent = (existing[name].get("properties") or {}).get("modelProviderData") or {}
+                existing_failed.append("%s (organization %s, industry %s, country %s)" % (
+                    name, sent.get("organizationName") or "(none)", sent.get("industry") or "(none)",
+                    sent.get("countryCode") or "(none)"))
+                refusal = refusal or ("ExistingDeploymentFailed", "")
             elif state.lower() == "succeeded":
                 log("  deployment %r exists, leaving it alone" % name)
                 ready.append(name)
@@ -401,6 +409,8 @@ def ensure_azure_deployments(env, deployments, api):
             api.sleep(5)
     for name in pending:
         log("  deployment %r is still provisioning; not registered (re-run setup once it is ready)" % name)
+    if refusal and refusal[0] == "ExistingDeploymentFailed":
+        refusal = (refusal[0], "; ".join(existing_failed))
     if pending and not refusal:
         refusal = ("StillProvisioning", "%s still provisioning" % ", ".join(pending))
     return [d["name"] for d in deployments if d["name"] in ready], refusal
@@ -582,6 +592,7 @@ def llm_models(env, api, step, provider_type, models, bedrock_converse=make_bedr
                 code, message = refusal or ("NoDeployment", "no Claude deployment became ready")
                 text = {"InvalidModelProviderData": AZURE_NEEDS_ORGANIZATION,
                         "DeploymentFailed": AZURE_DEPLOYMENT_FAILED,
+                        "ExistingDeploymentFailed": AZURE_EXISTING_FAILED,
                         "StillProvisioning": AZURE_STILL_PROVISIONING}.get(code, AZURE_NOT_AVAILABLE)
                 org = azure_organization(env)
                 log(text.format(code=code, message=message, name=org["organizationName"] or "(none)",

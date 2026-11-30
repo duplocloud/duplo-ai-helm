@@ -535,7 +535,10 @@ class SetupTest(unittest.TestCase):
     def test_azure_industry_sent_as_one_azure_accepts(self):
         # Azure fails a Claude deployment whose industry Anthropic doesn't know; the wizard's field is free text.
         for given, sent in (("Financial Services", "finance"), ("  HEALTHCARE ", "healthcare"),
-                            ("Information Technology", "technology"), ("duploqa02", "other"), ("Law", "other")):
+                            ("Information Technology", "technology"), ("duploqa02", "other"), ("Law", "other"),
+                            ("Hospitality", "other"), ("Mediation services", "other"), ("IT-Services", "technology"),
+                            ("Item sales", "other"), ("EdTech", "education"), ("Biotech", "healthcare"),
+                            ("Public Sector", "government"), ("Telecom", "technology"), ("E-Commerce", "retail")):
             with self.subTest(given=given):
                 self.assertEqual(setup.azure_industry(given), sent)
 
@@ -558,6 +561,21 @@ class SetupTest(unittest.TestCase):
         self.assertIn("Azure accepted the Claude deployments and then failed them", out)
         self.assertIn("organization Contoso, industry technology, country US", out)
         self.assertIn("Delete the failed deployments", out)
+
+    def test_azure_existing_failed_deployments_name_what_they_were_sent(self):
+        # A re-run after a failed install: the deployments exist and are Failed with the values sent back then.
+        self.use_azure_deploy()
+        for d in self.DEPLOY:
+            self.fake.az_deployments[d["name"]] = {"name": d["name"], "properties": {
+                "provisioningState": "Failed", "model": {"format": "Anthropic", "name": d["model"]},
+                "modelProviderData": {"organizationName": "qa", "industry": "duploqa02", "countryCode": "IN"}}}
+        out = self.run_logged()
+        self.assertEqual(self.fake.items("Providers"), [])
+        self.assertNotIn("PUT", [c[0] for c in self.fake.calls if "/deployments/" in c[1]])
+        self.assertIn("already exist and are Failed", out)
+        self.assertIn("claude-sonnet-4-6 (organization qa, industry duploqa02, country IN)", out)
+        self.assertIn("Delete them in Azure AI Foundry", out)
+        self.assertNotIn("industry technology", out)
 
     def test_azure_fits_capacity_to_quota(self):
         # A subscription with less Claude quota than the default capacity still gets a working deployment.
