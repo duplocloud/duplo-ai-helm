@@ -91,7 +91,7 @@ assert_not_uses() {
 echo "mongodump backup image"
 
 # The default provider is the hardened self-hosted one, so the default backup runs its tools image (DUPLOAI-4789).
-HARDENED_TOOLS_IMAGE="quay.io/duplocloud/dhi-mongodb@sha256:8b19fefa7e92fd1540a777bcb765b0da67eae80800e7405a4a8c03ebfb9816cc"
+HARDENED_TOOLS_IMAGE="quay.io/duplocloud/dhi-mongodb@sha256:a51179ea35275ef04c3ad956b6a04c51e0673d759287d0225d65bb09828e5e9a"
 
 render backup-default "$BACKUP_CRONJOB"
 assert_images "defaults to the hardened tools image" "$HARDENED_TOOLS_IMAGE" backup-default
@@ -1226,7 +1226,7 @@ MONGODB_STATEFULSET=templates/mongodb/statefulset.yaml
 
 render mongo-provider-default "$MONGODB_STATEFULSET"
 assert_uses "the self-hosted StatefulSet is the default, on the hardened image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:e75a052ad0179726ff0e7cb340edc4cb1929006075a18cb740f020813af7fa78" mongo-provider-default
+  "quay.io/duplocloud/dhi-mongodb@sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9" mongo-provider-default
 assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
   "refusing to initialise it" mongo-provider-default
 assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-provider-default
@@ -1615,7 +1615,7 @@ DHI=(
 
 render mongo-selfhosted "$MONGODB_STATEFULSET" "${DHI[@]}"
 assert_uses "selfHosted runs on the hardened image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:e75a052ad0179726ff0e7cb340edc4cb1929006075a18cb740f020813af7fa78" mongo-selfhosted
+  "quay.io/duplocloud/dhi-mongodb@sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9" mongo-selfhosted
 assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
   "refusing to initialise it" mongo-selfhosted
 assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-selfhosted
