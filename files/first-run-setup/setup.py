@@ -232,10 +232,10 @@ AZURE_NOT_AVAILABLE = (
     "was not created.")
 AZURE_DEPLOYMENT_FAILED = (
     "Azure accepted the Claude deployments and then failed them ({code}: {message}). Azure fails a Claude deployment "
-    "when Anthropic won't register the organization sent with it (organization {name}, industry {industry}, country "
-    "{country}); check those on the Cloud Setup Helpdesk step (country is a two-letter code such as US). Azure's reason "
-    "is in the Foundry account's Activity log. Delete the failed deployments in Azure AI Foundry, then re-run first-run "
-    "setup; the LLM provider was not created.")
+    "most often when Anthropic won't register the organization sent with it (organization {name}, industry "
+    "{industry}, country {country}); check those on the Cloud Setup Helpdesk step (country is a two-letter code such "
+    "as US). Azure's reason is in the Foundry account's Activity log. Delete the failed deployments in Azure AI "
+    "Foundry, then re-run first-run setup; the LLM provider was not created.")
 AZURE_EXISTING_FAILED = (
     "Claude deployments on the Foundry account already exist and are Failed: {message}. First-run setup never changes "
     "existing deployments. Delete them in Azure AI Foundry, then re-run first-run setup; the LLM provider was not "
