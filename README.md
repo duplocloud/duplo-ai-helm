@@ -1618,9 +1618,10 @@ to use. This catches:
 
 - a release pinned through the top-level `nodeSelector` alone, which no sub-chart can read;
 - a sub-chart `nodeSelector` that lacks a pinned pair, `{}` included;
-- `clickhouse.keeper.enabled`, which fails the render. This chart runs one ClickHouse server and does not deploy Keeper.
 - `langfuse-stack.postgresql.passwordUpdateJob`, which has no `nodeSelector` setting at all; leave
   it disabled on a pinned release.
+
+`clickhouse.keeper.enabled` fails the render whenever ClickHouse is enabled, pinned or not. This chart runs one ClickHouse server and does not deploy Keeper.
 
 A `null` `global.nodeSelector` (`nodeSelector: ~`) means "nothing pinned", the same as `{}`.
 
