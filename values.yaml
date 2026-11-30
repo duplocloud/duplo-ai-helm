@@ -55,7 +55,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.2.2-ceac1981e
+    tag: dev-1.2.2-419ea0127
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -160,7 +160,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 6505534de09a65ab048f0720290cd70745aa2f01-linux-amd64
+    tag: c637ae6c90bcda735691196383021a8c5bcc0bca-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -736,7 +736,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-5796b70
+    tag: dev-0.1.2-271add9
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 7200
@@ -875,7 +875,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: dev-0.1.5-4199206
+    tag: dev-0.1.5-fdfb685
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -926,7 +926,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: dev-0.1.5-4199206
+    tag: dev-0.1.5-fdfb685
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1082,7 +1082,7 @@ collector:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: dev-4ec0dac2d7d806afd3c19472dcadf06dfbe8b352
+    tag: dev-7b833782294e859eb9239e6d4c3d88d3d056295f
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
