@@ -1443,7 +1443,11 @@ Set it in **both** installs, with these also in place:
 - **A MongoDB both clusters reach.** `mongodb.enabled=false`, `mongodb.selfHosted.enabled=false`, and the shared
   database in `secrets.mongoDbConnectionString` (or the `MongoDB__ConnectionString` key of `secrets.existingSecret`).
   An in-cluster MongoDB belongs to one cluster and cannot be shared; the render fails if one is enabled.
-- **The same file store, version, secrets and public address** in both installs.
+- **The same file store, version, secrets and public address** in both installs. The file store has to be one
+  that both clusters mount; a store that exists in one region only does not qualify.
+- **`firstRunSetup.enabled=false` in the second install.** The first-run hook calls this install's own backend,
+  which is a standby there, so the hook would fail and with it the install. The shared database is already seeded
+  by the first install.
 
 ### When the backend runs lease-gated
 
@@ -1471,8 +1475,9 @@ Only the active backend answers 200 on `/readyz`; a standby answers 503 there an
 
 - **One pod per install.** Readiness stays on `/healthz`, so the standby in the second cluster is Ready and
   `helm upgrade --wait` and rollouts complete there. Which cluster users reach is decided by the load balancer in
-  front of both clusters, and it must check `/readyz`. A load balancer the chart does not create (a global traffic
-  manager, DNS failover) has to be pointed at `/readyz` by hand.
+  front of both clusters. The chart does not create it. Point its health check at
+  **`https://<cluster address>/v1/aistudio/readyz`**. Through the ingress, plain `/readyz` reaches the frontend, not
+  the backend, and would report both clusters healthy.
 - **More than one pod in the install.** The Service has to send in-cluster calls to the active pod only, so
   readiness moves to `/readyz`. The standbys are then never Ready: the Deployment shows `1/2` for as long as it runs,
   and tools that wait for every replica (Argo CD health, `kubectl rollout status`) may report it as still progressing.
@@ -1481,11 +1486,26 @@ Only the active backend answers 200 on `/readyz`; a standby answers 503 there an
 
 Either way an upgrade makes the service unavailable for one backend start.
 
+### Operating notes
+
+- **Upgrade the standby cluster first, then the active one.** When the active backend stops for its upgrade, any
+  standby may take the lease, including the one in the other cluster. If that one is still on the old version, the
+  old version becomes active.
+- **No preferred cluster.** Whichever backend takes the lease first is active, and it stays active until it stops.
+  After a failover the active backend may be in a different region from the database's primary. Use the takeover
+  route below to move it back.
+- **`helm upgrade --wait` is a weaker check in these modes.** A standby is Ready (one pod per install), or the
+  rollout is allowed to have every pod unavailable (several pods), so the wait returns before the new backend
+  serves. Confirm with `/v1/aistudio/readyz` after an upgrade.
+- **Other workloads run in both clusters.** The agents, the collector and the integration services are not
+  lease-gated by this chart.
+
 ### Ordering a takeover from the standby
 
 A standby takes over by itself when the active backend stops, or after about 30 seconds when it disappears. To move
 the active role to the standby while the other backend is still running, order it on the standby pod. The route has
-no credential check and answers only callers on the pod's own loopback interface, which is what a port-forward is:
+no credential check. It answers only direct callers on the pod's own loopback interface, which is what a
+port-forward is, and refuses anything relayed by a proxy or an ingress:
 
 ```bash
 kubectl port-forward deploy/<release>-backend 60021:60021 &
