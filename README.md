@@ -1225,9 +1225,10 @@ Requirements and caveats:
   containerd's default profile denies the sandbox's mounts whatever capabilities the container holds: every
   Bash command a ticket runs fails with `bwrap: Failed to make / slave: Permission denied`. So
   `duploAgent.securityContext` sets `appArmorProfile.type: Unconfined` by default. It changes nothing on
-  Amazon Linux 2023 and Bottlerocket EKS nodes, which don't run AppArmor. The field needs Kubernetes 1.30; on
-  an older cluster add `container.apparmor.security.beta.kubernetes.io/duplo-agent: unconfined` to
-  `duploAgent.podAnnotations` instead. To keep the node's default profile, set
+  Amazon Linux 2023 and Bottlerocket EKS nodes, which don't run AppArmor. The field needs Kubernetes 1.30. An
+  older cluster does not know the field, so there set `duploAgent.securityContext.appArmorProfile: null` and
+  add `container.apparmor.security.beta.kubernetes.io/duplo-agent: unconfined` to `duploAgent.podAnnotations`
+  instead. To keep the node's default profile on any cluster, set only
   `duploAgent.securityContext.appArmorProfile: null`. Separately, Ubuntu 24.04 nodes deny unprivileged
   user namespaces through `kernel.apparmor_restrict_unprivileged_userns=1` (`bwrap: setting up uid map:
   Permission denied`), which no pod setting lifts; run AKS on Azure Linux 3. See [Azure (AKS)](#azure-aks).

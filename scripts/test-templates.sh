@@ -1219,10 +1219,14 @@ assert_has "egress off: the agent container still pins an Unconfined seccomp pro
 # ("bwrap: Failed to make / slave: Permission denied"), so the agent container is exempt by default.
 assert_has "the agent container is exempt from the default AppArmor profile" egress-off-floor '            appArmorProfile:
               type: Unconfined'
+# Kubernetes before 1.30 does not know the appArmorProfile field. The README's recipe there is null plus the annotation.
 render agent-apparmor-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true \
-  --set duploAgent.securityContext.appArmorProfile=null
+  --set duploAgent.securityContext.appArmorProfile=null \
+  --set-string 'duploAgent.podAnnotations.container\.apparmor\.security\.beta\.kubernetes\.io/duplo-agent=unconfined'
 assert_lacks "a null appArmorProfile removes the agent's AppArmor exemption" agent-apparmor-off 'appArmorProfile'
 assert_has "a null appArmorProfile keeps the agent's capabilities" agent-apparmor-off '              - SYS_ADMIN'
+assert_has "the pre-1.30 AppArmor annotation renders on the agent pod" agent-apparmor-off \
+  '        container.apparmor.security.beta.kubernetes.io/duplo-agent: unconfined'
 
 echo
 echo "mongodb provider default (DUPLOAI-4525)"
