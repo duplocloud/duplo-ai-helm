@@ -35,8 +35,11 @@ jobs:
         with:
           version: v3.19.0
 
-      - uses: helm/kind-action@v1
+      # v1.15.2 retries a bad kind download. The versions stay what this job already runs.
+      - uses: helm/kind-action@v1.15.2
         with:
+          version: v0.31.0
+          kubectl_version: v1.35.0
           cluster_name: helper-test
 
       - name: Render
