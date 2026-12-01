@@ -136,11 +136,16 @@ spec:
               done
               echo ""
               echo "Bedrock subscription setup finished."
-              echo "  Accepted: ${ACCEPTED:-none}"
-              echo "  Already accepted or error: ${NOT_CONFIRMED:-none}"
-              echo "  No offer: ${NO_OFFER:-none}"
-              echo "  Failed: ${FAILED:-none}"
+              echo "  Accepted:${ACCEPTED:- none}"
+              echo "  Already accepted or error:${NOT_CONFIRMED:- none}"
+              echo "  No offer:${NO_OFFER:- none}"
+              echo "  Failed:${FAILED:- none}"
               if [ -n "$FAILED" ]; then
                 echo "WARNING: offer lookup failed for:$FAILED. Those models may be refused until the account is subscribed."
+              fi
+              # The agreement call fails both for an agreement that already exists and for a real error (e.g. no
+              # aws-marketplace:Subscribe); the AWS CLI error above each model says which.
+              if [ -n "$NOT_CONFIRMED" ]; then
+                echo "WARNING: the agreement call failed for:$NOT_CONFIRMED. Unless the errors above say the agreement already exists, those models may be refused."
               fi
 {{- end }}

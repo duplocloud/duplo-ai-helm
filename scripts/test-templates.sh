@@ -832,7 +832,8 @@ assert_images "Bedrock job runs on the hardened AWS CLI and busybox" \
 assert_contains "Bedrock script runs on the copied busybox shell" "- /shell/busybox" bedrock-default
 assert_count "Bedrock containers are nonroot with nothing to escalate" "allowPrivilegeEscalation: false" 2 bedrock-default
 assert_contains "Bedrock job prints a per-model summary" 'echo "Bedrock subscription setup finished."' bedrock-default
-assert_contains "Bedrock summary lists models whose offer lookup failed" 'echo "  Failed: ${FAILED:-none}"' bedrock-default
+assert_contains "Bedrock summary lists models whose offer lookup failed" 'echo "  Failed:${FAILED:- none}"' bedrock-default
+assert_contains "Bedrock job warns when an agreement call fails" 'if [ -n "$NOT_CONFIRMED" ]; then' bedrock-default
 assert_count "Bedrock job no longer claims success unconditionally" 'echo "Bedrock subscription setup complete."' 0 bedrock-default
 # Knowledge Base embedding uses Cohere Embed v4, an AWS Marketplace model; the agent role has no Marketplace
 # permissions, so the account must be subscribed here (DUPLOAI-5976). Agreements use the base model id.

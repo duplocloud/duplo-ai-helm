@@ -162,6 +162,13 @@ by hand with the URL and key the upgrade's NOTES print. **Argo CD and other `hel
 `qdrant.auth.existingSecret` (or `qdrant.enabled=false`) first, or every render generates a new Qdrant key and
 restarts Qdrant with it, leaving the registered provider with a stale key.
 
+**The Bedrock subscription job now subscribes Cohere Embed v4.** Knowledge Base embedding uses `cohere.embed-v4:0`,
+an AWS Marketplace model, and the agent's role cannot subscribe the account itself, so without the agreement every
+document stays unindexed. `bedrockSubscription.models` now includes it and drops ids Bedrock no longer serves. Helm
+replaces lists rather than merging them, so a release that sets its own `bedrockSubscription.models` must add
+`cohere.embed-v4:0` (or the base id of whatever `firstRunSetup.embedding.modelId` names) itself. The job's log now ends
+with a per-model summary and a WARNING for any model it could not subscribe.
+
 **Network egress control is off by default and has one switch.** Enforcement is
 the admin's Global toggle on Agent Policies → Network Egress. On startup the backend writes that
 setting from `bootstrap.networkEgress.enabled` (default `false`) only when none is stored yet;
