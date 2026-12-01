@@ -2962,6 +2962,10 @@ ub_check flags-collector --set installer.enabled=false "${RBAC_ARGS[@]}" \
   --set-json 'collector.rbac.namespaced.rules=[{"apiGroups":[""],"resources":["pods"]}]'
 ub_check flags-sa-token --set installer.rbac.serviceAccountToken=true
 ub_check flags-gateway "${GATEWAY[@]}"
+ub_has "bootstrap: a gateway release's hook Role grants the GKE gateway policies" flags-gateway \
+  'resources: ["gcpbackendpolicies", "gcpgatewaypolicies"]'
+ub_lacks "bootstrap: a release without gateway gets no GKE gateway policy grant" flags-default \
+  'resources: ["gcpbackendpolicies", "gcpgatewaypolicies"]'
 ub_check flags-mongodb --set installer.enabled=false "${LANGFUSE[@]}" --set mongodb.rbac.create=true
 ub_check flags-postgresql --set installer.enabled=false "${LANGFUSE[@]}" --set langfuse-stack.postgresql.rbac.create=true
 ub_check flags-valkey --set installer.enabled=false "${LANGFUSE[@]}" --set langfuse-stack.redis.rbac.create=true
