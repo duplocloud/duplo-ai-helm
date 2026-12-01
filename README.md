@@ -23,7 +23,7 @@ This chart deploys the DuploCloud AI application stack:
   environment variables use the `CCA_` prefix
 - **MCP servers** — `helpdeskMcp` and `coreMcp`, Model Context Protocol servers for DuploCloud AI and the DuploCloud platform
 - **MongoDB** - Bitnami subchart on MongoDB 8.0.34 (amd64 only) by default. A self-hosted StatefulSet on the hardened MongoDB 8.0 image is opt-in (see [Self-hosted MongoDB](#self-hosted-mongodb))
-- **ClickHouse** — Bitnami subchart; single-node, indexed store shared by the self-service Audit Logs search screen and (when enabled) Langfuse's trace storage — one instance, not one per feature
+- **ClickHouse** - chart-owned single node on the hardened ClickHouse 25.8 image. Indexed store shared by Audit Logs and, when enabled, Langfuse. One instance, not one per feature
 - **Langfuse** — optional LLM observability platform, fronted by an SSO auth proxy; uses the shared ClickHouse above rather than bundling its own
 - **xterm terminal** — optional web-based terminal integration
 - **Slack and Teams backends** — optional Slack and Microsoft Teams bot integrations
@@ -147,6 +147,15 @@ external Audit Logs ClickHouse is configured. Langfuse requires the bundled inst
 - **Upgrades.** A stored `clickhouse.enabled: false` takes precedence over the new default.
   Helm's `--reuse-values` can also carry forward the old default. To enable ClickHouse on an
   existing release, set `clickhouse.enabled: true` in the effective upgrade values and check placement.
+- **Stored image values.** A values file with `clickhouse.image.repository` set to
+  `duplocloud/langfuse-clickhouse` runs the pinned image. `clickhouse.image.registry` beside any other
+  repository fails the render. Set `clickhouse.image.repository` to the full reference.
+- **Bitnami volume.** An upgrade from the Bitnami subchart leaves `data-[RELEASE_NAME]-clickhouse-shard0-0`
+  in the namespace and mounts a new empty `data-[RELEASE_NAME]-clickhouse-0`. The old claim holds the
+  Bitnami tree from `/bitnami/clickhouse`. This server reads `/var/lib/clickhouse` and does not mount
+  that claim, so Audit Logs history and Langfuse traces on it are not served.
+  `clickhouse.persistence.existingClaim` does not take that claim. Its root is the Bitnami tree, so the
+  entrypoint sees a data directory and skips creating the databases.
 - **External ClickHouse.** With bundled ClickHouse enabled, the backend uses it even when an
   external connection is configured. Set `clickhouse.enabled: false` to keep using an external
   Audit Logs store. Use `externalClickhouse.existingSecret` with a shared application Secret,
@@ -381,7 +390,7 @@ mongodb:
   useStatefulSet: true
 
 global:
-  nodeSelector:               # every pod inherits this, including the ClickHouse sub-chart
+  nodeSelector:               # every pod inherits this, including ClickHouse
     kubernetes.io/os: linux
     tenantname: <NAMESPACE>
 
@@ -468,7 +477,7 @@ mongodb:
   useStatefulSet: true
 
 global:
-  nodeSelector:               # every pod inherits this, including the ClickHouse sub-chart
+  nodeSelector:               # every pod inherits this, including ClickHouse
     kubernetes.io/os: linux
 
 secrets:
@@ -570,7 +579,7 @@ mongodb:
   useStatefulSet: true
 
 global:
-  nodeSelector:               # every pod inherits this, including the ClickHouse sub-chart
+  nodeSelector:               # every pod inherits this, including ClickHouse
     kubernetes.io/os: linux
 
 secrets:
@@ -864,7 +873,7 @@ kubectl delete secret <RELEASE_NAME>-helpdesk-secrets -n <NAMESPACE>
 # Bundled ClickHouse (on by default) also leaves its Secret and its data volume behind.
 # Deleting the PVC permanently deletes the stored Audit Logs:
 kubectl delete secret <RELEASE_NAME>-clickhouse-auth -n <NAMESPACE>
-kubectl delete pvc data-<RELEASE_NAME>-clickhouse-shard0-0 -n <NAMESPACE>
+kubectl delete pvc data-<RELEASE_NAME>-clickhouse-0 -n <NAMESPACE>
 ```
 
 Resource names are `<RELEASE_NAME>-helpdesk-<component>`. If the release name already contains `helpdesk`, the
@@ -951,13 +960,13 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `mongodb.selfHosted.extraArgs` | `[]` | Extra `mongod` arguments |
 | `clickhouse.enabled` | `true` | Deploy bundled ClickHouse and enable Audit Logs. Set to `false` to omit the bundled instance or to use an external audit store. Must be `true` when `langfuse-stack.enabled=true` |
 | `clickhouse.auth.password` | `""` | ClickHouse admin password. Auto-generated and persisted across upgrades if left empty |
-| `clickhouse.image.repository` | `duplocloud/langfuse-clickhouse` | Mirrored to `quay.io/duplocloud/` (`clickhouse.image.registry`), same pattern as MongoDB — the sub-chart's own default `bitnami/clickhouse` repository on Docker Hub is empty (Bitnami moved free-tier images to the archived, no-longer-updated `bitnamilegacy/` in 2025) |
-| `clickhouse.global.security.allowInsecureImages` | `true` | Required for the mirrored image above to render: this Bitnami sub-chart version refuses to render an image repository it doesn't recognize as its own. Scoped to this sub-chart only |
-| `clickhouse.nodeSelector` | renders `global.nodeSelector` | Inherits `global.nodeSelector`; set a map here only to override it. On a shared multi-tenant cluster the pod must be pinned, or it can land on another tenant's network-isolated nodes — a release pinned through the top-level `nodeSelector` alone fails to render with `clickhouse.enabled=true` until `global.nodeSelector` (or this key) is set |
-| `clickhouse.resourcesPreset` | `medium` | Bitnami sizing preset. The sub-chart default `small` was sized for Audit Logs alone; Langfuse shares this node for all trace storage |
-| `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
-| `clickhouse.configdFiles` | low-memory configuration | Caps the bundled server's mark cache, merge pool, and system logs so Audit Logs search fits the pod |
-| `clickhouse.usersdFiles` | low-memory user profile | One thread and a 512Mi cap per query, with sorts and groupings spilling to disk past 256Mi |
+| `clickhouse.image.repository` | `quay.io/duplocloud/dhi-clickhouse-server` | Hardened ClickHouse server. The chart runs it itself. There is no Bitnami sub-chart |
+| `clickhouse.image.tag` | `25.8.33-debian13-5e67aabd16d6` | The mirror's tag for the pinned build. It does not move |
+| `clickhouse.image.digest` | `sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa` | Digest pin. When set, the pod pulls the digest and the tag is a label |
+| `clickhouse.nodeSelector` | renders `global.nodeSelector` | Inherits `global.nodeSelector`. Set a map here only to override it. On a shared multi-tenant cluster the pod must be pinned, or it can land on another tenant's network-isolated nodes. A release pinned through the top-level `nodeSelector` alone fails to render with `clickhouse.enabled=true` until `global.nodeSelector` (or this key) is set |
+| `clickhouse.resources` | 500m CPU, 1024Mi memory request | The old Bitnami `medium` preset. Langfuse shares this pod for trace storage |
+| `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size, mounted at `/var/lib/clickhouse`. The claim is `data-<release>-clickhouse-0`. A release name longer than 41 characters is shortened on the StatefulSet so the name stays within 52 characters, and the claim follows that name |
+| `clickhouse` server config | low-memory files in the chart | `templates/clickhouse/configmap.yaml` adds one file under `config.d` and one under `users.d`. The image's `docker_related_config.xml` stays, and `users.d` stays writable so the entrypoint can write the user file. The same ConfigMap creates the `audit` and `langfuse` databases on first boot |
 | `externalClickhouse.connectionUrl` | `""` | ADO.NET-style connection string for an external ClickHouse. Only read when `clickhouse.enabled=false` and `secrets.existingSecret` is unset |
 | `externalClickhouse.existingSecret` | `""` | Secret holding the connection string instead, read the same way the bundled ClickHouse is, and this works regardless of `secrets.existingSecret` |
 | `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
@@ -1029,7 +1038,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `xterm.proxy.backendUrl` | `http://localhost:6060` | URL the proxy forwards authenticated requests to; must be a plain http(s) URL |
 | `langfuse-stack.enabled` | `false` | Enable Langfuse (LLM observability) and its SSO auth proxy. Also the only switch for the backend's Langfuse Sessions search: it sets `Langfuse__ClickHouse__Enabled` and the connection string to the shared ClickHouse `langfuse` database. Note the key is `langfuse-stack`, not `langfuse` — the dependency is aliased because the upstream chart has its own top-level `langfuse:` key |
 | `langfuse-stack.clickhouse.deploy` | `false` | Must stay `false`. Langfuse always uses the chart's shared ClickHouse instance (`clickhouse.enabled=true` required); `true` is **rejected at render time** because `langfuse-stack.clickhouse.host` is pinned to the shared Service and the Langfuse chart resolves `host` before `deploy` — a bundled instance would deploy but never be connected to |
-| `langfuse-stack.clickhouse.database` | `langfuse` | Langfuse's database on the shared instance. Pre-created by `clickhouse.startdbScripts` (Langfuse's migrations never `CREATE DATABASE`); guarded to match that script and to differ from Audit Logs' `audit` database |
+| `langfuse-stack.clickhouse.database` | `langfuse` | Langfuse's database on the shared instance. The chart pre-creates it (Langfuse's migrations never `CREATE DATABASE`). The name must stay `langfuse` and must differ from Audit Logs' `audit` database |
 | `langfuse-stack.langfuse.additionalEnv[].LANGFUSE_INIT_PROJECT_ID` | `default` | The project Langfuse seeds itself with on first start (it generates a cuid when unset). **Single source of truth** — the backend's `Langfuse__ClickHouse__ProjectId` is derived from this value, so the Sessions dashboard always queries the project Langfuse actually created. Change it and the backend follows automatically; the two cannot drift. A mismatch would not error, it would filter on a project holding no traces and render the dashboard empty |
 | `langfuse-stack.langfuse.nextauth.url` | `""` | Canonical Langfuse URL. **Must** equal `https://<langfuseProxy.hostname>` — a mismatch breaks the OAuth callback and causes a login loop (enforced at render time) |
 | `langfuseProxy.hostname` | `""` | Public hostname users reach Langfuse on, via the SSO proxy. Required when `langfuse-stack.enabled=true` |
@@ -1100,7 +1109,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `duploAgent.apiAuth.enforce` | `false` | Inject `CCA_API_AUTH_TOKEN` into the agent so it **enforces** the bearer header (401 without it). The token itself is always minted; this only controls enforcement. Flip true once the backend is confirmed sending and every other agent caller has been audited. |
 | `secrets.agentApiAuthToken` | `""` | Explicit shared bearer token. Empty = auto-generate on first mint and reuse across upgrades. The token is always minted; set this to bring your own value or to rotate. |
 | `secrets.agentApiAuthTokenPrevious` | `""` | The token being replaced, during a rotation only (chart-managed Secret only — with `secrets.existingSecret` the previous token goes in your own Secret's `CCA_API_AUTH_TOKEN_PREVIOUS`). Both sides accept it on **inbound** requests and neither ever sends it, which is what stops a 401 while the backend and agent Deployments roll independently — mid-roll a pod holding the new token talks to a pod holding the old one, and a failed agent callback is a fail-closed deny on a human approval. Rotating takes **three** upgrades, not two: a rolled pod sends only its own current value, so going straight to (token=new, previous=old) still 401s when a rolled pod calls one that has not rolled yet. Every pod must accept the new value before any pod sends it — (1) `Previous=<new>, Token=<old>`, (2) `Previous=<old>, Token=<new>`, (3) `Previous=''` — letting both Deployments finish rolling between each step. |
-| `global.nodeSelector` | `{}` | nodeSelector applied to **every** pod, sub-charts included (ClickHouse, MongoDB, Langfuse web/worker/postgresql/redis/s3, nfs-server, and their optional pods). Recommended way to pin a release to a tenant's nodes. A sub-chart's own `nodeSelector` **replaces** it rather than merging, and `clickhouse.keeper` never inherits it; see [Pod Scheduling](#pod-scheduling--nodeselector--tolerations) |
+| `global.nodeSelector` | `{}` | nodeSelector applied to **every** pod, including ClickHouse and the sub-charts (MongoDB, Langfuse web/worker/postgresql/redis/s3, nfs-server, and their optional pods). Recommended way to pin a release to a tenant's nodes. A sub-chart's own `nodeSelector` **replaces** it rather than merging. See [Pod Scheduling](#pod-scheduling--nodeselector--tolerations). ClickHouse does not deploy Keeper |
 | `nodeSelector` | `{}` | nodeSelector applied to this chart's own pods only — sub-charts cannot read it (per-component `nodeSelector` merges on top and wins; `global.nodeSelector` merges underneath). On a pinned release every pair here must also be in `global.nodeSelector`, or the render fails; for a key meant only for this chart's own pods, use `<component>.nodeSelector` |
 | `global.customCA.enabled` | `false` | Trust an extra CA (internal PKI, TLS-inspecting egress proxy) in backend, duploAgent, helpdeskMcp, coreMcp, collector, slackBackend and teamsBackend. See [Custom CA bundle](#custom-ca-bundle-internal-pki--tls-inspecting-proxies) |
 | `global.customCA.existingConfigMap` / `existingSecret` / `pem` | `""` | The CA source; set exactly one. With `pem` the chart creates ConfigMap `<fullname>-custom-ca` and rolls the pods when it changes |
@@ -1596,10 +1605,7 @@ Every component exposes `nodeSelector`, `tolerations`, and `affinity`. The top-l
 `nodeSelector` and `tolerations` are applied to all of this chart's own pods; per-component
 values are merged/appended on top.
 
-To pin a release to one tenant's nodes, set **`global.nodeSelector`**. Helm sub-charts cannot
-read the parent's top-level `nodeSelector`, only `global`, so `global.nodeSelector` is the one
-key every pod inherits — this chart's own pods, the ClickHouse and MongoDB sub-charts, and the
-whole Langfuse stack:
+To pin a release to one tenant's nodes, set **`global.nodeSelector`**. Helm sub-charts cannot read the parent's top-level `nodeSelector`, only `global`, so `global.nodeSelector` is the one key every pod inherits. That covers this chart's own pods, including ClickHouse, the MongoDB sub-chart, and the Langfuse sub-chart:
 
 ```yaml
 global:
@@ -1612,11 +1618,7 @@ Sub-chart pods include each sub-chart's optional pods: MongoDB's arbiter, hidden
 CronJob, and Langfuse's postgresql read replicas and backup CronJob, valkey replicas and minio
 provisioning Job.
 
-> ⚠️ **A sub-chart `nodeSelector` replaces `global.nodeSelector`; it does not add to it.** This
-> chart's own pods merge their selectors: per-component, then top-level, then `global`, with the
-> more specific one winning on a shared key. Sub-chart pods (ClickHouse, MongoDB, Langfuse) don't
-> merge. Their default *is* `global.nodeSelector`, and any explicit value, `{}` included, takes
-> its place:
+> ⚠️ **A sub-chart `nodeSelector` replaces `global.nodeSelector`. It does not add to it, and `clickhouse.nodeSelector` does the same.** Pods in this chart otherwise merge their selectors: per-component, then top-level, then `global`, with the more specific one winning on a shared key. For MongoDB, Langfuse, and ClickHouse the default *is* `global.nodeSelector`, and any explicit value, `{}` included, takes its place:
 >
 > ```yaml
 > global:
@@ -1637,10 +1639,10 @@ to use. This catches:
 
 - a release pinned through the top-level `nodeSelector` alone, which no sub-chart can read;
 - a sub-chart `nodeSelector` that lacks a pinned pair, `{}` included;
-- `clickhouse.keeper.nodeSelector`, which has no `global` default (Keeper is off in this chart) and must be set
-  explicitly when Keeper is enabled;
 - `langfuse-stack.postgresql.passwordUpdateJob`, which has no `nodeSelector` setting at all; leave
   it disabled on a pinned release.
+
+`clickhouse.keeper.enabled` fails the render whenever ClickHouse is enabled, pinned or not. This chart runs one ClickHouse server and does not deploy Keeper.
 
 A `null` `global.nodeSelector` (`nodeSelector: ~`) means "nothing pinned", the same as `{}`.
 

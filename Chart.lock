@@ -2,14 +2,11 @@ dependencies:
 - name: mongodb
   repository: oci://quay.io/duplocloud
   version: 15.6.26-duplocloud.1
-- name: clickhouse
-  repository: https://charts.bitnami.com/bitnami
-  version: 9.4.4
 - name: nfs-server-provisioner
   repository: oci://quay.io/duplocloud
   version: 1.8.0-duplocloud.1
 - name: langfuse
   repository: oci://quay.io/duplocloud
   version: 1.5.38-duplocloud.3
-digest: sha256:97992bf7c47f487616666cd2bf1e3968be4ab56f293d29df5609ce83071f0f78
-generated: "2026-10-20T19:25:56.000596+05:30"
+digest: sha256:c2e69bfa47a27fa30cffa9bf313b9cb9480188b8c1fb89176dde6361061113b1
+generated: "2026-11-30T13:50:02.418844-08:00"

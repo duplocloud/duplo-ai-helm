@@ -1686,24 +1686,100 @@ assert_contains "a 43-character release name keeps the self-hosted StatefulSet n
 echo
 echo "default ClickHouse and Audit Logs"
 
-CLICKHOUSE_STATEFULSET=charts/clickhouse/templates/statefulset.yaml
+CLICKHOUSE_STATEFULSET=templates/clickhouse/statefulset.yaml
 render_all audit-default
 assert_has "default installs render the bundled ClickHouse StatefulSet" audit-default \
-  '# Source: helpdesk/charts/clickhouse/templates/statefulset.yaml'
+  '# Source: helpdesk/templates/clickhouse/statefulset.yaml'
+CLICKHOUSE_IMAGE='image: "quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa"'
+assert_has "ClickHouse runs the pinned Quay image" audit-default "$CLICKHOUSE_IMAGE"
+optimize_tag=number_of_free_entries_in_pool_to_execute_optimize_entire_partition
+assert_has "ClickHouse keeps the optimize setting on one line" audit-default "<${optimize_tag}>2</${optimize_tag}>"
+render ch-legacy-image "$CLICKHOUSE_STATEFULSET" \
+  --set clickhouse.image.registry=quay.io \
+  --set clickhouse.image.repository=duplocloud/langfuse-clickhouse
+assert_has "a stored Bitnami ClickHouse repository renders the pinned image" ch-legacy-image "$CLICKHOUSE_IMAGE"
+render_fails "a split ClickHouse image registry is rejected" \
+  "clickhouse.image.registry is not used" "$CLICKHOUSE_STATEFULSET" \
+  --set clickhouse.image.registry=quay.io --set clickhouse.image.repository=duplocloud/custom-clickhouse
+render_fails "clickhouse.fullnameOverride is rejected" \
+  "are not supported" "$CLICKHOUSE_STATEFULSET" --set clickhouse.fullnameOverride=custom
+render_fails "clickhouse.fullnameOverride is rejected on the ConfigMap" \
+  "are not supported" templates/clickhouse/configmap.yaml --set clickhouse.fullnameOverride=custom
+render_fails "clickhouse.nameOverride is rejected" \
+  "are not supported" "$CLICKHOUSE_STATEFULSET" --set clickhouse.nameOverride=custom
+render ch-ephemeral "$CLICKHOUSE_STATEFULSET" --set clickhouse.persistence.enabled=false
+assert_has "ClickHouse without persistence mounts an emptyDir at the data path" ch-ephemeral \
+  $'        - name: data\n          emptyDir: {}'
+assert_has "ClickHouse without persistence still mounts the data directory" ch-ephemeral \
+  'mountPath: /var/lib/clickhouse'
+assert_lacks "ClickHouse without persistence creates no volume claim" ch-ephemeral 'volumeClaimTemplates:'
+cat > "$RENDER_DIR/ch-sched-values.yaml" <<'EOF'
+clickhouse:
+  podAnnotations:
+    team: ai
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+      - topologyKey: kubernetes.io/hostname
+EOF
+render ch-sched "$CLICKHOUSE_STATEFULSET" -f "$RENDER_DIR/ch-sched-values.yaml"
+assert_has "ClickHouse renders podAnnotations" ch-sched "team: ai"
+assert_has "ClickHouse renders affinity" ch-sched "topologyKey: kubernetes.io/hostname"
+long_ch_sts=a-release-name-of-thirty-three-ch-plus-more
+helm template "$long_ch_sts" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only "$CLICKHOUSE_STATEFULSET" \
+  > "$RENDER_DIR/ch-long-sts.yaml"
+assert_has "a 43-character release keeps the ClickHouse StatefulSet name within 52 characters" ch-long-sts \
+  "  name: a-release-name-of-thirty-three-ch-plus-mo-clickhouse"
+helm template "$long_ch_sts" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only templates/clickhouse/service.yaml \
+  > "$RENDER_DIR/ch-long-svc.yaml"
+assert_has "a 43-character release keeps the full ClickHouse Service name" ch-long-svc \
+  "  name: a-release-name-of-thirty-three-ch-plus-more-clickhouse"
+assert_has "ClickHouse mounts its data volume at /var/lib/clickhouse" audit-default \
+  'mountPath: /var/lib/clickhouse'
+assert_has "ClickHouse adds its low-memory file beside the image config" audit-default \
+  'mountPath: /etc/clickhouse-server/config.d/low-memory.xml'
+assert_has "the ClickHouse Service publishes 8123 and 9000" audit-default \
+  $'    - name: http\n      port: 8123\n      targetPort: http\n    - name: tcp\n      port: 9000\n      targetPort: tcp'
+assert_has "the StatefulSet governs the headless ClickHouse Service" audit-default \
+  'serviceName: test-clickhouse-headless'
+assert_has "ClickHouse sets a RuntimeDefault seccomp profile" audit-default \
+  $'        fsGroup: 1001\n        seccompProfile:\n          type: RuntimeDefault\n      containers:\n        - name: clickhouse'
+assert_has "the ClickHouse container drops all capabilities" audit-default \
+  $'            allowPrivilegeEscalation: false\n            capabilities:\n              drop:\n                - ALL'
+render ch-svc templates/clickhouse/service.yaml
+assert_has "the client ClickHouse Service stays ClusterIP" ch-svc \
+  $'spec:\n  type: ClusterIP\n  selector:'
+assert_has "the governing ClickHouse Service is headless" ch-svc \
+  $'  name: test-clickhouse-headless\n'
+assert_has "the headless ClickHouse Service sets clusterIP to None" ch-svc \
+  '  clusterIP: None'
+long_ch_release=$(printf 'r%.0s' {1..51})
+if helm template "$long_ch_release" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only templates/clickhouse/service.yaml \
+  >"$RENDER_DIR/ch-long.yaml" 2>"$RENDER_DIR/ch-long.err"; then
+  fail "a 51-character release is rejected when the headless name would match the client" "the render succeeded"
+else
+  if grep -q 'Use a shorter release name' "$RENDER_DIR/ch-long.err"; then
+    pass "a 51-character release is rejected when the headless name would match the client"
+  else
+    fail "a 51-character release is rejected when the headless name would match the client" "$(cat "$RENDER_DIR/ch-long.err")"
+  fi
+fi
+assert_has "ClickHouse authenticates as the audit user" audit-default \
+  'value: "audit"'
 assert_has "default installs enable Audit Logs" audit-default 'Audit__ClickHouse__Enabled: "true"'
 assert_has "default installs reference the bundled Secret even with a shared application Secret" audit-default \
   $'name: test-clickhouse-auth\n                  key: Audit__ClickHouse__ConnectionString'
 
 render_all audit-disabled --set clickhouse.enabled=false
 assert_lacks "explicit opt-out omits all bundled ClickHouse resources" audit-disabled \
-  '^# Source: helpdesk/(charts/clickhouse/|templates/clickhouse-secret\.yaml)'
+  '^# Source: helpdesk/(charts/clickhouse/|templates/clickhouse/|templates/clickhouse-secret\.yaml)'
 assert_has "explicit opt-out disables Audit Logs without an external store" audit-disabled \
   'Audit__ClickHouse__Enabled: "false"'
 
 render_all audit-external-secret --set clickhouse.enabled=false \
   --set externalClickhouse.existingSecret=external-audit --set externalClickhouse.existingSecretKey=connection
 assert_lacks "external Secret with opt-out omits the bundled ClickHouse StatefulSet" audit-external-secret \
-  '^# Source: helpdesk/charts/clickhouse/'
+  '^# Source: helpdesk/(charts/clickhouse/|templates/clickhouse/)'
 assert_has "external Secret with opt-out keeps Audit Logs enabled" audit-external-secret \
   'Audit__ClickHouse__Enabled: "true"'
 assert_has "external audit connection uses the configured Secret and key" audit-external-secret \
@@ -1884,9 +1960,8 @@ expect_unpinned "a custom nfs-server nodeSelector without the global pairs fails
   --set nfs-server.enabled=true --set backend.persistence.storageClass= --set nfs-server.nodeSelector.a=b
 
 # Pods that cannot inherit global.nodeSelector: the check asks for an explicit selector instead.
-expect_unpinned "ClickHouse Keeper without its own nodeSelector fails a pinned render" \
-  "clickhouse.keeper.nodeSelector (missing tenantname: duploservices-t1)" \
-  --set global.nodeSelector.tenantname=duploservices-t1 --set clickhouse.keeper.enabled=true
+render_fails "ClickHouse Keeper is not part of this chart" \
+  "does not deploy Keeper" "$CLICKHOUSE_STATEFULSET" --set clickhouse.keeper.enabled=true
 expect_unpinned "postgresql's password-update Job fails a pinned render" \
   "langfuse-stack.postgresql.passwordUpdateJob (missing tenantname: duploservices-t1) -- this Job has no nodeSelector setting" \
   --set global.nodeSelector.tenantname=duploservices-t1 --set langfuse-stack.postgresql.passwordUpdateJob.enabled=true
@@ -1917,20 +1992,16 @@ render_all unpinned-explicit-empty --set-json 'clickhouse.nodeSelector={}' \
   --set-json 'langfuse-stack.s3.nodeSelector={}'
 pass "explicit empty sub-chart nodeSelectors still render when nothing is pinned"
 
-# Every optional pod the sub-charts can render, not just the default topology: replica-set MongoDB
-# with arbiter, hidden member and backup CronJob; Keeper; postgresql read replicas and backup
-# CronJob; valkey replicas; minio provisioning; nfs-server. global.nodeSelector must reach each
-# one, so a pod added by a future sub-chart bump without the default fails here.
+# ClickHouse Keeper is absent here. clickhouse.keeper.enabled fails the render, and the chart runs one server.
 render_all pinned-full-topology --set global.nodeSelector.tenantname=duploservices-t1 \
   --set backend.persistence.storageClass= --set nfs-server.enabled=true \
   --set mongodb.architecture=replicaset --set mongodb.hidden.enabled=true --set mongodb.backup.enabled=true \
-  --set clickhouse.keeper.enabled=true --set clickhouse.keeper.nodeSelector.tenantname=duploservices-t1 \
   --set langfuse-stack.postgresql.architecture=replication --set langfuse-stack.postgresql.backup.enabled=true \
   --set langfuse-stack.redis.architecture=replication --set langfuse-stack.s3.provisioning.enabled=true
 full="$(grep -cE '^kind: (Deployment|StatefulSet|Job|CronJob)$' "$RENDER_DIR/pinned-full-topology.yaml" || true)"
 pinned="$(grep -c "$TENANT_SELECTOR" "$RENDER_DIR/pinned-full-topology.yaml" || true)"
 missing=""
-for name in mongodb-arbiter mongodb-hidden mongodb-mongodump clickhouse-keeper langfuse-stack-postgresql-read \
+for name in mongodb-arbiter mongodb-hidden mongodb-mongodump langfuse-stack-postgresql-read \
   langfuse-stack-postgresql-primary-pgdumpall langfuse-stack-redis-replicas langfuse-stack-s3-provisioning nfs-server; do
   grep -q "^  name: helpdesk-$name$" "$RENDER_DIR/pinned-full-topology.yaml" || missing="$missing $name"
 done

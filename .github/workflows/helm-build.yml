@@ -399,7 +399,8 @@ jobs:
 
           # The render must actually contain the things the guards exist to protect. A guard that
           # passes because the object silently vanished is worse than no guard.
-          grep -q 'image: quay.io/duplocloud/langfuse-clickhouse:' /tmp/langfuse-render.yaml
+          image='quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa'
+          grep -q "image: \"$image\"" /tmp/langfuse-render.yaml
           grep -q 'image: "quay.io/duplocloud/langfuse:' /tmp/langfuse-render.yaml
           grep -q 'image: "quay.io/duplocloud/langfuse-worker:' /tmp/langfuse-render.yaml
           grep -q 'CREATE DATABASE IF NOT EXISTS langfuse' /tmp/langfuse-render.yaml
@@ -463,7 +464,8 @@ jobs:
             --set mongodb.nodeSelector.tenantname=ci
           )
           helm template helpdesk . -n helpdesk "${AUDIT_FLAGS[@]}" > /tmp/audit-render.yaml
-          grep -q 'image: quay.io/duplocloud/langfuse-clickhouse:' /tmp/audit-render.yaml
+          image='quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa'
+          grep -q "image: \"$image\"" /tmp/audit-render.yaml
           grep -q 'CREATE DATABASE IF NOT EXISTS audit' /tmp/audit-render.yaml
           if grep -q 'langfuse-stack' /tmp/audit-render.yaml; then
             echo "audit-only render must not contain Langfuse objects" >&2; exit 1
@@ -692,7 +694,8 @@ jobs:
       - name: Embedded config values
         run: |
           pip install --quiet pyyaml==6.0.2
-          python scripts/check-embedded-config.py values.yaml
+          python scripts/check-embedded-config.py
+          python -m unittest scripts/test_check_embedded_config.py
 
       # Packaged here purely to measure it. The release and dev-publish jobs package their own artifact from a fresh
       # checkout, so this copy is discarded with the runner.
