@@ -466,11 +466,18 @@ def vertex_endpoint(env):
     return "https://aiplatform.googleapis.com" if region == "global" else "https://%s-aiplatform.googleapis.com" % region
 
 
-def vertex_preflight(env, model_id, api):
+class VertexCheckError(RuntimeError):
+    """The check call itself failed (not a 404/403 refusal): other status, or network."""
+
+
+def vertex_preflight(env, model_id, api, retry_403=True, token=None, started=None):
     """One tiny request to Claude on Vertex. Returns "ok" when it answers, else (code, message, text) of the refusal,
-    text being the message template to log."""
-    started = api.clock()
-    token = gcp_vertex_token(env, api, started)
+    text being the message template to log. retry_403=False makes a 403 or network error final at once (IAM has
+    already propagated once another model answered). token/started: from the caller, who mints the token once."""
+    if started is None:
+        started = api.clock()
+    if token is None:
+        token = gcp_vertex_token(env, api, started)
     region = (env.get("GCP_REGION") or "global").strip()
     url = "%s/v1/projects/%s/locations/%s/publishers/anthropic/models/%s:rawPredict" % (
         vertex_endpoint(env), env["GCP_PROJECT_ID"], region, model_id)
@@ -482,14 +489,41 @@ def vertex_preflight(env, model_id, api):
         if status == 200:
             log("  Claude answers on Vertex (%s)" % model_id)
             return "ok"
-        if not _gcp_retry(api, started, status, "Vertex AI refused the check call"):
+        if not retry_403 or not _gcp_retry(api, started, status, "Vertex AI refused the check call"):
             break
     code, message = _cloud_error(data)
     if status == 404:
         return str(status), message or code, VERTEX_NOT_ENABLED
     if status == 403:
         return str(status), message or code, VERTEX_FORBIDDEN
-    raise RuntimeError("Vertex check failed (HTTP %s): %s: %s" % ((status, code, message)))
+    raise VertexCheckError("Vertex check failed (HTTP %s): %s: %s" % ((status, code, message)))
+
+
+def check_vertex_models(env, models, api):
+    """The models that answer (order kept), and the refusals as (modelId, code, message). A 404 or, once one model has
+    answered, a 403 drops the model. Before any answer a 403 is retried (IAM may still be propagating) within one
+    GCP_IAM_WAIT_SECONDS window shared by all models, so a first model that 403s for good uses that window up. Any
+    other error, or too little run budget left, stops the checks and keeps the rest unchecked."""
+    kept, refused = [], []
+    started = api.clock()
+    token = gcp_vertex_token(env, api, started)  # once; a failure here (bad service account binding) fails the step
+    for i, m in enumerate(models):
+        if api.remaining() < BEDROCK_CHECK_SECONDS:
+            log("  run budget nearly spent; registering %s unchecked" % ", ".join(x["modelId"] for x in models[i:]))
+            return kept + list(models[i:]), refused
+        try:
+            result = vertex_preflight(env, m["modelId"], api, retry_403=not kept, token=token, started=started)
+        except VertexCheckError as e:
+            log("  %s unchecked (%s); registering %s unchecked" % (
+                m["modelId"], e, ", ".join(x["modelId"] for x in models[i:])))
+            return kept + list(models[i:]), refused
+        if result == "ok":
+            kept.append(m)
+        else:
+            code, message, _ = result
+            refused.append((m["modelId"], code, message))
+            log("  %s refused: %s: %s" % (m["modelId"], code, message))
+    return kept, refused
 
 
 BEDROCK_NOT_AVAILABLE = (
@@ -609,15 +643,18 @@ def llm_models(env, api, step, provider_type, models, bedrock_converse=make_bedr
         log("Bedrock check:")
         return bedrock_models(env, models, bedrock_converse, api.remaining)
     if provider_type == "gcpvertex" and models:
-        model_id = (env.get("GCP_PREFLIGHT_MODEL") or "").strip() or models[0]["modelId"]
-        result = step("Vertex check", vertex_preflight, env, model_id, api)
+        result = step("Vertex check", check_vertex_models, env, models, api)
         if result is None:
             log("LLM: skipping provider, models, mapping (Vertex check failed)")
             return None
-        if result != "ok":
-            code, message, text = result
+        kept, refused = result
+        if not kept:
+            # 404 wins: Claude is not enabled at all, whatever else was refused.
+            _, code, message = next((r for r in refused if r[1] == "404"), refused[0])
+            text = VERTEX_NOT_ENABLED if any(r[1] == "404" for r in refused) else VERTEX_FORBIDDEN
             log(text.format(project=env["GCP_PROJECT_ID"], code=code, message=message))
             return None
+        return kept
     return models
 
 

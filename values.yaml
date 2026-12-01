@@ -718,6 +718,10 @@ gateway:
     preSharedCerts: ''
     secretName: ''
     sslPolicy: ''
+  # GKE's load balancer ends a request after timeoutSec (its own default is 30). The agent's approval and ask_human
+  # callbacks are held open on the backend for up to 30 minutes, and terminal WebSockets live up to this long, so
+  # every chart Service the Gateway routes to gets 1900. 0 leaves GKE's default.
+  timeoutSec: 1900
   logging:
     enabled: false
     sampleRate: 1000000
@@ -1311,7 +1315,13 @@ qdrant:
       memory: 2Gi
   extraEnv: []
   podAnnotations: {}
-  podSecurityContext: {}
+  # The hardened image runs as 65532 and a new volume is owned by root: fsGroup lets Qdrant write its storage.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    fsGroupChangePolicy: OnRootMismatch
   securityContext: {}
   nodeSelector: {}
   tolerations: []

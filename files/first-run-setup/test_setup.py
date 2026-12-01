@@ -66,6 +66,9 @@ class FakeBackend:
         # GCP: Vertex models that answer 404 (not enabled in Model Garden), and the rawPredict bodies received.
         self.vertex_missing = set()
         self.vertex_calls = []
+        self.token_calls = 0
+        self.vertex_forbidden_models = set()  # models that always answer 403
+        self.vertex_drop_models = set()  # models whose call is cut off without an answer (network error)
         self.az_fic_code = "AADSTS700213"  # the AADSTS code a pending federated credential answers with
         self.gcp_iam_forbidden = 0  # generateAccessToken calls that answer 403 first (token creator propagating)
         self.vertex_forbidden = 0  # rawPredict calls that answer 403 first (aiplatform.user propagating)
@@ -170,6 +173,7 @@ def make_handler(fake):
                     return self._send(403, {"error": "missing Metadata-Flavor"})
                 return self._send(200, {"access_token": "gke-token", "expires_in": 3600})
             if path.endswith(":generateAccessToken") and method == "POST":
+                fake.token_calls += 1
                 if self.headers.get("Authorization") != "Bearer gke-token":
                     return self._send(401, {"error": {"code": 401, "message": "no", "status": "UNAUTHENTICATED"}})
                 self._body()
@@ -185,6 +189,12 @@ def make_handler(fake):
                 fake.vertex_calls.append((path, self._body()))
                 if fake.vertex_forbidden > 0:
                     fake.vertex_forbidden -= 1
+                    return self._send(403, {"error": {"code": 403, "status": "PERMISSION_DENIED", "message":
+                                                      "Permission 'aiplatform.endpoints.predict' denied"}})
+                if model in fake.vertex_drop_models:
+                    self.close_connection = True
+                    return self.connection.close()
+                if model in fake.vertex_forbidden_models:
                     return self._send(403, {"error": {"code": 403, "status": "PERMISSION_DENIED", "message":
                                                       "Permission 'aiplatform.endpoints.predict' denied"}})
                 if model in fake.vertex_missing:
@@ -626,6 +636,79 @@ class SetupTest(unittest.TestCase):
         self.assertIn("Claude is not enabled in Vertex AI Model Garden for project proj-1 (404: Publisher model "
                       "claude-sonnet-4-6 was not found). Enable the Anthropic Claude models there, then re-run "
                       "first-run setup; the LLM provider was not created.", out)
+
+    VERTEX_SIX = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-opus-4-8",
+                  "claude-haiku-4-5@20251001"]
+
+    def use_vertex_six(self):
+        self.use_gcp()
+        self.env["MODELS_JSON"] = json.dumps([{"modelId": m, "displayName": m} for m in self.VERTEX_SIX])
+
+    def test_vertex_registers_only_models_that_answer(self):
+        self.use_vertex_six()
+        self.fake.vertex_missing = set(self.VERTEX_SIX) - {"claude-sonnet-4-6"}
+        self.run_logged()
+        self.assertEqual([m["modelId"] for m in self.fake.items("Models")], ["claude-sonnet-4-6"])
+        self.assertEqual(self.system_mapping(), (["claude-sonnet-4-6"], "claude-sonnet-4-6"))
+
+    def test_vertex_all_answer_keeps_order(self):
+        self.use_vertex_six()
+        self.run_logged()
+        self.assertEqual([m["modelId"] for m in self.fake.items("Models")], self.VERTEX_SIX)
+        self.assertEqual(self.system_mapping(), (self.VERTEX_SIX, self.VERTEX_SIX[0]))
+
+    def test_vertex_none_answer_skips_llm(self):
+        self.use_vertex_six()
+        self.fake.vertex_missing = set(self.VERTEX_SIX)
+        out = self.run_logged()
+        for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
+            self.assertEqual(self.fake.items(coll), [], coll)
+        self.assertIn("Claude is not enabled in Vertex AI Model Garden", out)
+
+    def test_vertex_403_retried_until_first_answer(self):
+        self.use_vertex_six()
+        self.env["MODELS_JSON"] = json.dumps([{"modelId": m, "displayName": m} for m in self.VERTEX_SIX[:2]])
+        self.fake.vertex_forbidden = 2
+        self.fake.vertex_forbidden_models = {self.VERTEX_SIX[1]}
+        _, slept = self.run_clocked(720)
+        self.assertEqual([m["modelId"] for m in self.fake.items("Models")], [self.VERTEX_SIX[0]])
+        self.assertEqual(slept, 30)  # two 15 s retries, both on the first model
+        self.assertEqual(len(self.fake.vertex_calls), 4)
+
+    def test_vertex_network_error_keeps_rest_unchecked(self):
+        self.use_vertex_six()
+        self.fake.vertex_drop_models = {self.VERTEX_SIX[1]}
+        out = self.run_logged()
+        self.assertIn("unchecked", out)
+        self.assertEqual([m["modelId"] for m in self.fake.items("Models")], self.VERTEX_SIX)
+
+    def test_vertex_all_403_names_both_causes(self):
+        self.use_vertex_six()
+        self.fake.vertex_forbidden_models = set(self.VERTEX_SIX)
+        out, _ = self.run_clocked(3000)
+        self.assertEqual(self.fake.items("Models"), [])
+        self.assertIn("Vertex AI refused Claude", out)
+
+    def test_vertex_404_wins_over_403_in_the_message(self):
+        self.use_vertex_six()
+        self.fake.vertex_missing = {self.VERTEX_SIX[0]}
+        self.fake.vertex_forbidden_models = set(self.VERTEX_SIX[1:])
+        out, _ = self.run_clocked(3000)
+        self.assertEqual(self.fake.items("Models"), [])
+        self.assertIn("Claude is not enabled in Vertex AI Model Garden", out)
+
+    def test_vertex_spent_budget_registers_unchecked(self):
+        self.use_vertex_six()
+        self.fake.vertex_missing = set(self.VERTEX_SIX)
+        out, _ = self.run_clocked(40)
+        self.assertIn("run budget nearly spent", out)
+        self.assertEqual(self.fake.vertex_calls, [])
+
+    def test_vertex_mints_the_token_once(self):
+        self.use_vertex_six()
+        self.run_logged()
+        self.assertEqual(self.fake.token_calls, 1)
+        self.assertEqual(len(self.fake.vertex_calls), 6)
 
     def run_clocked(self, budget):
         """main() with a fake clock that advances only on sleep; returns (log, seconds slept)."""

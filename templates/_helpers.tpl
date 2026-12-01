@@ -1625,7 +1625,7 @@ value yourself.
 {{- $models := .Values.firstRunSetup.llm.models | default list -}}
 {{- if not $models -}}
 {{- if eq $provider "gcpvertex" -}}
-{{- $models = list (dict "id" "claude-sonnet-4-6" "displayName" "Claude Sonnet 4.6") (dict "id" "claude-opus-4-8" "displayName" "Claude Opus 4.8") (dict "id" "claude-haiku-4-5@20251001" "displayName" "Claude Haiku 4.5") -}}
+{{- $models = list (dict "id" "claude-sonnet-5-5" "displayName" "Claude Sonnet 5.5") (dict "id" "claude-opus-5-5" "displayName" "Claude Opus 5.5") (dict "id" "claude-sonnet-5" "displayName" "Claude Sonnet 5") (dict "id" "claude-sonnet-4-6" "displayName" "Claude Sonnet 4.6") (dict "id" "claude-opus-4-8" "displayName" "Claude Opus 4.8") (dict "id" "claude-haiku-4-5@20251001" "displayName" "Claude Haiku 4.5") -}}
 {{- else if eq $provider "azurefoundry" -}}
 {{- range .Values.firstRunSetup.llm.azureFoundry.deployments }}{{ $models = append $models (dict "id" .name) }}{{ end -}}
 {{- else -}}

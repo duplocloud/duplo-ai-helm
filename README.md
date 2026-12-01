@@ -260,8 +260,8 @@ setup skips the LLM provider, models and mapping, and logs it. Each provider sig
 | `firstRunSetup.llm.azureFoundry.baseUrl` / `.clientId` | `''` | Azure: the Foundry Anthropic endpoint (`https://<resource>.services.ai.azure.com/anthropic`) and the client id of the managed identity the backend signs in as (AKS workload identity). |
 | `firstRunSetup.llm.azureFoundry.accountId` / `.deployments` | `''` / `[]` | Azure: the Foundry account's ARM id and the Claude deployments (`{name, model, version, capacity}`) setup creates there first, best-effort. If the subscription can't deploy Anthropic models the Job says so and skips the LLM; the install still succeeds. |
 | `firstRunSetup.llm.azureFoundry.organization.name` / `.industry` / `.country` | `''` | Azure: the organization that will use Claude. Azure requires it on every Anthropic deployment and asks for the real organization's values (country is a two-letter code such as `US`). Industry is one of `technology`, `finance`, `healthcare`, `education`, `retail`, `manufacturing`, `government`, `media` or `other`; Azure fails a deployment with any other value, so the Job maps free text to the closest one (`other` when nothing fits). Without the organization the Job says what to set. |
-| `firstRunSetup.llm.gcpVertex.projectId` / `.region` / `.serviceAccount` | `''` / `global` / `''` | GCP: the Vertex project and region, and the service account the backend impersonates. Setup first sends Vertex one tiny request and skips the LLM, with instructions, if Claude isn't enabled in Model Garden. |
-| `firstRunSetup.llm.models` | `[]` | Models to register (`{id, displayName}`), default first. Empty: Bedrock Sonnet 5.5 / Sonnet 5 / Opus 5.5 / Sonnet 4.6 / Haiku 4.5 (only those that answer are registered); Vertex `claude-sonnet-4-6` / `claude-opus-4-8` / `claude-haiku-4-5@20251001`; Azure the deployment names. |
+| `firstRunSetup.llm.gcpVertex.projectId` / `.region` / `.serviceAccount` | `''` / `global` / `''` | GCP: the Vertex project and region, and the service account the backend impersonates. Setup sends each model one tiny request and registers only those that answer (a network error or a spent run budget registers the rest unchecked); if none answers it skips the LLM, with instructions to enable Claude in Model Garden. |
+| `firstRunSetup.llm.models` | `[]` | Models to register (`{id, displayName}`), default first. Empty: Bedrock Sonnet 5.5 / Sonnet 5 / Opus 5.5 / Sonnet 4.6 / Haiku 4.5 (only those that answer are registered); Vertex `claude-sonnet-5-5` / `claude-opus-5-5` / `claude-sonnet-5` / `claude-sonnet-4-6` / `claude-opus-4-8` / `claude-haiku-4-5@20251001` (only those that answer are registered); Azure the deployment names. |
 | `firstRunSetup.workspaceName` | `devops` | Name of the starter workspace. |
 | `firstRunSetup.embedding.enabled` | `true` | Register the default embedding model (Bedrock with `qdrant.enabled` only). |
 | `firstRunSetup.embedding.modelId` / `.dimension` / `.displayName` | `''` / `1536` / `Cohere Embed v4` | The Bedrock embedding model to register. An empty `modelId` uses Cohere Embed v4 with the region's profile (`us.` / `eu.`, else `global.`). |
@@ -758,6 +758,8 @@ Before you install:
   `GCPBackendPolicy` on each routed Service with logging off unless `gateway.logging.enabled=true`. Anyone who
   relies on those logs should set it to `true`. A `GCPBackendPolicy` you attach yourself to these Services now
   conflicts (GKE allows one per Service).
+- **Backends get a 1900 s request timeout** (`gateway.timeoutSec`). GKE's 30 s default cut off the agent's command
+  approvals (504). Set `gateway.timeoutSec=0` to keep GKE's default.
 - **`gateway.tls.sslPolicy` now takes effect.** It used to be set as a `networking.gke.io/ssl-policy` annotation,
   which GKE ignores, so the policy was never applied. It is now applied with a `GCPGatewayPolicy`. A strict policy
   (for example `MODERN` with TLS 1.2+) can start rejecting older clients; check the policy before upgrading.
@@ -917,6 +919,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `qdrant.enabled` | `true` | Bundled Qdrant vector database for the Knowledge Base. First-run setup registers it with its API key |
 | `qdrant.auth.existingSecret` / `.existingSecretKey` | `""` / `api-key` | Your own Secret holding the Qdrant API key. Required under Argo CD, where the chart-generated key changes on every render |
 | `qdrant.persistence.size` / `.storageClass` | `25Gi` / `""` | Qdrant's volume; empty storage class uses the cluster default |
+| `qdrant.podSecurityContext` | uid/gid/fsGroup `65532`, `runAsNonRoot` | Fits the bundled hardened image, which runs as 65532; `fsGroup` lets it write a new (root-owned) volume. With your own `qdrant.image`, set the uid/gid it runs as |
 | `mongodb.enabled` | `false` | Bitnami sub-chart, opt-in. Mutually exclusive with `mongodb.selfHosted.enabled` |
 | `mongodb.image.tag` | `8.0.34-debian-12-p1` | Bitnami server image (`quay.io/duplocloud/mongodb`), linux/amd64 only |
 | `mongodb.updateStrategy` | `RollingUpdate`, `maxUnavailable: 1` | One pod holds the ReadWriteOnce volume, so the old pod stops before the new one starts. No `maxSurge`, since `mongodb.useStatefulSet` renders this onto a StatefulSet, which refuses that field |
@@ -981,7 +984,8 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `gateway.tls.preSharedCerts` | `""` | Google-managed SSL certificate name(s) (`networking.gke.io/pre-shared-certs`) |
 | `gateway.tls.secretName` | `""` | Kubernetes TLS Secret name (required when certMap, certManagerCerts and preSharedCerts are all unset) |
 | `gateway.tls.sslPolicy` | `""` | GCP SSL policy name, applied with a `GCPGatewayPolicy` targeting the external Gateway |
-| `gateway.logging.enabled` | `false` | Log HTTP requests from both Gateways' load balancers to Cloud Logging. GKE logs every request by default, so the chart always renders a `GCPBackendPolicy` on each routed Service with logging set from this value (off by default). GKE allows one `GCPBackendPolicy` per Service, so it conflicts with any you attach yourself (Cloud Armor, IAP, timeouts) |
+| `gateway.logging.enabled` | `false` | Log HTTP requests from both Gateways' load balancers to Cloud Logging. GKE logs every request by default, so the chart always renders a `GCPBackendPolicy` on each routed Service with logging set from this value (off by default). GKE allows one `GCPBackendPolicy` per Service, so it conflicts with any you attach yourself (Cloud Armor, IAP, timeouts). The same policy carries `gateway.timeoutSec` |
+| `gateway.timeoutSec` | `1900` | Request timeout, in seconds, on each routed Service's load balancer backend (GKE's own default is 30). The agent's approval and ask_human callbacks are held open up to 1860 s, so a lower value fails approved commands with a 504. `0` leaves GKE's default |
 | `gateway.logging.sampleRate` | `1000000` | Share of requests logged, in millionths (`1000000` = all, `100000` = 10%) |
 | `gateway.internal.enabled` | `true` | Create internal Gateway + HTTPRoute for internal services |
 | `gateway.internal.className` | `gke-l7-rilb` | GKE GatewayClass for the internal (VPC-internal) Gateway |

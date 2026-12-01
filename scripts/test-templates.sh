@@ -1077,6 +1077,17 @@ assert_has "logging.enabled logs the backend Service's requests at sampleRate" g
     name: test-helpdesk-backend'
 assert_has "logging covers the internal Gateway's duplo-agent Service" gw-log 'name: test-helpdesk-duplo-agent'
 
+# GKE's load balancer cuts a request off after 30 s by default. The agent's approval and ask_human callbacks wait on
+# the backend for up to 1860 s, so every backend Service gets gateway.timeoutSec (1900 by default).
+assert_has "backend Services get the default 1900 s request timeout" gw-log-off '
+  default:
+    timeoutSec: 1900
+    logging:'
+render gw-timeout templates/gateway/logging-policy.yaml "${GATEWAY[@]}" --set gateway.timeoutSec=600
+assert_has "gateway.timeoutSec sets the request timeout" gw-timeout 'timeoutSec: 600'
+render gw-timeout-off templates/gateway/logging-policy.yaml "${GATEWAY[@]}" --set gateway.timeoutSec=0
+assert_lacks "gateway.timeoutSec=0 leaves GKE's default" gw-timeout-off 'timeoutSec:'
+
 # duploAgent.callbackBaseUrl overrides AGENT_CALLBACK_BASE_URL, which the agent also hands to
 # skills as DUPLO_HOST, so it is limited to standalone installs and checked at render time.
 AGENT_DEPLOYMENT=templates/duplo-agent/deployment.yaml
@@ -3176,6 +3187,9 @@ render qdrant-default templates/qdrant/statefulset.yaml
 assert_has "Qdrant runs by default" qdrant-default 'name: test-helpdesk-qdrant'
 assert_has "Qdrant pulls the pinned Quay digest" qdrant-default \
   'image: "quay.io/duplocloud/dhi-qdrant@sha256:6bc2ad33d34ffb4f726ced46b4646333ca4974e7901b2fa634705e2f951c155c"'
+# The hardened image runs as 65532 and a new volume is root-owned, so the pod's fsGroup must let it write storage/.
+assert_has "Qdrant can write its volume (fsGroup 65532)" qdrant-default 'fsGroup: 65532'
+assert_has "Qdrant runs as the image's non-root user" qdrant-default 'runAsUser: 65532'
 
 render frs-qdrant-existing "$FRS_JOB" "${FRS_ARGS[@]}" \
   --set qdrant.auth.existingSecret=my-qdrant --set qdrant.auth.existingSecretKey=key
@@ -3258,6 +3272,7 @@ assert_has "gcp Job env GCP_REGION defaults to global" frs-gcp '- name: GCP_REGI
 assert_has "gcp Job env GCP_SERVICE_ACCOUNT" frs-gcp '- name: GCP_SERVICE_ACCOUNT
               value: "llm@proj-1.iam.gserviceaccount.com"'
 assert_has "gcp default models are the Vertex ids" frs-gcp 'claude-haiku-4-5@20251001'
+assert_has "gcp default models: Sonnet 5.5, Opus 5.5, Sonnet 5, Sonnet 4.6, Opus 4.8, Haiku 4.5 (newest first)" frs-gcp '[{\"displayName\":\"Claude Sonnet 5.5\",\"modelId\":\"claude-sonnet-5-5\"},{\"displayName\":\"Claude Opus 5.5\",\"modelId\":\"claude-opus-5-5\"},{\"displayName\":\"Claude Sonnet 5\",\"modelId\":\"claude-sonnet-5\"},{\"displayName\":\"Claude Sonnet 4.6\",\"modelId\":\"claude-sonnet-4-6\"},{\"displayName\":\"Claude Opus 4.8\",\"modelId\":\"claude-opus-4-8\"},{\"displayName\":\"Claude Haiku 4.5\",\"modelId\":\"claude-haiku-4-5@20251001\"}]'
 assert_lacks "gcp default models carry no Bedrock ids" frs-gcp 'anthropic\.claude'
 assert_has "gcp Job runs as the backend service account" frs-gcp "serviceAccountName: test-helpdesk"
 assert_lacks "gcp Job pod has no azure workload identity label" frs-gcp 'azure.workload.identity'
