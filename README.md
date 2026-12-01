@@ -928,6 +928,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `mongodb.persistence.resourcePolicy` | `"keep"` | PVC retention — `"keep"` preserves the volume on uninstall or provider switch; `""` deletes with the release |
 | `mongodb.selfHosted.enabled` | `true` | Self-hosted mongod StatefulSet, the default provider, on the amd64-only hardened images by default (`mongodb.selfHosted.hardened: false` for the multi-arch image). Mutually exclusive with `mongodb.enabled=true`: to stay on Bitnami, set `mongodb.enabled=true` and this to `false`. A release on an external MongoDB (`secrets.mongoDbConnectionString`) sets this to `false`, and the render fails otherwise |
 | `mongodb.selfHosted.migrateFromBitnami` | `true` | When the release still runs the Bitnami workload, the upgrade dumps it in a pre-upgrade hook and the bootstrap restores the dump before mongod serves. Needs `mongodb.persistence.enabled` on (the dump goes on the self-hosted data volume) and `mongodb.persistence.existingClaim` unset. `false` leaves the move to you |
+| `mongodb.selfHosted.overwriteConflictingDatabaseOnMigrate` | `false` | When a second move finds a database already on the self-hosted data claim, the dump hook refuses. `true` overwrites that database and dumps the live Bitnami server. Clear it after the upgrade. Left set, the next upgrade after a rollback wipes the volume without asking again |
 | `mongodb.selfHosted.hardened` | `true` | Run the self-hosted StatefulSet on the hardened MongoDB 8.0 images (`hardenedImage.*`) instead of `image.*`. Those images are linux/amd64 only, so the StatefulSet (and a backup on the tools image) requires amd64 nodes. Set to `false` for the upstream multi-arch image on a cluster with no amd64 capacity. A self-hosted install on the upstream image moves to the 8.0 image on its existing volume when this is on, and its pod then needs an amd64 node. That in-place switch is unrehearsed, so take a `mongodump` first |
 | `mongodb.selfHosted.image.repository` | `quay.io/duplocloud/mongodb` | Self-hosted image repository (multi-arch, built from `docker.io/library/mongo`) |
 | `mongodb.selfHosted.image.tag` | `"7.0.14-p1"` | Self-hosted image tag |
@@ -1431,7 +1432,10 @@ to delete before the upgrade is run again:
 - **Not enough room.** After the dump, the Job needs three times the archive's size free on the claim for the
   restore, and deletes the archive when it falls short. Delete the claim, raise `mongodb.persistence.size`, then rerun.
 - **A second move after a rollback.** The claim still holds the earlier move's copy, and serving it would drop every
-  write Bitnami took since. Delete the claim so the dump lands on an empty volume, then rerun.
+  write Bitnami took since. Delete the claim so the dump lands on an empty volume, then rerun. Or set
+  `mongodb.selfHosted.overwriteConflictingDatabaseOnMigrate=true` to overwrite that database and dump the live Bitnami
+  server, and clear the value after the upgrade. Left set, the next upgrade after a rollback wipes the volume without
+  asking again.
 
 The claim carries `helm.sh/resource-policy: keep` and an empty hook delete policy, so no Helm upgrade, rollback or
 uninstall deletes it, and a later upgrade's hook creates it only when no claim of that name exists. A restore that is

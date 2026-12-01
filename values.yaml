@@ -311,6 +311,7 @@ mongodb:
     enabled: true
     hardened: true
     migrateFromBitnami: true
+    overwriteConflictingDatabaseOnMigrate: false
     image:
       repository: quay.io/duplocloud/mongodb
       tag: 7.0.14-p1
