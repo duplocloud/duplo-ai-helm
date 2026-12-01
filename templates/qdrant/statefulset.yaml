@@ -119,7 +119,18 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
   {{- if .Values.qdrant.persistence.enabled }}
+  {{- $qdrantSts := lookup "apps/v1" "StatefulSet" .Release.Namespace (printf "%s-qdrant" (include "duplo-ai-helpdesk.fullname" .)) }}
+  {{- $qdrantClaims := dig "spec" "volumeClaimTemplates" (list) $qdrantSts }}
   volumeClaimTemplates:
+    {{- if $qdrantClaims }}
+    {{- /* Keep the installed claim template. Its spec is immutable, and dropping storageClassName is rejected. */}}
+    {{- range $qdrantClaims }}
+    - metadata:
+        name: {{ .metadata.name }}
+      spec:
+        {{- toYaml .spec | nindent 8 }}
+    {{- end }}
+    {{- else }}
     - metadata:
         name: qdrant-storage
       spec:
@@ -131,5 +142,6 @@ spec:
         resources:
           requests:
             storage: {{ .Values.qdrant.persistence.size }}
+    {{- end }}
   {{- end }}
 {{- end }}
