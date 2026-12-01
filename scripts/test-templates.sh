@@ -1215,6 +1215,14 @@ assert_has "egress off: the operator deny list still renders" egress-off-floor '
 # Unconfined seccomp profile whatever the kubelet default is (RuntimeDefault blocks pivot_root).
 assert_has "egress off: the agent container still pins an Unconfined seccomp profile" egress-off-floor '            seccompProfile:
               type: Unconfined'
+# containerd's default AppArmor profile denies the bwrap sandbox's mounts on GKE and AKS nodes
+# ("bwrap: Failed to make / slave: Permission denied"), so the agent container is exempt by default.
+assert_has "the agent container is exempt from the default AppArmor profile" egress-off-floor '            appArmorProfile:
+              type: Unconfined'
+render agent-apparmor-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true \
+  --set duploAgent.securityContext.appArmorProfile=null
+assert_lacks "a null appArmorProfile removes the agent's AppArmor exemption" agent-apparmor-off 'appArmorProfile'
+assert_has "a null appArmorProfile keeps the agent's capabilities" agent-apparmor-off '              - SYS_ADMIN'
 
 echo
 echo "mongodb provider default (DUPLOAI-4525)"
