@@ -13,7 +13,7 @@ spec:
       type: HTTP
       httpHealthCheck:
         port: {{ .Values.backend.service.port }}
-        requestPath: /healthz
+        requestPath: {{ include "duplo-ai-helpdesk.backend.loadBalancerHealthPath" . }}
     checkIntervalSec: 10
     timeoutSec: 5
     healthyThreshold: 2

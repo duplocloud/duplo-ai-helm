@@ -682,6 +682,7 @@ kubectl delete secret <RELEASE_NAME>-helm-helpdesk-secrets -n <NAMESPACE>
 | `backend.preStopSleepSeconds` / `duploAgent.preStopSleepSeconds` | `30` | preStop endpoint-propagation sleep (only when `gracefulDrain.enabled`) |
 | `backend.podDisruptionBudget.enabled` / `duploAgent.podDisruptionBudget.enabled` | `false` | PDBs (`maxUnavailable: 1`); enable only with `replicaCount >= 2` |
 | `backend.topologySpreadConstraints` / `duploAgent.topologySpreadConstraints` | `[]` | Optional pod spread (raw k8s syntax); recommended with gracefulDrain + `replicaCount >= 2` |
+| `backend.activeStandby.enabled` | `false` | Run this install's backend as one half of an active/standby pair across two clusters. More than one backend pod in an install is lease-gated without this flag. See [Backend active/standby across two clusters](#backend-activestandby-across-two-clusters) |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
 | `config.googleCloudProject` | `""` | GCP project ID for Vertex AI calls. Required when `config.cloudProvider=GCP` |
 | `gateway.enabled` | `false` | Enable Gateway API resources (Gateway + HTTPRoute) — GCP GKE only |
@@ -1034,6 +1035,93 @@ effectively write-once — the bootstrap init container creates the root user on
 when `/data/db` is empty. Rotate by running `db.changeUserPassword()` on the
 server first, then `helm upgrade` with the new value.
 
+
+## Backend active/standby across two clusters
+
+The backend can run as an active/standby pair: one install of this chart in each of two clusters, both using the
+same MongoDB and the same file store. Exactly one backend serves at a time. The other starts nothing but a small
+listener that answers health checks, and takes over when the active one stops. This is disaster recovery across
+clusters, not scaling.
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `backend.activeStandby.enabled` | `false` | Run this install's backend as one half of an active/standby pair. Needs a backend image that supports it |
+
+Set it in **both** installs, with these also in place:
+
+- **A MongoDB both clusters reach.** `mongodb.enabled=false`, `mongodb.selfHosted.enabled=false`, and the shared
+  database in `secrets.mongoDbConnectionString` (or the `MongoDB__ConnectionString` key of `secrets.existingSecret`).
+  An in-cluster MongoDB belongs to one cluster and cannot be shared; the render fails if one is enabled.
+- **The same file store, version, secrets and public address** in both installs. The file store has to be one
+  that both clusters mount; a store that exists in one region only does not qualify.
+
+### When the backend runs lease-gated
+
+The chart sets `HighAvailability__Enabled=true` on the backend, so that only the pod holding the lease serves, in
+two cases:
+
+- `backend.activeStandby.enabled=true`, or
+- this install can run more than one backend pod: `backend.replicaCount` above 1, or `backend.hpa.enabled=true`.
+
+The second case needs no flag. Several backend pods on one database and one file store must not all serve, so the
+chart gates them by itself. Extra replicas are standbys that take over when the active pod fails; they do not add
+capacity, and an HPA only adds standbys.
+
+### What changes
+
+| | One pod, flag off | Flag on, one pod per install | More than one pod in the install |
+|---|---|---|---|
+| Backend env | unchanged | `HighAvailability__Enabled=true` | `HighAvailability__Enabled=true` |
+| ALB health check and GKE `HealthCheckPolicy` path | `/healthz` | `/readyz` | `/readyz` |
+| Pod readiness probe | `/healthz` | `/healthz` | `/readyz` |
+| Pod liveness and startup probes | `/healthz` | `/healthz` | `/healthz` |
+| Rollout `maxUnavailable` | `0` | `0` | `100%` |
+
+Only the active backend answers 200 on `/readyz`; a standby answers 503 there and 200 on `/healthz`.
+
+- **One pod per install.** Readiness stays on `/healthz`, so the standby in the second cluster is Ready and
+  `helm upgrade --wait` and rollouts complete there. Which cluster users reach is decided by the load balancer in
+  front of both clusters. The chart does not create it. Point its health check at
+  **`https://<cluster address>/v1/aistudio/readyz`**. Through the ingress, plain `/readyz` reaches the frontend, not
+  the backend, and would report both clusters healthy.
+- **More than one pod in the install.** The Service has to send in-cluster calls to the active pod only, so
+  readiness moves to `/readyz`. The standbys are then never Ready: the Deployment shows `1/2` for as long as it runs,
+  and tools that wait for every replica (Argo CD health, `kubectl rollout status`) may report it as still progressing.
+  A rollout replaces all backend pods at once, because new pods cannot become Ready while the old active one holds
+  the lease.
+
+Either way an upgrade makes the service unavailable for one backend start.
+
+### Operating notes
+
+- **Upgrade the standby cluster first, then the active one.** When the active backend stops for its upgrade, any
+  standby may take the lease, including the one in the other cluster. If that one is still on the old version, the
+  old version becomes active.
+- **No preferred cluster.** Whichever backend takes the lease first is active, and it stays active until it stops.
+  After a failover the active backend may be in a different region from the database's primary. Use the takeover
+  route below to move it back.
+- **`helm upgrade --wait` is a weaker check in these modes.** A standby is Ready (one pod per install), or the
+  rollout is allowed to have every pod unavailable (several pods), so the wait returns before the new backend
+  serves. Confirm with `/v1/aistudio/readyz` after an upgrade.
+- **Other workloads run in both clusters.** The agents, the collector and the integration services are not
+  lease-gated by this chart.
+
+### Ordering a takeover from the standby
+
+A standby takes over by itself when the active backend stops, or after about 30 seconds when it disappears. To move
+the active role to the standby while the other backend is still running, order it on the standby pod. The route has
+no credential check. It answers only direct callers on the pod's own loopback interface, which is what a
+port-forward is, and refuses anything relayed by a proxy or an ingress:
+
+```bash
+kubectl port-forward deploy/<release>-backend 60021:60021 &
+curl -s localhost:60021/v1/aistudio/ha/status            # who holds the lease
+curl -s -X POST localhost:60021/v1/aistudio/ha/takeover  # 202: this backend now holds the lease
+```
+
+The standby waits about 25 seconds before it starts, so the previous active backend has stopped first; that one
+exits when it sees it lost the lease and comes back as the standby. A second call answers 409. A 503 means the
+write to the database was not confirmed: check `ha/status` to see who holds the lease. The route does not exist on the active backend.
 
 ## Agent API Authentication (DUPLOAI-2419)
 

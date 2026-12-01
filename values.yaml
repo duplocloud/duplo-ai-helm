@@ -39,6 +39,8 @@ backend:
     retryDelaySeconds: 10
     resources: {}
   replicaCount: 1
+  activeStandby:
+    enabled: false
   terminationGracePeriodSeconds: 1800
   preStopSleepSeconds: 30
   podDisruptionBudget:
