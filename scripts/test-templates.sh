@@ -2221,9 +2221,13 @@ else
   fail "authority trims every trailing slash"
 fi
 
-assert_has "GET auditing is off by default" cfg-default 'Audit__Http__IncludeGetRequests: "false"'
-render cfg-get-on templates/configmap.yaml --set config.auditIncludeGetRequests=true
-assert_has "config.auditIncludeGetRequests=true turns GET auditing on" cfg-get-on 'Audit__Http__IncludeGetRequests: "true"'
+assert_has "GET auditing is on by default" cfg-default 'Audit__Http__IncludeGetRequests: "true"'
+render cfg-get-off templates/configmap.yaml --set config.auditIncludeGetRequests=false
+assert_has "config.auditIncludeGetRequests=false turns GET auditing off" cfg-get-off 'Audit__Http__IncludeGetRequests: "false"'
+render cfg-get-off-str templates/configmap.yaml --set-string config.auditIncludeGetRequests=false
+assert_has "the string \"false\" also turns GET auditing off" cfg-get-off-str 'Audit__Http__IncludeGetRequests: "false"'
+render cfg-get-null templates/configmap.yaml --set config.auditIncludeGetRequests=null
+assert_has "a null value falls back to the default (on)" cfg-get-null 'Audit__Http__IncludeGetRequests: "true"'
 # The point of the dedicated value: it must not touch backend.extraEnv, a list that a values override replaces whole.
 render backend-get-on templates/backend/deployment.yaml --set config.auditIncludeGetRequests=true \
   --set 'backend.extraEnv[0].name=KEEP_ME' --set 'backend.extraEnv[0].value=1'
