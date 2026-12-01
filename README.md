@@ -490,7 +490,7 @@ The chart creates a Filestore StorageClass named `<namespace>-<fullname>-filesto
 
 **Permissions.** A new Filestore share's root directory is owned by `root:root` (UID 0, GID 0) with mode `755` (`drwxr-xr-x`), so the non-root app user can't write to it. When `filestore.enabled=true`, the chart therefore sets `fsGroup: 1001` (`appuser`) on the backend and duplo-agent pods, along with `fsGroupChangePolicy: OnRootMismatch`, merged into `backend.podSecurityContext` / `duploAgent.podSecurityContext`. Without `OnRootMismatch`, kubelet recursively re-owns every file on the share on each pod start, which on a large share (hundreds of thousands of files) keeps new pods stuck in init for tens of minutes; with it, the chown runs only when the share root's ownership doesn't already match. Values you set there take precedence.
 
-StorageClass parameters are immutable, so changing `filestore.storageClass.tier`, `network`, `connectMode` or `reservedIpRange` on an existing release fails the upgrade. To change them, provision a new volume (new release or new class name) and migrate the data.
+StorageClass parameters are immutable, so changing `filestore.storageClass.tier`, `network`, `connectMode` or `reservedIpRange` on an existing release fails the upgrade of the release-derived class. A named class (`filestore.storageClass.name`) is not rendered on upgrade, so the upgrade succeeds and leaves the class unchanged. Either way, to change them, provision a new volume (new release or new class name) and migrate the data.
 
 **Minimum sizes** (`filestore.size`) — GCP rejects smaller requests and the PVC stays Pending; check the [Filestore tiers doc](https://cloud.google.com/filestore/docs/service-tiers) for your region:
 
