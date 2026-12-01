@@ -3147,6 +3147,78 @@ render_fails "two providers fail the render" "set only one of bedrock, azureFoun
 render backend-podlabels templates/backend/deployment.yaml --set 'backend.podLabels.azure\.workload\.identity/use=true'
 assert_has "backend.podLabels reach the backend pod" backend-podlabels 'azure.workload.identity/use: "true"'
 
+# ── Backend active/standby (backend.activeStandby.enabled) ───────────────────────────────────
+# Uses grep-based checks under its own names: assert_has/assert_lacks are redefined more than once above.
+ha_has() { if grep -Fq -- "$3" "$RENDER_DIR/$2.yaml"; then pass "$1"; else fail "$1" "missing: $3"; fi; }
+ha_lacks() { if grep -Fq -- "$3" "$RENDER_DIR/$2.yaml"; then fail "$1" "unexpected: $3"; else pass "$1"; fi; }
+ha_render_fails() {
+  local label="$1" fragment="$2" output
+  shift 2
+  if output="$(helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "$@" 2>&1)"; then
+    fail "$label" "render succeeded, expected a failure"
+  elif printf '%s' "$output" | grep -Fq -- "$fragment"; then
+    pass "$label"
+  else
+    fail "$label" "expected: $fragment" "actual:   $output"
+  fi
+}
+HA=(
+  --set backend.activeStandby.enabled=true
+  --set mongodb.selfHosted.enabled=false
+)
+HA_GATEWAY=(
+  --set gateway.enabled=true
+  --set gateway.tls.secretName=hd-tls
+  --set config.authFrontendBaseUrl=https://hd.example.test
+)
+
+echo
+echo "backend active/standby"
+helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "${HA_GATEWAY[@]}" > "$RENDER_DIR/ha-off.yaml"
+ha_lacks "off by default: backend is not told to run active/standby" ha-off 'HighAvailability__Enabled'
+ha_has "off by default: ALB checks /healthz" ha-off 'alb.ingress.kubernetes.io/healthcheck-path: /healthz'
+ha_lacks "off by default: no load balancer check on /readyz" ha-off '/readyz'
+
+helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "${HA_GATEWAY[@]}" "${HA[@]}" > "$RENDER_DIR/ha-on.yaml"
+ha_has "on: backend is told to run active/standby" ha-on '- name: HighAvailability__Enabled'
+ha_has "on: ALB sends users only to the active backend" ha-on 'alb.ingress.kubernetes.io/healthcheck-path: /readyz'
+ha_has "on: GKE health check follows the active backend" ha-on 'requestPath: /readyz'
+
+# The pod's own probes stay on /healthz: a standby must be Ready, or rollouts and `helm --wait` never finish.
+render ha-backend "$BACKEND_DEPLOYMENT" "${HA[@]}"
+ha_lacks "on: no pod probe moves to /readyz" ha-backend 'path: /readyz'
+ha_has "on: rollout still surges one pod, which stands by until the old one stops" ha-backend 'maxSurge: 1'
+
+ha_render_fails "on: an in-cluster MongoDB is refused" "needs a MongoDB that every install of the pair can reach" \
+  --set backend.activeStandby.enabled=true
+ha_render_fails "on: the Bitnami MongoDB is refused" "needs a MongoDB that every install of the pair can reach" \
+  "${HA[@]}" --set mongodb.enabled=true --set mongodb.auth.rootPassword=x
+# More than one backend pod in one install: the chart turns the lease gate on by itself, and the Service and the
+# rollout have to follow the one active pod.
+render ha-multi "$BACKEND_DEPLOYMENT" --set backend.replicaCount=2
+ha_has "two replicas: backend is told to run lease-gated without the flag" ha-multi '- name: HighAvailability__Enabled'
+ha_has "two replicas: readiness follows the active pod" ha-multi 'path: /readyz'
+ha_has "two replicas: readiness outlasts the backend's own database check" ha-multi 'timeoutSeconds: 4'
+ha_has "two replicas: liveness and startup stay on /healthz" ha-multi 'path: /healthz'
+ha_has "two replicas: the rollout may take every pod down, or it would stall on unready standbys" ha-multi 'maxUnavailable: 100%'
+render ha-multi-svc templates/backend/service.yaml --set backend.replicaCount=2
+ha_has "two replicas: ALB sends users only to the active pod" ha-multi-svc 'healthcheck-path: /readyz'
+
+ha_render_fails "two replicas: a backend PodDisruptionBudget is refused" "would block every eviction" \
+  --set backend.replicaCount=2 --set backend.podDisruptionBudget.enabled=true
+
+render ha-hpa "$BACKEND_DEPLOYMENT" --set backend.hpa.enabled=true
+ha_has "HPA: backend is told to run lease-gated" ha-hpa '- name: HighAvailability__Enabled'
+ha_has "HPA: readiness follows the active pod" ha-hpa 'path: /readyz'
+
+render ha-single "$BACKEND_DEPLOYMENT"
+ha_lacks "one replica, flag off: backend is not lease-gated" ha-single 'HighAvailability__Enabled'
+ha_lacks "one replica, flag off: readiness stays on /healthz" ha-single 'path: /readyz'
+ha_has "one replica, flag off: rollout never drops the running pod" ha-single 'maxUnavailable: 0'
+
+render ha-pair-multi "$BACKEND_DEPLOYMENT" "${HA[@]}" --set backend.replicaCount=2
+ha_has "pair with two replicas each: allowed, readiness follows the active pod" ha-pair-multi 'path: /readyz'
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1
