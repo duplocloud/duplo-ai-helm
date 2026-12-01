@@ -26,18 +26,27 @@ spec:
       ip: {{ $fs.existingInstance.ip | quote }}
       volume: {{ $fs.existingInstance.shareName | quote }}
 {{- else if $fs.storageClass.create }}
-{{- /* Dynamic provisioning. Skip if a StorageClass with this name already exists outside this release. Only an
-       explicit filestore.storageClass.name can name one: the default is release-derived, so it is not looked up,
-       and an identity without cluster-wide get on storageclasses can still render it. */}}
+{{- /* Dynamic provisioning. The default name is release-derived, so the class is always this release's and renders
+       on every install and upgrade with no lookup.
+       An explicit filestore.storageClass.name can name a class that already exists outside this release, which
+       only a cluster-scoped lookup can tell. Upgrades run as the namespaced helpdesk-upgrader ServiceAccount, and
+       there that lookup fails the render with Forbidden, so a named class is looked up and rendered on install
+       only. On install it is skipped if it exists outside this release.
+       The cost: an upgrade drops a named class this release created from the release. helm.sh/resource-policy keep
+       leaves it in the cluster, and its parameters are immutable, so an upgrade could not change it anyway. */}}
 {{- $scName := include "duplo-ai-helpdesk.filestore.storageClassName" . }}
-{{- $existing := dict }}
+{{- $render := true }}
 {{- if $fs.storageClass.name }}
-{{- $existing = lookup "storage.k8s.io/v1" "StorageClass" "" $scName }}
-{{- end }}
+{{- $render = false }}
+{{- if .Release.IsInstall }}
+{{- $existing := lookup "storage.k8s.io/v1" "StorageClass" "" $scName }}
 {{- $ownedByUs := and $existing
       (eq (dig "metadata" "annotations" "meta.helm.sh/release-name" "" $existing) .Release.Name)
       (eq (dig "metadata" "annotations" "meta.helm.sh/release-namespace" "" $existing) .Release.Namespace) }}
-{{- if or (not $existing) $ownedByUs }}
+{{- $render = or (not $existing) $ownedByUs }}
+{{- end }}
+{{- end }}
+{{- if $render }}
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:

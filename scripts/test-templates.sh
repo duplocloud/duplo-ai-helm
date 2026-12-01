@@ -2675,6 +2675,20 @@ render fs-named-pvc templates/backend/pvc.yaml "${FILESTORE[@]}" \
   --set filestore.storageClass.create=false --set filestore.storageClass.name=filestore-rwx
 assert_contains "filestore: create=false with a name uses that class" fs-named-pvc 'storageClassName: "filestore-rwx"'
 
+# A named class is looked up cluster-wide, which a namespaced upgrader identity can't do, so only an install renders
+# it. A release-derived class needs no lookup and renders on every upgrade.
+render fs-named-install templates/backend/filestore.yaml "${FILESTORE[@]}" --set filestore.storageClass.name=shared-filestore
+assert_contains "filestore: an install renders the named StorageClass" fs-named-install "name: shared-filestore"
+# A whole-chart render, since the template renders nothing. The MongoDB sub-chart refuses an offline upgrade render.
+render_all fs-named-upgrade "${FILESTORE[@]}" --set filestore.storageClass.name=shared-filestore --is-upgrade \
+  --set mongodb.enabled=false
+assert_lacks "filestore: an upgrade does not render the named StorageClass" fs-named-upgrade "kind: StorageClass"
+assert_contains "filestore: the upgraded PVC still asks for the named class" fs-named-upgrade \
+  'storageClassName: "shared-filestore"'
+render fs-derived-upgrade templates/backend/filestore.yaml "${FILESTORE[@]}" --is-upgrade
+assert_contains "filestore: an upgrade renders the release-derived StorageClass" fs-derived-upgrade \
+  "name: default-test-helpdesk-filestore"
+
 # Existing instance: a static PV pre-bound to the backend PVC, and no StorageClass.
 render fs-existing-pv templates/backend/filestore.yaml "${FILESTORE[@]}" "${FS_EXISTING[@]}"
 render fs-existing-pvc templates/backend/pvc.yaml "${FILESTORE[@]}" "${FS_EXISTING[@]}"
@@ -2837,8 +2851,9 @@ ub_check() {
   want="subchartRbac=$(grep -q . <<<"$roles" && echo true || echo false)"
   want="$want serviceAccountToken=$(grep -qF 'serviceaccounts/token' <<<"$roles" && echo true || echo false)"
   want="$want gkeHealthCheckPolicy=$(grep -qx 'kind: HealthCheckPolicy' "$RENDER_DIR/$name.rest.yaml" && echo true || echo false)"
+  want="$want gkeGatewayPolicy=$(grep -qxE 'kind: GCP(Backend|Gateway)Policy' "$RENDER_DIR/$name.rest.yaml" && echo true || echo false)"
   got="subchartRbac=$(ub_flag "$name" subchartRbac) serviceAccountToken=$(ub_flag "$name" serviceAccountToken)"
-  got="$got gkeHealthCheckPolicy=$(ub_flag "$name" gkeHealthCheckPolicy)"
+  got="$got gkeHealthCheckPolicy=$(ub_flag "$name" gkeHealthCheckPolicy) gkeGatewayPolicy=$(ub_flag "$name" gkeGatewayPolicy)"
   if [ "$want" = "$got" ]; then
     pass "bootstrap $name: namespaceScopeExtensions follow the release's own render ($got)"
   else
@@ -2961,6 +2976,10 @@ ub_check flags-collector --set installer.enabled=false "${RBAC_ARGS[@]}" \
   --set-json 'collector.rbac.namespaced.rules=[{"apiGroups":[""],"resources":["pods"]}]'
 ub_check flags-sa-token --set installer.rbac.serviceAccountToken=true
 ub_check flags-gateway "${GATEWAY[@]}"
+ub_has "bootstrap: a gateway release's hook Role grants the GKE gateway policies" flags-gateway \
+  'resources: ["gcpbackendpolicies", "gcpgatewaypolicies"]'
+ub_lacks "bootstrap: a release without gateway gets no GKE gateway policy grant" flags-default \
+  'resources: ["gcpbackendpolicies", "gcpgatewaypolicies"]'
 ub_check flags-mongodb --set installer.enabled=false "${LANGFUSE[@]}" --set mongodb.rbac.create=true
 ub_check flags-postgresql --set installer.enabled=false "${LANGFUSE[@]}" --set langfuse-stack.postgresql.rbac.create=true
 ub_check flags-valkey --set installer.enabled=false "${LANGFUSE[@]}" --set langfuse-stack.redis.rbac.create=true
