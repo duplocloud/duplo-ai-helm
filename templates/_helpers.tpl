@@ -713,8 +713,11 @@ Fail at render time instead. */}}
 {{- fail "filestore.enabled=true conflicts with backend.persistence.storageClass/existingClaim. Leave both empty; the chart manages the Filestore StorageClass or PV." }}
 {{- end }}
 {{- /* Fail fast when the Filestore CSI driver is missing. lookup returns nothing offline
-     (helm template / client dry-run), so only check when the API server is reachable. */}}
-{{- if and (lookup "v1" "Namespace" "" "kube-system") (not (lookup "storage.k8s.io/v1" "CSIDriver" "" "filestore.csi.storage.gke.io")) }}
+     (helm template / client dry-run), so only check when the API server is reachable. Install only: on upgrade the
+     driver already serves the mounted volume, and a namespaced identity such as the helpdesk-upgrader ServiceAccount
+     cannot read cluster-scoped objects, where lookup fails the render with Forbidden instead of returning nothing
+     (DUPLOAI-5979). and stops at the first false argument, so an upgrade makes no lookup here. */}}
+{{- if and .Release.IsInstall (lookup "v1" "Namespace" "" "kube-system") (not (lookup "storage.k8s.io/v1" "CSIDriver" "" "filestore.csi.storage.gke.io")) }}
 {{- fail "filestore.enabled=true but the filestore.csi.storage.gke.io CSIDriver is not installed. Enable the GKE addon: gcloud container clusters update <cluster> --update-addons=GcpFilestoreCsiDriver=ENABLED" }}
 {{- end }}
 {{- if $fs.existingInstance.ip }}
