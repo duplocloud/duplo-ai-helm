@@ -3295,6 +3295,22 @@ render_fails "two providers fail the render" "set only one of bedrock, azureFoun
 render backend-podlabels templates/backend/deployment.yaml --set 'backend.podLabels.azure\.workload\.identity/use=true'
 assert_has "backend.podLabels reach the backend pod" backend-podlabels 'azure.workload.identity/use: "true"'
 
+echo
+echo "helpdesk-mcp spec source (DUPLOAI-5969)"
+# The Helpdesk MCP server stays not-ready until it has fetched the backend's OpenAPI spec. Through the public URL that
+# waits on the load balancer, DNS and certificate (about 8 minutes on a new GKE Gateway), and never succeeds where a
+# pod can't reach its own public URL. The spec is unauthenticated, so it comes from the backend Service in-cluster.
+# DUPLO_HOST stays the public URL: tool calls carry the user's token, as the portal would see it.
+# assert_has/assert_lacks here are the fixed-string, any-line versions redefined above: keep each needle on one line.
+render mcp templates/helpdesk-mcp/deployment.yaml --set config.authFrontendBaseUrl=https://hd.example.com
+assert_has "helpdesk-mcp fetches its spec from the in-cluster backend Service" mcp \
+  'value: "http://test-helpdesk-backend:60021/swagger/v1/swagger.json"'
+assert_has "helpdesk-mcp still sends tool calls to the public URL" mcp 'value: "https://hd.example.com"'
+assert_lacks "helpdesk-mcp does not fetch its spec through the public URL" mcp 'hd.example.com/swagger'
+render mcp-port templates/helpdesk-mcp/deployment.yaml --set backend.service.port=8080 --set fullnameOverride=hd
+assert_has "the spec URL follows the backend Service's name and port" mcp-port \
+  'value: "http://hd-backend:8080/swagger/v1/swagger.json"'
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1
