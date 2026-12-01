@@ -2837,8 +2837,9 @@ ub_check() {
   want="subchartRbac=$(grep -q . <<<"$roles" && echo true || echo false)"
   want="$want serviceAccountToken=$(grep -qF 'serviceaccounts/token' <<<"$roles" && echo true || echo false)"
   want="$want gkeHealthCheckPolicy=$(grep -qx 'kind: HealthCheckPolicy' "$RENDER_DIR/$name.rest.yaml" && echo true || echo false)"
+  want="$want gkeGatewayPolicy=$(grep -qxE 'kind: GCP(Backend|Gateway)Policy' "$RENDER_DIR/$name.rest.yaml" && echo true || echo false)"
   got="subchartRbac=$(ub_flag "$name" subchartRbac) serviceAccountToken=$(ub_flag "$name" serviceAccountToken)"
-  got="$got gkeHealthCheckPolicy=$(ub_flag "$name" gkeHealthCheckPolicy)"
+  got="$got gkeHealthCheckPolicy=$(ub_flag "$name" gkeHealthCheckPolicy) gkeGatewayPolicy=$(ub_flag "$name" gkeGatewayPolicy)"
   if [ "$want" = "$got" ]; then
     pass "bootstrap $name: namespaceScopeExtensions follow the release's own render ($got)"
   else
