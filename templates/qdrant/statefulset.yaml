@@ -119,8 +119,29 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
   {{- if .Values.qdrant.persistence.enabled }}
-  {{- $qdrantSts := lookup "apps/v1" "StatefulSet" .Release.Namespace (printf "%s-qdrant" (include "duplo-ai-helpdesk.fullname" .)) }}
+  {{- $qdrantName := printf "%s-qdrant" (include "duplo-ai-helpdesk.fullname" .) }}
+  {{- $qdrantSts := lookup "apps/v1" "StatefulSet" .Release.Namespace $qdrantName }}
   {{- $qdrantClaims := dig "spec" "volumeClaimTemplates" (list) $qdrantSts }}
+  {{- if $qdrantClaims }}
+  {{- $installedClasses := list }}
+  {{- range $qdrantClaims }}
+  {{- if eq .metadata.name "qdrant-storage" }}
+  {{- $installedClasses = append $installedClasses (dig "spec" "storageClassName" "" . | default "" | toString) }}
+  {{- end }}
+  {{- end }}
+  {{- $installedClass := first $installedClasses | default "" | toString }}
+  {{- $qdrantClass := .Values.qdrant.persistence.storageClass | default "" | toString }}
+  {{- if and $qdrantClass (ne $qdrantClass $installedClass) }}
+  {{- $want := printf "qdrant.persistence.storageClass is %q" $qdrantClass }}
+  {{- $have := printf "but the installed Qdrant claim storageClassName is %q." $installedClass }}
+  {{- $drop := "The claim spec is immutable. Delete the StatefulSet without its pods." }}
+  {{- $pvc := printf "When PVC qdrant-storage-%s-0 is Pending and has no data, delete it too." $qdrantName }}
+  {{- $again := "Then upgrade again so the chart can create the claim with the new class." }}
+  {{- $delSts := printf "kubectl -n %s delete statefulset %s --cascade=orphan" .Release.Namespace $qdrantName }}
+  {{- $delPvc := printf "kubectl -n %s delete pvc qdrant-storage-%s-0" .Release.Namespace $qdrantName }}
+  {{- fail (printf "%s %s %s %s %s %s %s" $want $have $drop $pvc $again $delSts $delPvc) }}
+  {{- end }}
+  {{- end }}
   volumeClaimTemplates:
     {{- if $qdrantClaims }}
     {{- /* Keep the installed claim template. Its spec is immutable, and dropping storageClassName is rejected. */}}

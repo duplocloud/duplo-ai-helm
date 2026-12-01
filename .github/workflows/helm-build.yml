@@ -82,6 +82,7 @@ jobs:
             --set qdrant.auth.existingSecretKey=QKEY --show-only templates/qdrant/statefulset.yaml)
           grep -q 'name: ext$' <<<"$ext" && grep -q 'key: QKEY$' <<<"$ext"
           sts=$(helm template test . "${base[@]}" --show-only templates/qdrant/statefulset.yaml)
+          # lookup is empty here. qdrant-claim.yml renders the installed claim on kind.
           grep -q 'storage: 25Gi' <<<"$sts"
           if grep -q 'storageClassName:' <<<"$sts"; then
             echo "::error::default qdrant claim renders storageClassName"

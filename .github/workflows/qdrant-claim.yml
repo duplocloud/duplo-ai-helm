@@ -1,0 +1,38 @@
+# The installed Qdrant claim on kind. helm template has no cluster, so lookup is empty and only the
+# new-install claim renders. This job applies a Qdrant StatefulSet and renders with --dry-run=server.
+name: Qdrant claim (kind)
+
+on:
+  pull_request:
+    paths:
+      - 'templates/qdrant/**'
+      - '.github/workflows/qdrant-claim.yml'
+      - '.github/scripts/qdrant-claim-upgrade.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    name: Installed Qdrant claim
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - uses: helm/kind-action@v1.15.2
+        with:
+          version: v0.31.0
+          kubectl_version: v1.35.0
+          cluster_name: qdrant-claim
+
+      - name: Chart dependencies
+        run: helm dependency build
+
+      - name: Installed claim
+        run: bash .github/scripts/qdrant-claim-upgrade.sh
