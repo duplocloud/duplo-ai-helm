@@ -694,7 +694,7 @@ jobs:
       - name: Embedded config values
         run: |
           pip install --quiet pyyaml==6.0.2
-          python scripts/check-embedded-config.py values.yaml
+          python scripts/check-embedded-config.py values.yaml templates/clickhouse/configmap.yaml
 
       # Packaged here purely to measure it. The release and dev-publish jobs package their own artifact from a fresh
       # checkout, so this copy is discarded with the runner.

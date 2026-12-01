@@ -2,12 +2,15 @@
 """Parses the XML configs embedded as strings in values files and fails on values a strict parser would reject.
 
 yamllint can't see inside a block scalar. A past change wrapped a ClickHouse merge_tree number over three lines in a `|`
-block, which kept the line breaks: the ConfigMap held "\\n      2\\n    " and the pod crash-looped with Code: 27
+block, which kept the line breaks: the ConfigMap held "\\n      2\\n    " and the pod crash-looped with Code: 27.
 This check fails on any XML leaf element or attribute value with leading or trailing whitespace.
 
 A string counts as XML when its key ends in `.xml` (a mounted config file) or it starts with an XML declaration or an
 element that is closed later in the string, so `<your-token-here>`-style placeholders are left alone. Malformed XML
 is only an error under a `.xml` key; anywhere else it is probably an HTML fragment and is skipped.
+
+Every file is also scanned as text, so a chart template that is not valid YAML is still checked. A template that
+fails to parse as YAML is not an error by itself.
 
 Usage: ./scripts/check-embedded-config.py [values.yaml ...]   (defaults to values.yaml)
 """
@@ -42,6 +45,18 @@ def padded(value):
     return value.strip() != "" and value != value.strip()
 
 
+LEAF = re.compile(r"<([A-Za-z_][\w.:-]*)>([^<]*)</\1>")
+
+
+def scan_raw(text):
+    problems = []
+    for match in LEAF.finditer(text):
+        value = match.group(2)
+        if padded(value):
+            problems.append(f"<{match.group(1)}> value {value!r} has surrounding whitespace; put it on one line")
+    return problems
+
+
 def check_xml(text, is_config_file):
     try:
         root = ET.fromstring(text)
@@ -62,9 +77,21 @@ def main(files):
     for file in files:
         try:
             with open(file) as f:
-                data = yaml.safe_load(f)
-        except (OSError, yaml.YAMLError) as e:
+                raw = f.read()
+        except OSError as e:
             print(f"::error file={file}::cannot load: {' '.join(str(e).split())}")
+            failed = True
+            continue
+        for problem in scan_raw(raw):
+            print(f"::error file={file}::{problem}")
+            failed = True
+        try:
+            data = yaml.safe_load(raw)
+        except yaml.YAMLError:
+            # Chart templates are not YAML. The text scan above is the check for those files.
+            if "/templates/" in file or file.startswith("templates/"):
+                continue
+            print(f"::error file={file}::cannot load: not valid YAML")
             failed = True
             continue
         for path, text, is_config_file in walk(data, ""):

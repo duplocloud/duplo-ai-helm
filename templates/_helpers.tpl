@@ -429,10 +429,53 @@ field instead of failing loudly.
 {{- end -}}
 
 {{/*
+ClickHouse image. Stored Bitnami values set repository to duplocloud/langfuse-clickhouse and a separate registry.
+imageRef would join that repository with this chart's digest, so that repository uses the pinned image. A registry
+key beside any other repository that does not already name a registry fails the render. Keep the pinned reference
+in step with values.yaml.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseImage" -}}
+{{- $image := .Values.clickhouse.image -}}
+{{- if eq $image.repository "duplocloud/langfuse-clickhouse" -}}
+{{- include "duplo-ai-helpdesk.imageRef" (dict
+      "repository" "quay.io/duplocloud/dhi-clickhouse-server"
+      "digest" "sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa") -}}
+{{- else -}}
+{{- $host := index (splitList "/" (default "" $image.repository)) 0 -}}
+{{- if and $image.registry (not (or (contains "." $host) (contains ":" $host))) -}}
+{{- fail "clickhouse.image.registry is not used. Set clickhouse.image.repository to the full reference, registry included." -}}
+{{- end -}}
+{{- include "duplo-ai-helpdesk.imageRef" $image -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+fullnameOverride and nameOverride used to rename the Bitnami Service. Langfuse and the backend both require
+[release]-clickhouse, so a different name is rejected instead of applied.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseRejectNameOverrides" -}}
+{{- if or .Values.clickhouse.fullnameOverride .Values.clickhouse.nameOverride -}}
+{{- fail (printf "%s %s"
+  "clickhouse.fullnameOverride and clickhouse.nameOverride are not supported."
+  "The Service name stays [release]-clickhouse.") -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Name of the chart-owned ClickHouse Service. The backend connection string and Langfuse both use [release]-clickhouse.
 */}}
 {{- define "duplo-ai-helpdesk.clickHouseFullname" -}}
+{{- include "duplo-ai-helpdesk.clickHouseRejectNameOverrides" . -}}
 {{- printf "%s-clickhouse" .Release.Name -}}
+{{- end -}}
+
+{{/*
+Name of the ClickHouse StatefulSet. At most 52 characters: the controller labels each pod with this name plus a
+revision hash, and a label value stops at 63. The Service keeps the full [release]-clickhouse name.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseStatefulSetName" -}}
+{{- include "duplo-ai-helpdesk.clickHouseRejectNameOverrides" . -}}
+{{- printf "%s-clickhouse" (.Release.Name | trunc 41 | trimSuffix "-") -}}
 {{- end -}}
 
 {{/*

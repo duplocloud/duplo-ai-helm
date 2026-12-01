@@ -5,7 +5,7 @@
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: {{ .Release.Name }}-clickhouse
+  name: {{ include "duplo-ai-helpdesk.clickHouseStatefulSetName" . }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
@@ -28,6 +28,9 @@ spec:
         checksum/secret: {{ include (print $.Template.BasePath "/clickhouse-secret.yaml") . | sha256sum }}
         checksum/config: {{ include (print $.Template.BasePath "/clickhouse/configmap.yaml") . | sha256sum }}
         {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
+        {{- with .Values.clickhouse.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       labels:
         {{- include "duplo-ai-helpdesk.clickhouse.selectorLabels" . | nindent 8 }}
     spec:
@@ -49,7 +52,7 @@ spec:
             runAsUser: 1001
             runAsGroup: 1001
             runAsNonRoot: true
-          image: {{ include "duplo-ai-helpdesk.imageRef" .Values.clickhouse.image | quote }}
+          image: {{ include "duplo-ai-helpdesk.clickHouseImage" . | quote }}
           imagePullPolicy: {{ .Values.clickhouse.image.pullPolicy }}
           ports:
             - name: http
@@ -104,10 +107,8 @@ spec:
             - name: clickhouse-config
               mountPath: /docker-entrypoint-initdb.d/create-databases.sql
               subPath: create-databases.sql
-            {{- if .Values.clickhouse.persistence.enabled }}
             - name: data
               mountPath: /var/lib/clickhouse
-            {{- end }}
       volumes:
         - name: clickhouse-config
           configMap:
@@ -116,6 +117,10 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Values.clickhouse.persistence.existingClaim }}
+        {{- else if not .Values.clickhouse.persistence.enabled }}
+        {{- /* No claim. An emptyDir keeps the data directory off the container writable layer. */}}
+        - name: data
+          emptyDir: {}
         {{- end }}
       {{- $chSelector := dict "value" .Values.clickhouse.nodeSelector "scope" .Values.clickhouse }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.subchartNodeSelector" (list . $chSelector) | fromYaml }}
@@ -123,6 +128,10 @@ spec:
         {{- toYaml (default (dict) $nodeSelector) | nindent 8 }}
       {{- with .Values.clickhouse.tolerations }}
       tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.clickhouse.affinity }}
+      affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
   {{- if and .Values.clickhouse.persistence.enabled (not .Values.clickhouse.persistence.existingClaim) }}

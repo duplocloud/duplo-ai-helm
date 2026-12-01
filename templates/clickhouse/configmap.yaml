@@ -1,4 +1,5 @@
 {{- if .Values.clickhouse.enabled }}
+{{- include "duplo-ai-helpdesk.clickHouseRejectNameOverrides" . }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -13,6 +14,7 @@ data:
     CREATE DATABASE IF NOT EXISTS audit;
     CREATE DATABASE IF NOT EXISTS langfuse;
   {{- /* One extra file in config.d. Mounting the whole directory would hide docker_related_config.xml. */}}
+  {{- /* The optimize value stays on one line. A break in it is ClickHouse Code 27 and the server crash-loops. */}}
   config-low-memory.xml: |
     <clickhouse>
       <mark_cache_size>67108864</mark_cache_size>
@@ -21,9 +23,9 @@ data:
       <merge_tree>
         <number_of_free_entries_in_pool_to_execute_mutation>2</number_of_free_entries_in_pool_to_execute_mutation>
         <number_of_free_entries_in_pool_to_lower_max_size_of_merge>2</number_of_free_entries_in_pool_to_lower_max_size_of_merge>
-        <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>
-          2
-        </number_of_free_entries_in_pool_to_execute_optimize_entire_partition>
+        {{ printf "<%s>2</%s>"
+              "number_of_free_entries_in_pool_to_execute_optimize_entire_partition"
+              "number_of_free_entries_in_pool_to_execute_optimize_entire_partition" }}
       </merge_tree>
       <query_log remove="1"/>
       <query_thread_log remove="1"/>

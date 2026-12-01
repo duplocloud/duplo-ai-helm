@@ -377,6 +377,8 @@ clickhouse:
     digest: sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa
     pullPolicy: IfNotPresent
   tolerations: *id001
+  podAnnotations: {}
+  affinity: {}
   # A string is tpl-rendered against these values. An explicit map, including {}, replaces it instead of merging.
   # The isolation check reads the same value.
   nodeSelector: '{{- toYaml .Values.global.nodeSelector }}'

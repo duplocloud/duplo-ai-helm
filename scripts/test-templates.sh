@@ -1669,8 +1669,50 @@ CLICKHOUSE_STATEFULSET=templates/clickhouse/statefulset.yaml
 render_all audit-default
 assert_has "default installs render the bundled ClickHouse StatefulSet" audit-default \
   '# Source: helpdesk/templates/clickhouse/statefulset.yaml'
-assert_has "ClickHouse runs the pinned Quay image" audit-default \
-  'image: "quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa"'
+CLICKHOUSE_IMAGE='image: "quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa"'
+assert_has "ClickHouse runs the pinned Quay image" audit-default "$CLICKHOUSE_IMAGE"
+optimize_tag=number_of_free_entries_in_pool_to_execute_optimize_entire_partition
+assert_has "ClickHouse keeps the optimize setting on one line" audit-default "<${optimize_tag}>2</${optimize_tag}>"
+render ch-legacy-image "$CLICKHOUSE_STATEFULSET" \
+  --set clickhouse.image.registry=quay.io \
+  --set clickhouse.image.repository=duplocloud/langfuse-clickhouse
+assert_has "a stored Bitnami ClickHouse repository renders the pinned image" ch-legacy-image "$CLICKHOUSE_IMAGE"
+render_fails "a split ClickHouse image registry is rejected" \
+  "clickhouse.image.registry is not used" "$CLICKHOUSE_STATEFULSET" \
+  --set clickhouse.image.registry=quay.io --set clickhouse.image.repository=duplocloud/custom-clickhouse
+render_fails "clickhouse.fullnameOverride is rejected" \
+  "are not supported" "$CLICKHOUSE_STATEFULSET" --set clickhouse.fullnameOverride=custom
+render_fails "clickhouse.fullnameOverride is rejected on the ConfigMap" \
+  "are not supported" templates/clickhouse/configmap.yaml --set clickhouse.fullnameOverride=custom
+render_fails "clickhouse.nameOverride is rejected" \
+  "are not supported" "$CLICKHOUSE_STATEFULSET" --set clickhouse.nameOverride=custom
+render ch-ephemeral "$CLICKHOUSE_STATEFULSET" --set clickhouse.persistence.enabled=false
+assert_has "ClickHouse without persistence mounts an emptyDir at the data path" ch-ephemeral \
+  $'        - name: data\n          emptyDir: {}'
+assert_has "ClickHouse without persistence still mounts the data directory" ch-ephemeral \
+  'mountPath: /var/lib/clickhouse'
+assert_lacks "ClickHouse without persistence creates no volume claim" ch-ephemeral 'volumeClaimTemplates:'
+cat > "$RENDER_DIR/ch-sched-values.yaml" <<'EOF'
+clickhouse:
+  podAnnotations:
+    team: ai
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+      - topologyKey: kubernetes.io/hostname
+EOF
+render ch-sched "$CLICKHOUSE_STATEFULSET" -f "$RENDER_DIR/ch-sched-values.yaml"
+assert_has "ClickHouse renders podAnnotations" ch-sched "team: ai"
+assert_has "ClickHouse renders affinity" ch-sched "topologyKey: kubernetes.io/hostname"
+long_ch_sts=a-release-name-of-thirty-three-ch-plus-more
+helm template "$long_ch_sts" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only "$CLICKHOUSE_STATEFULSET" \
+  > "$RENDER_DIR/ch-long-sts.yaml"
+assert_has "a 43-character release keeps the ClickHouse StatefulSet name within 52 characters" ch-long-sts \
+  "  name: a-release-name-of-thirty-three-ch-plus-mo-clickhouse"
+helm template "$long_ch_sts" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only templates/clickhouse/service.yaml \
+  > "$RENDER_DIR/ch-long-svc.yaml"
+assert_has "a 43-character release keeps the full ClickHouse Service name" ch-long-svc \
+  "  name: a-release-name-of-thirty-three-ch-plus-more-clickhouse"
 assert_has "ClickHouse mounts its data volume at /var/lib/clickhouse" audit-default \
   'mountPath: /var/lib/clickhouse'
 assert_has "ClickHouse adds its low-memory file beside the image config" audit-default \
