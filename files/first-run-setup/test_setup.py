@@ -682,6 +682,28 @@ class SetupTest(unittest.TestCase):
         self.assertIn("unchecked", out)
         self.assertEqual([m["modelId"] for m in self.fake.items("Models")], self.VERTEX_SIX)
 
+    def test_vertex_all_403_names_both_causes(self):
+        self.use_vertex_six()
+        self.fake.vertex_forbidden_models = set(self.VERTEX_SIX)
+        out, _ = self.run_clocked(3000)
+        self.assertEqual(self.fake.items("Models"), [])
+        self.assertIn("Vertex AI refused Claude", out)
+
+    def test_vertex_404_wins_over_403_in_the_message(self):
+        self.use_vertex_six()
+        self.fake.vertex_missing = {self.VERTEX_SIX[0]}
+        self.fake.vertex_forbidden_models = set(self.VERTEX_SIX[1:])
+        out, _ = self.run_clocked(3000)
+        self.assertEqual(self.fake.items("Models"), [])
+        self.assertIn("Claude is not enabled in Vertex AI Model Garden", out)
+
+    def test_vertex_spent_budget_registers_unchecked(self):
+        self.use_vertex_six()
+        self.fake.vertex_missing = set(self.VERTEX_SIX)
+        out, _ = self.run_clocked(40)
+        self.assertIn("run budget nearly spent", out)
+        self.assertEqual(self.fake.vertex_calls, [])
+
     def test_vertex_mints_the_token_once(self):
         self.use_vertex_six()
         self.run_logged()

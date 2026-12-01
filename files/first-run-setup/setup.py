@@ -501,8 +501,9 @@ def vertex_preflight(env, model_id, api, retry_403=True, token=None, started=Non
 
 def check_vertex_models(env, models, api):
     """The models that answer (order kept), and the refusals as (modelId, code, message). A 404 or, once one model has
-    answered, a 403 drops the model. Before any answer a 403 is retried (IAM may still be propagating). Any other
-    error, or too little run budget left, stops the checks and keeps the rest unchecked."""
+    answered, a 403 drops the model. Before any answer a 403 is retried (IAM may still be propagating) within one
+    GCP_IAM_WAIT_SECONDS window shared by all models, so a first model that 403s for good uses that window up. Any
+    other error, or too little run budget left, stops the checks and keeps the rest unchecked."""
     kept, refused = [], []
     started = api.clock()
     token = gcp_vertex_token(env, api, started)  # once; a failure here (bad service account binding) fails the step
