@@ -21,7 +21,7 @@ apply_sts() {
     extra="        storageClassName: ${class}"
   fi
   kubectl -n "$NS" delete statefulset "$STS" --ignore-not-found --wait=true >/dev/null
-  # Helm 4 rejects the dry-run unless the fixture carries the release ownership keys.
+  # Helm 3.19 does not check release ownership. Helm 4 rejects this dry-run without the keys.
   kubectl apply -f - <<EOF
 apiVersion: apps/v1
 kind: StatefulSet
@@ -87,6 +87,11 @@ expect_fail() {
   fi
   grep -q -- '--cascade=orphan' <<<"$out" || { echo "failure missing --cascade=orphan" >&2; printf '%s\n' "$out" >&2; exit 1; }
   grep -qF -- "$want" <<<"$out" || { echo "failure missing [$want]" >&2; printf '%s\n' "$out" >&2; exit 1; }
+  if [[ "$out" != *'--cascade=orphan'*'delete pvc'*'Then upgrade again'* ]]; then
+    echo "recovery steps are out of order" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
 }
 
 expect_kept() {

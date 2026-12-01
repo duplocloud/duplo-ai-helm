@@ -6,6 +6,8 @@ on:
   pull_request:
     paths:
       - 'templates/qdrant/**'
+      - 'templates/_helpers.tpl'
+      - 'values.yaml'
       - '.github/workflows/qdrant-claim.yml'
       - '.github/scripts/qdrant-claim-upgrade.sh'
   workflow_dispatch:
