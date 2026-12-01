@@ -96,6 +96,13 @@ spec:
               aws sts get-caller-identity || echo "FAILED: No AWS credentials configured"
               echo ""
 
+              # Space-separated model ids per outcome, for the summary at the end. The Job still exits 0 either way:
+              # it is an install hook, and failing it would roll back the whole release over one model.
+              ACCEPTED=""
+              NO_OFFER=""
+              NOT_CONFIRMED=""
+              FAILED=""
+
               for model in {{ join " " .Values.bedrockSubscription.models }}; do
                 echo "Processing: $model"
                 echo "  Fetching offers for $model..."
@@ -108,18 +115,32 @@ spec:
                 if [ $EXIT_CODE -ne 0 ]; then
                   echo "  ERROR: AWS CLI failed with exit code $EXIT_CODE"
                   echo "  Error message: $OFFER_TOKEN"
+                  FAILED="$FAILED $model"
                   continue
                 fi
 
                 if [ -z "$OFFER_TOKEN" ] || [ "$OFFER_TOKEN" = "None" ]; then
                   echo "  No offer available for $model — skipping."
+                  NO_OFFER="$NO_OFFER $model"
                   continue
                 fi
-                aws $AWS_TIMEOUTS bedrock create-foundation-model-agreement \
+                if aws $AWS_TIMEOUTS bedrock create-foundation-model-agreement \
                   --model-id "$model" \
-                  --offer-token "$OFFER_TOKEN" \
-                  && echo "  Agreement accepted for $model." \
-                  || echo "  Already accepted or non-fatal error for $model — continuing."
+                  --offer-token "$OFFER_TOKEN"; then
+                  echo "  Agreement accepted for $model."
+                  ACCEPTED="$ACCEPTED $model"
+                else
+                  echo "  Already accepted or non-fatal error for $model — continuing."
+                  NOT_CONFIRMED="$NOT_CONFIRMED $model"
+                fi
               done
-              echo "Bedrock subscription setup complete."
+              echo ""
+              echo "Bedrock subscription setup finished."
+              echo "  Accepted: ${ACCEPTED:-none}"
+              echo "  Already accepted or error: ${NOT_CONFIRMED:-none}"
+              echo "  No offer: ${NO_OFFER:-none}"
+              echo "  Failed: ${FAILED:-none}"
+              if [ -n "$FAILED" ]; then
+                echo "WARNING: offer lookup failed for:$FAILED. Those models may be refused until the account is subscribed."
+              fi
 {{- end }}

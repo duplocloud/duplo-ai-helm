@@ -831,7 +831,16 @@ assert_images "Bedrock job runs on the hardened AWS CLI and busybox" \
   "$AWSCLI_IMAGE_DEFAULT,$BUSYBOX_IMAGE_DEFAULT" bedrock-default
 assert_contains "Bedrock script runs on the copied busybox shell" "- /shell/busybox" bedrock-default
 assert_count "Bedrock containers are nonroot with nothing to escalate" "allowPrivilegeEscalation: false" 2 bedrock-default
-assert_contains "Bedrock job keeps the completion message" 'echo "Bedrock subscription setup complete."' bedrock-default
+assert_contains "Bedrock job prints a per-model summary" 'echo "Bedrock subscription setup finished."' bedrock-default
+assert_contains "Bedrock summary lists models whose offer lookup failed" 'echo "  Failed: ${FAILED:-none}"' bedrock-default
+assert_count "Bedrock job no longer claims success unconditionally" 'echo "Bedrock subscription setup complete."' 0 bedrock-default
+# Knowledge Base embedding uses Cohere Embed v4, an AWS Marketplace model; the agent role has no Marketplace
+# permissions, so the account must be subscribed here (DUPLOAI-5976). Agreements use the base model id.
+assert_contains "Bedrock job subscribes Cohere Embed v4 by default" 'cohere.embed-v4:0' bedrock-default
+for dead in anthropic.claude-3-haiku-20240307-v1:0 anthropic.claude-3-5-sonnet-20240620-v1:0 \
+  anthropic.claude-sonnet-4-20250514-v1:0 anthropic.claude-opus-4-20250514-v1:0; do
+  assert_count "Bedrock job drops end-of-life model $dead" "$dead" 0 bedrock-default
+done
 
 echo
 echo "imagePullSecrets"
@@ -1341,7 +1350,7 @@ assert_images "Bedrock job runs on the hardened AWS CLI and busybox" \
   "$AWSCLI_IMAGE_DEFAULT,$BUSYBOX_IMAGE_DEFAULT" bedrock-default
 assert_contains "Bedrock script runs on the copied busybox shell" "- /shell/busybox" bedrock-default
 assert_count "Bedrock containers are nonroot with nothing to escalate" "allowPrivilegeEscalation: false" 2 bedrock-default
-assert_contains "Bedrock job keeps the completion message" 'echo "Bedrock subscription setup complete."' bedrock-default
+assert_contains "Bedrock job prints a per-model summary" 'echo "Bedrock subscription setup finished."' bedrock-default
 
 # Charts before 0.2.25 defaulted bedrockSubscription.image to amazon/aws-cli:latest, and a release whose stored values
 # carry every old default still pins it. That image is Amazon Linux, where the copied Debian 13 busybox cannot load its

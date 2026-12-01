@@ -1147,6 +1147,8 @@ collector:
   terminationGracePeriodSeconds: 30
 bedrockSubscription:
   enabled: true
+  # Base model ids (not us./global. inference profiles). A Marketplace agreement covers the whole account, so the
+  # agent role can invoke these with bedrock:InvokeModel alone.
   models:
   - anthropic.claude-sonnet-5-5
   - anthropic.claude-opus-5-5
@@ -1155,9 +1157,8 @@ bedrockSubscription:
   - anthropic.claude-sonnet-4-6
   - anthropic.claude-haiku-4-5-20251001-v1:0
   - anthropic.claude-opus-4-1-20250805-v1:0
-  - anthropic.claude-opus-4-20250514-v1:0
-  - anthropic.claude-sonnet-4-20250514-v1:0
-  - anthropic.claude-3-5-sonnet-20240620-v1:0
+  # Knowledge Base embedding model (DUPLOAI-5976).
+  - cohere.embed-v4:0
   image:
     repository: quay.io/duplocloud/dhi-awscli
     tag: 2-debian13
