@@ -3193,10 +3193,28 @@ ha_render_fails "on: an in-cluster MongoDB is refused" "needs a MongoDB that eve
   --set backend.activeStandby.enabled=true
 ha_render_fails "on: the Bitnami MongoDB is refused" "needs a MongoDB that every install of the pair can reach" \
   "${HA[@]}" --set mongodb.enabled=true --set mongodb.auth.rootPassword=x
-ha_render_fails "on: a second replica in the same install is refused" "supports one backend replica per install" \
-  "${HA[@]}" --set backend.replicaCount=2
-ha_render_fails "on: the backend HPA is refused" "cannot be combined with backend.hpa.enabled" \
-  "${HA[@]}" --set backend.hpa.enabled=true
+# More than one backend pod in one install: the chart turns the lease gate on by itself, and the Service and the
+# rollout have to follow the one active pod.
+render ha-multi "$BACKEND_DEPLOYMENT" --set backend.replicaCount=2
+ha_has "two replicas: backend is told to run lease-gated without the flag" ha-multi '- name: HighAvailability__Enabled'
+ha_has "two replicas: readiness follows the active pod" ha-multi 'path: /readyz'
+ha_has "two replicas: readiness outlasts the backend's own database check" ha-multi 'timeoutSeconds: 4'
+ha_has "two replicas: liveness and startup stay on /healthz" ha-multi 'path: /healthz'
+ha_has "two replicas: the rollout may take every pod down, or it would stall on unready standbys" ha-multi 'maxUnavailable: 100%'
+render ha-multi-svc templates/backend/service.yaml --set backend.replicaCount=2
+ha_has "two replicas: ALB sends users only to the active pod" ha-multi-svc 'healthcheck-path: /readyz'
+
+render ha-hpa "$BACKEND_DEPLOYMENT" --set backend.hpa.enabled=true
+ha_has "HPA: backend is told to run lease-gated" ha-hpa '- name: HighAvailability__Enabled'
+ha_has "HPA: readiness follows the active pod" ha-hpa 'path: /readyz'
+
+render ha-single "$BACKEND_DEPLOYMENT"
+ha_lacks "one replica, flag off: backend is not lease-gated" ha-single 'HighAvailability__Enabled'
+ha_lacks "one replica, flag off: readiness stays on /healthz" ha-single 'path: /readyz'
+ha_has "one replica, flag off: rollout never drops the running pod" ha-single 'maxUnavailable: 0'
+
+render ha-pair-multi "$BACKEND_DEPLOYMENT" "${HA[@]}" --set backend.replicaCount=2
+ha_has "pair with two replicas each: allowed, readiness follows the active pod" ha-pair-multi 'path: /readyz'
 
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"

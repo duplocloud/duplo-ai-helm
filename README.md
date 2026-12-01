@@ -929,7 +929,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `backend.podDisruptionBudget.enabled` / `duploAgent.podDisruptionBudget.enabled` | `false` / `true` | PDBs (`maxUnavailable: 1`): a node drain evicts one pod at a time. The agent's is on by default (a no-op at one replica); the backend's is opt-in |
 | `duploAgent.rbac.create` | `false` | Role + RoleBinding (`patch` on `pods/status` in the namespace — RBAC cannot be narrowed to the pod's own annotations, but the status subresource keeps annotations and discards spec changes, so the Role cannot swap another pod's image) so the agent can annotate its own pod with how busy it is (`controller.kubernetes.io/pod-deletion-cost`; `karpenter.sh/do-not-disrupt` while a turn runs): a scale-down removes idle pods first and Karpenter leaves pods mid-turn alone. Without it the agent logs one warning and still drains on SIGTERM. Off by default because Kubernetes lets an installer grant only what it holds itself: if the identity running `helm upgrade` lacks `patch` on `pods/status`, turning this on fails the upgrade and rolls it back. Turn it on where the installer holds that permission. It needs the agent's own service account: the render fails if the binding would go to `default`. The SA token is projected into the agent container only (never the dind sidecar) and the agent hides it from tenant commands; note that the agent's documented break-glass `CCA_DISABLE_BWRAP=true` removes that hiding, so pair it with `rbac.create=false`. A busy pod is held for up to `terminationGracePeriodSeconds` on every removal and keeps `do-not-disrupt` on its node for as long as its work runs: set the Karpenter NodePool `terminationGracePeriod`, and expect EKS managed node group updates (15-minute drain limit) to need a longer window or `force` while agents are mid-turn |
 | `backend.topologySpreadConstraints` / `duploAgent.topologySpreadConstraints` | `[]` | Optional pod spread (raw k8s syntax); recommended with gracefulDrain + `replicaCount >= 2` |
-| `backend.activeStandby.enabled` | `false` | Run this install's backend as one half of an active/standby pair across two clusters. See [Backend active/standby across two clusters](#backend-activestandby-across-two-clusters) |
+| `backend.activeStandby.enabled` | `false` | Run this install's backend as one half of an active/standby pair across two clusters. More than one backend pod in an install is lease-gated without this flag. See [Backend active/standby across two clusters](#backend-activestandby-across-two-clusters) |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
 | `config.googleCloudProject` | `""` | GCP project ID for Vertex AI calls. Required when `config.cloudProvider=GCP` |
 | `gateway.enabled` | `false` | Enable Gateway API resources (Gateway + HTTPRoute) — GCP GKE only |
@@ -1430,42 +1430,56 @@ server first, then `helm upgrade` with the new value.
 ## Backend active/standby across two clusters
 
 The backend can run as an active/standby pair: one install of this chart in each of two clusters, both using the
-same MongoDB and the same file store. Exactly one backend serves at a time. This is disaster recovery across
-clusters, not scaling: it does not add backend replicas inside one cluster. The other starts nothing but a small
-listener that answers health checks, and takes over when the active one stops.
+same MongoDB and the same file store. Exactly one backend serves at a time. The other starts nothing but a small
+listener that answers health checks, and takes over when the active one stops. This is disaster recovery across
+clusters, not scaling.
 
 | Key | Default | Description |
 |-----|---------|-------------|
 | `backend.activeStandby.enabled` | `false` | Run this install's backend as one half of an active/standby pair. Needs a backend image that supports it |
 
-Set it in **both** installs, with these also in place (the render fails otherwise):
+Set it in **both** installs, with these also in place:
 
 - **A MongoDB both clusters reach.** `mongodb.enabled=false`, `mongodb.selfHosted.enabled=false`, and the shared
   database in `secrets.mongoDbConnectionString` (or the `MongoDB__ConnectionString` key of `secrets.existingSecret`).
-  An in-cluster MongoDB belongs to one cluster and cannot be shared.
-- **One backend replica per install.** `backend.replicaCount=1` and `backend.hpa.enabled=false`. The standby is the
-  backend in the other cluster. Two replicas inside one install are not supported: readiness cannot tell the active
-  backend from a standby, so the Service would send part of the traffic to the standby.
+  An in-cluster MongoDB belongs to one cluster and cannot be shared; the render fails if one is enabled.
 - **The same file store, version, secrets and public address** in both installs.
 
-### What the flag changes
+### When the backend runs lease-gated
 
-| | Off | On |
-|---|---|---|
-| Backend env | unchanged | `HighAvailability__Enabled=true` |
-| ALB health check (`alb.ingress.kubernetes.io/healthcheck-path`) | `/healthz` | `/readyz` |
-| GKE `HealthCheckPolicy` request path | `/healthz` | `/readyz` |
-| Pod liveness, readiness and startup probes | `/healthz` | `/healthz` (unchanged) |
-| Rollout strategy | surge of one | surge of one (unchanged) |
+The chart sets `HighAvailability__Enabled=true` on the backend, so that only the pod holding the lease serves, in
+two cases:
 
-Only the active backend answers 200 on `/readyz`; a standby answers 503 there and 200 on `/healthz`. The pod's own
-probes stay on `/healthz` on purpose: every pod is Ready, so `helm upgrade --wait` and rollouts complete in the
-standby cluster too. Which cluster users reach is decided by the load balancer in front of both clusters, and it
-must check `/readyz`. A load balancer the chart does not create (a global traffic manager, DNS failover) has to be
-pointed at `/readyz` by hand.
+- `backend.activeStandby.enabled=true`, or
+- this install can run more than one backend pod: `backend.replicaCount` above 1, or `backend.hpa.enabled=true`.
 
-An upgrade of the active install surges a new backend pod, which stands by. When the old pod stops it releases the
-lease, and the new pod takes over and starts. The service is unavailable for one backend start.
+The second case needs no flag. Several backend pods on one database and one file store must not all serve, so the
+chart gates them by itself. Extra replicas are standbys that take over when the active pod fails; they do not add
+capacity, and an HPA only adds standbys.
+
+### What changes
+
+| | One pod, flag off | Flag on, one pod per install | More than one pod in the install |
+|---|---|---|---|
+| Backend env | unchanged | `HighAvailability__Enabled=true` | `HighAvailability__Enabled=true` |
+| ALB health check and GKE `HealthCheckPolicy` path | `/healthz` | `/readyz` | `/readyz` |
+| Pod readiness probe | `/healthz` | `/healthz` | `/readyz` |
+| Pod liveness and startup probes | `/healthz` | `/healthz` | `/healthz` |
+| Rollout `maxUnavailable` | `0` | `0` | `100%` |
+
+Only the active backend answers 200 on `/readyz`; a standby answers 503 there and 200 on `/healthz`.
+
+- **One pod per install.** Readiness stays on `/healthz`, so the standby in the second cluster is Ready and
+  `helm upgrade --wait` and rollouts complete there. Which cluster users reach is decided by the load balancer in
+  front of both clusters, and it must check `/readyz`. A load balancer the chart does not create (a global traffic
+  manager, DNS failover) has to be pointed at `/readyz` by hand.
+- **More than one pod in the install.** The Service has to send in-cluster calls to the active pod only, so
+  readiness moves to `/readyz`. The standbys are then never Ready: the Deployment shows `1/2` for as long as it runs,
+  and tools that wait for every replica (Argo CD health, `kubectl rollout status`) may report it as still progressing.
+  A rollout replaces all backend pods at once, because new pods cannot become Ready while the old active one holds
+  the lease.
+
+Either way an upgrade makes the service unavailable for one backend start.
 
 ### Ordering a takeover from the standby
 

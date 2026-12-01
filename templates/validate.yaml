@@ -52,17 +52,10 @@ here, at render time, with a message naming the value. */}}
   {{- fail (printf "bootstrap.networkEgress.enabled must be true or false (unquoted); got %q. It seeds the Global network-egress toggle on first startup (DUPLOAI-5259)." (toString $egressSeed)) }}
 {{- end }}
 
-{{- /* Active/standby backend. Two installs (one per cluster) share one database and one file store, and only one
-backend serves at a time. The pod's readiness stays on /healthz, so inside one cluster the Service cannot tell the
-active backend from a standby: more than one replica per install would send part of the traffic to a standby. */}}
+{{- /* Active/standby pair: one install per cluster, both on one database and one file store. An in-cluster MongoDB
+belongs to one cluster, so each install would get its own database and its own lease, and both backends would serve. */}}
 {{- if .Values.backend.activeStandby.enabled }}
   {{- if or .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled }}
     {{- fail "backend.activeStandby.enabled needs a MongoDB that every install of the pair can reach. An in-cluster MongoDB belongs to one cluster only: set mongodb.enabled=false and mongodb.selfHosted.enabled=false, and give the shared database in secrets.mongoDbConnectionString (or in the MongoDB__ConnectionString key of secrets.existingSecret)." }}
-  {{- end }}
-  {{- if gt (int .Values.backend.replicaCount) 1 }}
-    {{- fail "backend.activeStandby.enabled supports one backend replica per install (backend.replicaCount=1). The standby runs in the second install, in the other cluster." }}
-  {{- end }}
-  {{- if .Values.backend.hpa.enabled }}
-    {{- fail "backend.activeStandby.enabled cannot be combined with backend.hpa.enabled: only one backend serves at a time, so scaling out adds no capacity." }}
   {{- end }}
 {{- end }}

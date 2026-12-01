@@ -1351,7 +1351,13 @@ ReadWriteOnce storage class hard-deadlocks the rollout until the progress deadli
 strategy:
   type: RollingUpdate
   rollingUpdate:
+    {{- if .allUnavailable }}
+    # Only the pod that holds the lease is ever Ready, so the new pods stay unready until the old
+    # active one is gone. Anything less than "all may be unavailable" would stall the rollout.
+    maxUnavailable: 100%
+    {{- else }}
     maxUnavailable: 0
+    {{- end }}
     maxSurge: 1
 {{- if .root.Values.gracefulDrain.enabled }}
 progressDeadlineSeconds: {{ add (int .component.terminationGracePeriodSeconds) 600 }}
@@ -1785,11 +1791,42 @@ Role or ClusterRole (and so its binding) renders. A collector with no rules may 
 {{- end }}
 
 {{/*
+"true" when this install can run more than one backend pod: a fixed replica count above one, or the HPA.
+*/}}
+{{- define "duplo-ai-helpdesk.backend.multiReplica" -}}
+{{- if or .Values.backend.hpa.enabled (gt (int .Values.backend.replicaCount) 1) -}}true{{- end -}}
+{{- end }}
+
+{{/*
+"true" when the backend must run lease-gated (HighAvailability__Enabled): exactly one backend serves and the
+others stand by. That is the case for an active/standby pair across clusters (backend.activeStandby.enabled), and
+whenever one install runs more than one backend pod, since two serving backends would share one database and
+one file store.
+*/}}
+{{- define "duplo-ai-helpdesk.backend.leaseGated" -}}
+{{- if or .Values.backend.activeStandby.enabled (include "duplo-ai-helpdesk.backend.multiReplica" .) -}}true{{- end -}}
+{{- end }}
+
+{{/*
 Path an external load balancer checks to decide whether to send users to a backend pod.
-With active/standby only the active backend answers 200 on /readyz; a standby answers 503 there
-and 200 on /healthz, so /healthz would keep the standby in rotation. The pod's own probes stay on
-/healthz either way, so every pod is Ready and rollouts and `helm --wait` complete.
+A lease-gated backend answers 200 on /readyz only while it is the active one; a standby answers 503 there
+and 200 on /healthz, so /healthz would keep the standby in rotation.
 */}}
 {{- define "duplo-ai-helpdesk.backend.loadBalancerHealthPath" -}}
-{{- if .Values.backend.activeStandby.enabled -}}/readyz{{- else -}}/healthz{{- end -}}
+{{- if include "duplo-ai-helpdesk.backend.leaseGated" . -}}/readyz{{- else -}}/healthz{{- end -}}
+{{- end }}
+
+{{/*
+The backend pod's readiness probe. With one pod per install it is the configured probe (/healthz), so a standby in
+the second cluster is Ready and rollouts and `helm --wait` complete there. With several pods in one install the
+Service has to send in-cluster calls to the active pod only, so readiness moves to /readyz. Its timeout is raised
+above the 3 s the backend allows its own database check.
+*/}}
+{{- define "duplo-ai-helpdesk.backend.readinessProbe" -}}
+{{- $probe := deepCopy .Values.backend.readinessProbe -}}
+{{- if and (include "duplo-ai-helpdesk.backend.multiReplica" .) $probe.httpGet -}}
+{{- $_ := set $probe.httpGet "path" "/readyz" -}}
+{{- if not $probe.timeoutSeconds }}{{- $_ := set $probe "timeoutSeconds" 4 -}}{{- end -}}
+{{- end -}}
+{{- toYaml $probe -}}
 {{- end }}
