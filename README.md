@@ -970,6 +970,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `externalClickhouse.connectionUrl` | `""` | ADO.NET-style connection string for an external ClickHouse. Only read when `clickhouse.enabled=false` and `secrets.existingSecret` is unset |
 | `externalClickhouse.existingSecret` | `""` | Secret holding the connection string instead, read the same way the bundled ClickHouse is, and this works regardless of `secrets.existingSecret` |
 | `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
+| `config.auditIncludeGetRequests` | `false` | Also audit successful GET requests (`Audit__Http__IncludeGetRequests`). Writes and failed requests of any method are always audited. GET traffic is far higher than writes and shares the audit queue (10,000 events, oldest dropped when full), so turn it on per environment and watch volume. The api-usage collector stream carries these events. A `backend.extraEnv` entry of the same name still wins |
 | `busyboxImage.repository` | `quay.io/duplocloud/dhi-busybox` | Hardened busybox (Docker Hardened Images `busybox:1-debian13`, multi-arch, mirrored to Quay under a `dhi-` name, so the source of a tag is clear from its name) for the MongoDB waits and the Bedrock subscription job's shell. Runs as uid 65532, read-only root, no capabilities |
 | `busyboxImage.tag` | `1-debian13` | busybox image tag |
 | `busyboxImage.digest` | `""` | Optional digest pin; replaces the tag when set |

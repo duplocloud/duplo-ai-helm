@@ -30,6 +30,8 @@ data:
   Audit__ClickHouse__Enabled: {{ or .Values.clickhouse.enabled (ne .Values.externalClickhouse.connectionUrl "") (ne .Values.externalClickhouse.existingSecret "") (ne .Values.secrets.clickHouseConnectionString "") | quote }}
   Audit__ClickHouse__TableName: {{ .Values.config.auditClickHouseTableName | quote }}
   Audit__ClickHouse__RetentionDays: {{ .Values.config.auditClickHouseRetentionDays | quote }}
+  {{- /* Its own scalar, so a channel or customer file can turn it on without replacing backend.extraEnv (a list: setting it replaces every entry). An extraEnv entry of the same name still wins, since env overrides envFrom. */}}
+  Audit__Http__IncludeGetRequests: {{ .Values.config.auditIncludeGetRequests | default false | quote }}
   {{- /* Gated on langfuse-stack.enabled alone: only Langfuse itself creates the traces/observations
          tables session search reads. clickhouse.enabled (needed by Audit Trail too) or a set
          existingSecret says nothing about whether those tables exist -- with ClickHouse up but no

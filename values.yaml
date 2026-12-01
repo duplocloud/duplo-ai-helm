@@ -222,6 +222,7 @@ config:
   authIdpSyncOktaDomain: ''
   auditClickHouseTableName: audit_events
   auditClickHouseRetentionDays: '90'
+  auditIncludeGetRequests: false
 secrets:
   existingSecret: ''
   mongoDbConnectionString: ''
