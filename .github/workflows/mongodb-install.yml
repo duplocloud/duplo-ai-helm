@@ -39,7 +39,7 @@ jobs:
             repositoryKey: mongodb.selfHosted.hardenedImage.repository
             repository: quay.io/duplocloud/dhi-mongodb
             hardened: 'true'
-            toolsImage: quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-8b19fefa7e92
+            toolsImage: quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-a51179ea3527
             backupImage: ''
           - name: upstream
             repositoryKey: mongodb.selfHosted.image.repository
@@ -287,7 +287,7 @@ jobs:
       NS: mongo-migrate
       RELEASE: hd
       UPSTREAM_TOOLS: quay.io/duplocloud/mongodb:7.0.14
-      HARDENED_TOOLS: quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-8b19fefa7e92
+      HARDENED_TOOLS: quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-a51179ea3527
     steps:
       - uses: actions/checkout@v4
 
@@ -578,8 +578,29 @@ jobs:
             --eval 'print("bitnami marker after the refusal: " + db.getSiblingDB("kindcheck").marker.findOne({k: "migration-proof"}).n)' \
             | tee /tmp/marker3.txt
           grep -q '^bitnami marker after the refusal: 43$' /tmp/marker3.txt
+          grep -q 'mongodb.selfHosted.overwriteConflictingDatabaseOnMigrate=true' /tmp/remove-hook.log
           echo "- a second move onto the kept data claim failed in its hook's first pod, and Bitnami kept serving:" \
             "$(cat /tmp/marker3.txt)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: overwriteConflictingDatabaseOnMigrate replaces the kept copy and dumps the live Bitnami server
+        run: |
+          set -euo pipefail
+          source /tmp/pods.sh
+          helm upgrade "$RELEASE" . --namespace "$NS" -f /tmp/common.yaml \
+            --set mongodb.selfHosted.overwriteConflictingDatabaseOnMigrate=true || {
+            kubectl -n "$NS" logs -l app.kubernetes.io/component=mongodb-migrate --tail=50 || true
+            kubectl -n "$NS" describe job -l app.kubernetes.io/component=mongodb-migrate | tail -20 || true
+            exit 1; }
+          kubectl -n "$NS" rollout status statefulset/"$RELEASE"-mongodb-selfhosted --timeout=300s
+          if kubectl -n "$NS" get deployment "$RELEASE"-mongodb >/dev/null 2>&1; then
+            echo "::error::the Bitnami deployment is still there"; exit 1
+          fi
+          mongosh_pod "$HARDENED_TOOLS" marker-read-discard "$SELFHOSTED_URI" \
+            --eval 'print("discard marker: " + db.getSiblingDB("kindcheck").marker.findOne({k: "migration-proof"}).n)' \
+            | tee /tmp/marker-discard.txt
+          grep -q '^discard marker: 43$' /tmp/marker-discard.txt
+          echo "- overwriteConflictingDatabaseOnMigrate replaced the kept copy with the live Bitnami server:" \
+            "$(cat /tmp/marker-discard.txt)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: A fresh install with secrets.existingSecret and no root password is refused
         run: |

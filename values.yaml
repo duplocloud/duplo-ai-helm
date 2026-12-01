@@ -311,6 +311,7 @@ mongodb:
     enabled: true
     hardened: true
     migrateFromBitnami: true
+    overwriteConflictingDatabaseOnMigrate: false
     image:
       repository: quay.io/duplocloud/mongodb
       tag: 7.0.14-p1
@@ -320,10 +321,10 @@ mongodb:
       pullPolicy: IfNotPresent
     hardenedImage:
       repository: quay.io/duplocloud/dhi-mongodb
-      tag: 8.0-debian13-e75a052ad017
-      toolsTag: 8.0-debian13-compat-8b19fefa7e92
-      digest: sha256:e75a052ad0179726ff0e7cb340edc4cb1929006075a18cb740f020813af7fa78
-      toolsDigest: sha256:8b19fefa7e92fd1540a777bcb765b0da67eae80800e7405a4a8c03ebfb9816cc
+      tag: 8.0-debian13-e71410c07a58
+      toolsTag: 8.0-debian13-compat-a51179ea3527
+      digest: sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9
+      toolsDigest: sha256:a51179ea35275ef04c3ad956b6a04c51e0673d759287d0225d65bb09828e5e9a
     extraArgs: []
     resources:
       requests:
