@@ -2221,6 +2221,15 @@ else
   fail "authority trims every trailing slash"
 fi
 
+assert_has "GET auditing is off by default" cfg-default 'Audit__Http__IncludeGetRequests: "false"'
+render cfg-get-on templates/configmap.yaml --set config.auditIncludeGetRequests=true
+assert_has "config.auditIncludeGetRequests=true turns GET auditing on" cfg-get-on 'Audit__Http__IncludeGetRequests: "true"'
+# The point of the dedicated value: it must not touch backend.extraEnv, a list that a values override replaces whole.
+render backend-get-on templates/backend/deployment.yaml --set config.auditIncludeGetRequests=true \
+  --set 'backend.extraEnv[0].name=KEEP_ME' --set 'backend.extraEnv[0].value=1'
+assert_has "turning GET auditing on leaves a customer's backend.extraEnv entries alone" backend-get-on 'name: KEEP_ME'
+assert_lacks "GET auditing is not injected through backend env" backend-get-on 'Audit__Http__IncludeGetRequests'
+
 # A blank list item is a YAML null; `quote` skips nil, which would render a key with no value and
 # make the API server reject the ConfigMap (data values must be strings).
 render cfg-blank-denied templates/configmap.yaml \
