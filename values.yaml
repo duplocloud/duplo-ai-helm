@@ -67,7 +67,7 @@ backend:
     retryDelaySeconds: 10
     resources: {}
   replicaCount: 1
-  highAvailability:
+  activeStandby:
     enabled: false
   terminationGracePeriodSeconds: 1800
   preStopSleepSeconds: 30

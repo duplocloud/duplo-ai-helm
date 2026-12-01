@@ -1791,5 +1791,5 @@ and 200 on /healthz, so /healthz would keep the standby in rotation. The pod's o
 /healthz either way, so every pod is Ready and rollouts and `helm --wait` complete.
 */}}
 {{- define "duplo-ai-helpdesk.backend.loadBalancerHealthPath" -}}
-{{- if .Values.backend.highAvailability.enabled -}}/readyz{{- else -}}/healthz{{- end -}}
+{{- if .Values.backend.activeStandby.enabled -}}/readyz{{- else -}}/healthz{{- end -}}
 {{- end }}

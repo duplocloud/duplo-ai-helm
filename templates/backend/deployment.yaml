@@ -138,7 +138,7 @@ spec:
           {{- end }}
           env:
             # This pod's own image tag; reported on /v1/aistudio/version (images are retagged, not rebuilt).
-            {{- if .Values.backend.highAvailability.enabled }}
+            {{- if .Values.backend.activeStandby.enabled }}
             # Active/standby: this backend serves only while it holds the lease in the shared database.
             - name: HighAvailability__Enabled
               value: "true"
