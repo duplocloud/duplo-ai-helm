@@ -26,6 +26,9 @@ metadata:
     app.kubernetes.io/component: {{ . }}
 spec:
   default:
+    {{- with $.Values.gateway.timeoutSec }}
+    timeoutSec: {{ int . }}
+    {{- end }}
     logging:
       {{- if $.Values.gateway.logging.enabled }}
       enabled: true

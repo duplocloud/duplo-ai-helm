@@ -1077,6 +1077,17 @@ assert_has "logging.enabled logs the backend Service's requests at sampleRate" g
     name: test-helpdesk-backend'
 assert_has "logging covers the internal Gateway's duplo-agent Service" gw-log 'name: test-helpdesk-duplo-agent'
 
+# GKE's load balancer cuts a request off after 30 s by default. The agent's approval and ask_human callbacks wait on
+# the backend for up to 1860 s, so every backend Service gets gateway.timeoutSec (1900 by default).
+assert_has "backend Services get the default 1900 s request timeout" gw-log-off '
+  default:
+    timeoutSec: 1900
+    logging:'
+render gw-timeout templates/gateway/logging-policy.yaml "${GATEWAY[@]}" --set gateway.timeoutSec=600
+assert_has "gateway.timeoutSec sets the request timeout" gw-timeout 'timeoutSec: 600'
+render gw-timeout-off templates/gateway/logging-policy.yaml "${GATEWAY[@]}" --set gateway.timeoutSec=0
+assert_lacks "gateway.timeoutSec=0 leaves GKE's default" gw-timeout-off 'timeoutSec:'
+
 # duploAgent.callbackBaseUrl overrides AGENT_CALLBACK_BASE_URL, which the agent also hands to
 # skills as DUPLO_HOST, so it is limited to standalone installs and checked at render time.
 AGENT_DEPLOYMENT=templates/duplo-agent/deployment.yaml
