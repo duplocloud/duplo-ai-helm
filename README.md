@@ -171,6 +171,11 @@ by hand with the URL and key the upgrade's NOTES print. **Argo CD and other `hel
 `qdrant.auth.existingSecret` (or `qdrant.enabled=false`) first, or every render generates a new Qdrant key and
 restarts Qdrant with it, leaving the registered provider with a stale key.
 
+A Helm upgrade keeps the Qdrant volumeClaimTemplate already on the StatefulSet, so its size stays when
+`qdrant.persistence.size` differs. Setting `qdrant.persistence.storageClass` to a class other than the one
+on the installed claim fails the render. `helm template` and Argo CD do not see the cluster, so they
+render the chart values and the upgrade is rejected when those differ from the installed claim.
+
 **The Bedrock subscription job now subscribes Cohere Embed v4.** Knowledge Base embedding uses `cohere.embed-v4:0`,
 an AWS Marketplace model, and the agent's role cannot subscribe the account itself, so without the agreement every
 document stays unindexed. `bedrockSubscription.models` now includes it and drops ids Bedrock no longer serves. Helm

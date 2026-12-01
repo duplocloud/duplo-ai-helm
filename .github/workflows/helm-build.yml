@@ -81,6 +81,16 @@ jobs:
           ext=$(helm template test . "${base[@]}" --set qdrant.auth.existingSecret=ext \
             --set qdrant.auth.existingSecretKey=QKEY --show-only templates/qdrant/statefulset.yaml)
           grep -q 'name: ext$' <<<"$ext" && grep -q 'key: QKEY$' <<<"$ext"
+          sts=$(helm template test . "${base[@]}" --show-only templates/qdrant/statefulset.yaml)
+          # lookup is empty here. qdrant-claim.yml renders the installed claim on kind.
+          grep -q 'storage: 25Gi' <<<"$sts"
+          if grep -q 'storageClassName:' <<<"$sts"; then
+            echo "::error::default qdrant claim renders storageClassName"
+            exit 1
+          fi
+          sc=$(helm template test . "${base[@]}" --set qdrant.persistence.storageClass=test-sc \
+            --show-only templates/qdrant/statefulset.yaml)
+          grep -q 'storageClassName: "test-sc"' <<<"$sc"
           expect_fail() {
             local want=$1; shift
             if msg=$(helm template test . "${base[@]}" "$@" 2>&1 >/dev/null); then
