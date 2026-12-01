@@ -929,6 +929,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `backend.podDisruptionBudget.enabled` / `duploAgent.podDisruptionBudget.enabled` | `false` / `true` | PDBs (`maxUnavailable: 1`): a node drain evicts one pod at a time. The agent's is on by default (a no-op at one replica); the backend's is opt-in |
 | `duploAgent.rbac.create` | `false` | Role + RoleBinding (`patch` on `pods/status` in the namespace — RBAC cannot be narrowed to the pod's own annotations, but the status subresource keeps annotations and discards spec changes, so the Role cannot swap another pod's image) so the agent can annotate its own pod with how busy it is (`controller.kubernetes.io/pod-deletion-cost`; `karpenter.sh/do-not-disrupt` while a turn runs): a scale-down removes idle pods first and Karpenter leaves pods mid-turn alone. Without it the agent logs one warning and still drains on SIGTERM. Off by default because Kubernetes lets an installer grant only what it holds itself: if the identity running `helm upgrade` lacks `patch` on `pods/status`, turning this on fails the upgrade and rolls it back. Turn it on where the installer holds that permission. It needs the agent's own service account: the render fails if the binding would go to `default`. The SA token is projected into the agent container only (never the dind sidecar) and the agent hides it from tenant commands; note that the agent's documented break-glass `CCA_DISABLE_BWRAP=true` removes that hiding, so pair it with `rbac.create=false`. A busy pod is held for up to `terminationGracePeriodSeconds` on every removal and keeps `do-not-disrupt` on its node for as long as its work runs: set the Karpenter NodePool `terminationGracePeriod`, and expect EKS managed node group updates (15-minute drain limit) to need a longer window or `force` while agents are mid-turn |
 | `backend.topologySpreadConstraints` / `duploAgent.topologySpreadConstraints` | `[]` | Optional pod spread (raw k8s syntax); recommended with gracefulDrain + `replicaCount >= 2` |
+| `backend.highAvailability.enabled` | `false` | Run this install's backend as one half of an active/standby pair across two clusters. See [Backend active/standby across two clusters](#backend-activestandby-across-two-clusters) |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
 | `config.googleCloudProject` | `""` | GCP project ID for Vertex AI calls. Required when `config.cloudProvider=GCP` |
 | `gateway.enabled` | `false` | Enable Gateway API resources (Gateway + HTTPRoute) — GCP GKE only |
@@ -1425,6 +1426,61 @@ effectively write-once — the bootstrap init container creates the root user on
 when `/data/db` is empty. Rotate by running `db.changeUserPassword()` on the
 server first, then `helm upgrade` with the new value.
 
+
+## Backend active/standby across two clusters
+
+The backend can run as an active/standby pair: one install of this chart in each of two clusters, both using the
+same MongoDB and the same file store. Exactly one backend serves at a time. The other starts nothing but a small
+listener that answers health checks, and takes over when the active one stops.
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `backend.highAvailability.enabled` | `false` | Run this install's backend as one half of an active/standby pair. Needs a backend image that supports it |
+
+Set it in **both** installs, with these also in place (the render fails otherwise):
+
+- **A MongoDB both clusters reach.** `mongodb.enabled=false`, `mongodb.selfHosted.enabled=false`, and the shared
+  database in `secrets.mongoDbConnectionString` (or the `MongoDB__ConnectionString` key of `secrets.existingSecret`).
+  An in-cluster MongoDB belongs to one cluster and cannot be shared.
+- **One backend replica per install.** `backend.replicaCount=1` and `backend.hpa.enabled=false`. The standby is the
+  backend in the other cluster. Two replicas inside one install are not supported: readiness cannot tell the active
+  backend from a standby, so the Service would send part of the traffic to the standby.
+- **The same file store, version, secrets and public address** in both installs.
+
+### What the flag changes
+
+| | Off | On |
+|---|---|---|
+| Backend env | unchanged | `HighAvailability__Enabled=true` |
+| ALB health check (`alb.ingress.kubernetes.io/healthcheck-path`) | `/healthz` | `/readyz` |
+| GKE `HealthCheckPolicy` request path | `/healthz` | `/readyz` |
+| Pod liveness, readiness and startup probes | `/healthz` | `/healthz` (unchanged) |
+| Rollout strategy | surge of one | surge of one (unchanged) |
+
+Only the active backend answers 200 on `/readyz`; a standby answers 503 there and 200 on `/healthz`. The pod's own
+probes stay on `/healthz` on purpose: every pod is Ready, so `helm upgrade --wait` and rollouts complete in the
+standby cluster too. Which cluster users reach is decided by the load balancer in front of both clusters, and it
+must check `/readyz`. A load balancer the chart does not create (a global traffic manager, DNS failover) has to be
+pointed at `/readyz` by hand.
+
+An upgrade of the active install surges a new backend pod, which stands by. When the old pod stops it releases the
+lease, and the new pod takes over and starts. The service is unavailable for one backend start.
+
+### Ordering a takeover from the standby
+
+A standby takes over by itself when the active backend stops, or after about 30 seconds when it disappears. To move
+the active role to the standby while the other backend is still running, order it on the standby pod. The route has
+no credential check and answers only callers on the pod's own loopback interface, which is what a port-forward is:
+
+```bash
+kubectl port-forward deploy/<release>-backend 60021:60021 &
+curl -s localhost:60021/v1/aistudio/ha/status            # who holds the lease
+curl -s -X POST localhost:60021/v1/aistudio/ha/takeover  # 202: this backend now holds the lease
+```
+
+The standby waits about 25 seconds before it starts, so the previous active backend has stopped first; that one
+exits when it sees it lost the lease and comes back as the standby. A second call answers 409. A 503 means the
+write to the database was not confirmed: check `ha/status` to see who holds the lease. The route does not exist on the active backend.
 
 ## Agent API Authentication
 

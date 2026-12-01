@@ -1783,3 +1783,13 @@ Role or ClusterRole (and so its binding) renders. A collector with no rules may 
 {{- fail "collector.serviceAccount.name is required when collector.serviceAccount.create=false and collector.rbac rules are set, so the collector's grant never reaches pods running as the namespace's default ServiceAccount" -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+Path an external load balancer checks to decide whether to send users to a backend pod.
+With active/standby only the active backend answers 200 on /readyz; a standby answers 503 there
+and 200 on /healthz, so /healthz would keep the standby in rotation. The pod's own probes stay on
+/healthz either way, so every pod is Ready and rollouts and `helm --wait` complete.
+*/}}
+{{- define "duplo-ai-helpdesk.backend.loadBalancerHealthPath" -}}
+{{- if .Values.backend.highAvailability.enabled -}}/readyz{{- else -}}/healthz{{- end -}}
+{{- end }}
