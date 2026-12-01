@@ -1314,7 +1314,13 @@ qdrant:
       memory: 2Gi
   extraEnv: []
   podAnnotations: {}
-  podSecurityContext: {}
+  # The hardened image runs as 65532 and a new volume is owned by root: fsGroup lets Qdrant write its storage.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    fsGroupChangePolicy: OnRootMismatch
   securityContext: {}
   nodeSelector: {}
   tolerations: []

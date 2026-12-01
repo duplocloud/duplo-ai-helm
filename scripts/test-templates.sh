@@ -3187,6 +3187,9 @@ render qdrant-default templates/qdrant/statefulset.yaml
 assert_has "Qdrant runs by default" qdrant-default 'name: test-helpdesk-qdrant'
 assert_has "Qdrant pulls the pinned Quay digest" qdrant-default \
   'image: "quay.io/duplocloud/dhi-qdrant@sha256:6bc2ad33d34ffb4f726ced46b4646333ca4974e7901b2fa634705e2f951c155c"'
+# The hardened image runs as 65532 and a new volume is root-owned, so the pod's fsGroup must let it write storage/.
+assert_has "Qdrant can write its volume (fsGroup 65532)" qdrant-default 'fsGroup: 65532'
+assert_has "Qdrant runs as the image's non-root user" qdrant-default 'runAsUser: 65532'
 
 render frs-qdrant-existing "$FRS_JOB" "${FRS_ARGS[@]}" \
   --set qdrant.auth.existingSecret=my-qdrant --set qdrant.auth.existingSecretKey=key
