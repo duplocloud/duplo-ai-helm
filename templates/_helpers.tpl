@@ -715,8 +715,8 @@ Fail at render time instead. */}}
 {{- /* Fail fast when the Filestore CSI driver is missing. lookup returns nothing offline
      (helm template / client dry-run), so only check when the API server is reachable. Install only: upgrades run as
      the namespaced helpdesk-upgrader ServiceAccount, which cannot read cluster-scoped objects, and there lookup fails
-     the render with Forbidden instead of returning nothing (DUPLOAI-5979). and stops at the first false argument, so
-     an upgrade makes no lookup here. The cost: an upgrade that turns filestore on for an existing release gets no
+     the render with Forbidden instead of returning nothing (DUPLOAI-5979). The `and` stops at its first false argument,
+     so an upgrade makes no lookup here. The cost: an upgrade that turns filestore on for an existing release gets no
      fail-fast, and on a cluster without the driver its PVC stays Pending until helm --wait times out. */}}
 {{- if and .Release.IsInstall (lookup "v1" "Namespace" "" "kube-system") (not (lookup "storage.k8s.io/v1" "CSIDriver" "" "filestore.csi.storage.gke.io")) }}
 {{- fail "filestore.enabled=true but the filestore.csi.storage.gke.io CSIDriver is not installed. Enable the GKE addon: gcloud container clusters update <cluster> --update-addons=GcpFilestoreCsiDriver=ENABLED" }}

@@ -2675,6 +2675,20 @@ render fs-named-pvc templates/backend/pvc.yaml "${FILESTORE[@]}" \
   --set filestore.storageClass.create=false --set filestore.storageClass.name=filestore-rwx
 assert_contains "filestore: create=false with a name uses that class" fs-named-pvc 'storageClassName: "filestore-rwx"'
 
+# A named class is looked up cluster-wide, which a namespaced upgrader identity can't do, so only an install renders
+# it. A release-derived class needs no lookup and renders on every upgrade.
+render fs-named-install templates/backend/filestore.yaml "${FILESTORE[@]}" --set filestore.storageClass.name=shared-filestore
+assert_contains "filestore: an install renders the named StorageClass" fs-named-install "name: shared-filestore"
+# A whole-chart render, since the template renders nothing. The MongoDB sub-chart refuses an offline upgrade render.
+render_all fs-named-upgrade "${FILESTORE[@]}" --set filestore.storageClass.name=shared-filestore --is-upgrade \
+  --set mongodb.enabled=false
+assert_lacks "filestore: an upgrade does not render the named StorageClass" fs-named-upgrade "kind: StorageClass"
+assert_contains "filestore: the upgraded PVC still asks for the named class" fs-named-upgrade \
+  'storageClassName: "shared-filestore"'
+render fs-derived-upgrade templates/backend/filestore.yaml "${FILESTORE[@]}" --is-upgrade
+assert_contains "filestore: an upgrade renders the release-derived StorageClass" fs-derived-upgrade \
+  "name: default-test-helpdesk-filestore"
+
 # Existing instance: a static PV pre-bound to the backend PVC, and no StorageClass.
 render fs-existing-pv templates/backend/filestore.yaml "${FILESTORE[@]}" "${FS_EXISTING[@]}"
 render fs-existing-pvc templates/backend/pvc.yaml "${FILESTORE[@]}" "${FS_EXISTING[@]}"
