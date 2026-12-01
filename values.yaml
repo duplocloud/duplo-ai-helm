@@ -160,7 +160,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: rc-1.0.0-c9c011d
+    tag: rc-1.0.0-6ac966b
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -380,13 +380,10 @@ clickhouse:
   tolerations: *id001
   podAnnotations: {}
   affinity: {}
-  # A string is tpl-rendered against these values. An explicit map, including {}, replaces it instead of merging.
-  # The isolation check reads the same value.
   nodeSelector: '{{- toYaml .Values.global.nodeSelector }}'
   auth:
     username: audit
     password: ''
-  # 500m/1024Mi request. Langfuse shares this pod for trace storage.
   resources:
     requests:
       cpu: 500m
@@ -1125,8 +1122,6 @@ collector:
   terminationGracePeriodSeconds: 30
 bedrockSubscription:
   enabled: true
-  # Base model ids (not us./global. inference profiles). A Marketplace agreement covers the whole account, so the
-  # agent role can invoke these with bedrock:InvokeModel alone.
   models:
   - anthropic.claude-sonnet-5-5
   - anthropic.claude-opus-5-5
@@ -1135,7 +1130,6 @@ bedrockSubscription:
   - anthropic.claude-sonnet-4-6
   - anthropic.claude-haiku-4-5-20251001-v1:0
   - anthropic.claude-opus-4-1-20250805-v1:0
-  # Knowledge Base embedding model (DUPLOAI-5976).
   - cohere.embed-v4:0
   image:
     repository: quay.io/duplocloud/dhi-awscli
