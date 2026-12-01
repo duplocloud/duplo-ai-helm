@@ -25,4 +25,6 @@ jobs:
         run: yamllint --strict --format github .
 
       - name: Embedded config values
-        run: python scripts/check-embedded-config.py values.yaml templates/clickhouse/configmap.yaml
+        run: |
+          python scripts/check-embedded-config.py
+          python -m unittest scripts/test_check_embedded_config.py

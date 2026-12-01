@@ -12,7 +12,8 @@ is only an error under a `.xml` key; anywhere else it is probably an HTML fragme
 Every file is also scanned as text, so a chart template that is not valid YAML is still checked. A template that
 fails to parse as YAML is not an error by itself.
 
-Usage: ./scripts/check-embedded-config.py [values.yaml ...]   (defaults to values.yaml)
+Usage: ./scripts/check-embedded-config.py [file ...]
+       With no arguments, checks values.yaml and templates/clickhouse/configmap.yaml.
 """
 import re
 import sys
@@ -102,4 +103,4 @@ def main(files):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:] or ["values.yaml"]))
+    sys.exit(main(sys.argv[1:] or ["values.yaml", "templates/clickhouse/configmap.yaml"]))
