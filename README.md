@@ -474,11 +474,6 @@ The PVC's storage class and size must match what's already bound, since both are
   `kernel.apparmor_restrict_unprivileged_userns=1`, which denies the agent's bwrap sandbox its user namespace,
   and every shell command a ticket runs fails with `bwrap: setting up uid map: Permission denied`. No pod
   setting lifts it, `privileged: true` included.
-- `duploAgent.securityContext.appArmorProfile.type: Unconfined` (in the values below). AKS nodes run AppArmor,
-  Azure Linux included, and containerd's default profile denies the sandbox's mounts
-  (`bwrap: Failed to make / slave: Permission denied`). Helm merges the key into the chart's
-  `securityContext`, so the capabilities and seccomp profile stay. Amazon Linux 2023 and Bottlerocket EKS nodes
-  don't run AppArmor, so the chart leaves it unset.
 
 ```yaml
 config:
@@ -519,11 +514,6 @@ backend:
       azure.workload.identity/client-id: <MANAGED_IDENTITY_CLIENT_ID>
   podLabels:
     azure.workload.identity/use: "true"   # the AKS webhook injects the identity's token only into labelled pods
-
-duploAgent:
-  securityContext:
-    appArmorProfile:
-      type: Unconfined   # AKS AppArmor denies the bwrap sandbox's mounts; see the prerequisites
 
 mongodb:
   auth:
@@ -1231,11 +1221,15 @@ Requirements and caveats:
   and every sandboxed Bash command then fails before it runs with `bwrap: pivot_root: Operation
   not permitted`, which reads as a broken allowlist rather than a seccomp denial. `SYS_ADMIN` and
   `NET_ADMIN` are still required, and are already in `duploAgent.securityContext`.
-- **AppArmor and user namespaces on AKS.** The chart leaves AppArmor alone, which is right on Amazon
-  Linux 2023 and Bottlerocket EKS nodes, which don't run it (GKE's COS nodes do; not yet checked there).
-  AKS nodes do, and containerd's default profile denies the sandbox's mounts
-  (`bwrap: Failed to make / slave: Permission denied`), so AKS installs set
-  `duploAgent.securityContext.appArmorProfile.type: Unconfined`. Separately, Ubuntu 24.04 nodes deny unprivileged
+- **AppArmor on GKE and AKS, and user namespaces on Ubuntu 24.04.** GKE and AKS nodes run AppArmor, and
+  containerd's default profile denies the sandbox's mounts whatever capabilities the container holds: every
+  Bash command a ticket runs fails with `bwrap: Failed to make / slave: Permission denied`. So
+  `duploAgent.securityContext` sets `appArmorProfile.type: Unconfined` by default. It changes nothing on
+  Amazon Linux 2023 and Bottlerocket EKS nodes, which don't run AppArmor. The field needs Kubernetes 1.30. An
+  older cluster does not know the field, so there set `duploAgent.securityContext.appArmorProfile: null` and
+  add `container.apparmor.security.beta.kubernetes.io/duplo-agent: unconfined` to `duploAgent.podAnnotations`
+  instead. To keep the node's default profile on any cluster, set only
+  `duploAgent.securityContext.appArmorProfile: null`. Separately, Ubuntu 24.04 nodes deny unprivileged
   user namespaces through `kernel.apparmor_restrict_unprivileged_userns=1` (`bwrap: setting up uid map:
   Permission denied`), which no pod setting lifts; run AKS on Azure Linux 3. See [Azure (AKS)](#azure-aks).
 - **Why that mattered, not just tidiness.** `hostUsers: false` put the whole pod in a user

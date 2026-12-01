@@ -827,6 +827,8 @@ duploAgent:
   podAnnotations: {}
   podSecurityContext: {}
   securityContext:
+    appArmorProfile:
+      type: Unconfined
     capabilities:
       add:
       - SYS_ADMIN
