@@ -1040,8 +1040,8 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `backend.serviceAccount.annotations` | `{}` | IRSA / Workload Identity / Pod Identity annotations |
 | `xterm.hostname` | `""` | XTerm hostname (leave empty to disable) |
 | `xterm.privileged` | `false` | Run the xterm container `privileged: true` instead of the default user-namespaced pod (uid 1001, no capabilities, no privilege escalation). Only for clusters that cannot run `hostUsers: false` pods; see [XTerm without privileged mode](#xterm-without-privileged-mode) |
-| `xterm.proxy.image.tag` | `v1.0.2` | SSO proxy application image tag (1.0.0 or later, the first version that runs the proxy as three containers) |
-| `xterm.proxy.nginxImage.tag` | `v1.0.2` | SSO proxy nginx image tag, the same version as `xterm.proxy.image.tag` |
+| `xterm.proxy.image.tag` | `v1.0.3` | SSO proxy application image tag (1.0.0 or later, the first version that runs the proxy as three containers) |
+| `xterm.proxy.nginxImage.tag` | `v1.0.3` | SSO proxy nginx image tag, the same version as `xterm.proxy.image.tag` |
 | `xterm.service.targetPort` | `8080` | Port the SSO proxy container listens on; the xterm Service and GKE health check target it. The image fixes nginx on 8080, so keep the default. Replaces `xterm.proxy.port`, which now fails the render |
 | `xterm.proxy.portalHost` | `""` | Portal URL for the proxy (CORS origin and token validation); defaults to `config.authFrontendBaseUrl`; must be a plain http(s) URL |
 | `xterm.proxy.backendUrl` | `http://localhost:6060` | URL the proxy forwards authenticated requests to; must be a plain http(s) URL |
