@@ -24,3 +24,4 @@ values.local.yaml
 
 # Git worktrees for feature branches. Contents are full checkouts — never track them.
 /.worktrees/
+__pycache__/

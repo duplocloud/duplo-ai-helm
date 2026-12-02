@@ -70,7 +70,8 @@ keeps the pin off the `tenantname: ` lines the nodeSelector tests count. rbac.cl
 {{- $exts := dict
   "subchartRbac" (eq (include "duplo-ai-helpdesk.upgraderBootstrap.subchartRbac" .) "true")
   "serviceAccountToken" (eq (include "duplo-ai-helpdesk.upgraderBootstrap.serviceAccountToken" .) "true")
-  "gkeHealthCheckPolicy" (eq (toString .Values.gateway.enabled) "true") }}
+  "gkeHealthCheckPolicy" (eq (toString .Values.gateway.enabled) "true")
+  "gkeGatewayPolicy" (eq (toString .Values.gateway.enabled) "true") }}
 {{- $v := dict "releaseName" .Release.Name "provenance" "chart-bootstrap" "rbac" (dict "namespaceScopeExtensions" $exts) }}
 {{- with include "duplo-ai-helpdesk.releaseNodeSelector" . | fromYaml }}{{ $_ := set $v "nodeSelector" . }}{{ end }}
 {{- with .Values.tolerations }}{{ $_ := set $v "tolerations" . }}{{ end }}

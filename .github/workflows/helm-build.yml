@@ -67,8 +67,8 @@ jobs:
             --set backend.persistence.storageClass=standard \
             > /dev/null
 
-      # Qdrant is opt-in (qdrant.enabled=false), so the render above never touches its
-      # templates. Render it on, and assert each guard still refuses its misconfiguration --
+      # Qdrant is off by default, so render it explicitly on to test its templates, and assert each
+      # guard still refuses its misconfiguration --
       # a happy-path render alone would let a broken guard ship green.
       - name: Helm template (qdrant)
         run: |
@@ -81,6 +81,16 @@ jobs:
           ext=$(helm template test . "${base[@]}" --set qdrant.auth.existingSecret=ext \
             --set qdrant.auth.existingSecretKey=QKEY --show-only templates/qdrant/statefulset.yaml)
           grep -q 'name: ext$' <<<"$ext" && grep -q 'key: QKEY$' <<<"$ext"
+          sts=$(helm template test . "${base[@]}" --show-only templates/qdrant/statefulset.yaml)
+          # lookup is empty here. qdrant-claim.yml renders the installed claim on kind.
+          grep -q 'storage: 25Gi' <<<"$sts"
+          if grep -q 'storageClassName:' <<<"$sts"; then
+            echo "::error::default qdrant claim renders storageClassName"
+            exit 1
+          fi
+          sc=$(helm template test . "${base[@]}" --set qdrant.persistence.storageClass=test-sc \
+            --show-only templates/qdrant/statefulset.yaml)
+          grep -q 'storageClassName: "test-sc"' <<<"$sc"
           expect_fail() {
             local want=$1; shift
             if msg=$(helm template test . "${base[@]}" "$@" 2>&1 >/dev/null); then
@@ -335,7 +345,7 @@ jobs:
             --set mongodb.auth.rootPassword=ci-placeholder-password \
             --show-only templates/mongodb/statefulset.yaml \
             > /tmp/selfhosted-mongodb-hardened.yaml
-          for s in 'image: "quay.io/duplocloud/dhi-mongodb@sha256:e75a052ad0179726ff0e7cb340edc4cb1929006075a18cb740f020813af7fa78"' 'image: "quay.io/duplocloud/dhi-mongodb@sha256:8b19fefa7e92fd1540a777bcb765b0da67eae80800e7405a4a8c03ebfb9816cc"' 'key: kubernetes.io/arch' '- amd64' 'name: bootstrap' 'tcpSocket:'; do
+          for s in 'image: "quay.io/duplocloud/dhi-mongodb@sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9"' 'image: "quay.io/duplocloud/dhi-mongodb@sha256:a51179ea35275ef04c3ad956b6a04c51e0673d759287d0225d65bb09828e5e9a"' 'key: kubernetes.io/arch' '- amd64' 'name: bootstrap' 'tcpSocket:'; do
             grep -q -- "$s" /tmp/selfhosted-mongodb-hardened.yaml || { echo "::error::hardened self-hosted mongodb render lacks: $s"; exit 1; }
           done
 
@@ -399,7 +409,8 @@ jobs:
 
           # The render must actually contain the things the guards exist to protect. A guard that
           # passes because the object silently vanished is worse than no guard.
-          grep -q 'image: quay.io/duplocloud/langfuse-clickhouse:' /tmp/langfuse-render.yaml
+          image='quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa'
+          grep -q "image: \"$image\"" /tmp/langfuse-render.yaml
           grep -q 'image: "quay.io/duplocloud/langfuse:' /tmp/langfuse-render.yaml
           grep -q 'image: "quay.io/duplocloud/langfuse-worker:' /tmp/langfuse-render.yaml
           grep -q 'CREATE DATABASE IF NOT EXISTS langfuse' /tmp/langfuse-render.yaml
@@ -445,25 +456,26 @@ jobs:
           grep -A1 'name: BACKEND_CSP' /tmp/langfuse-render.yaml | grep -v 'frame-ancestors' | grep -q "default-src 'self'"
           grep -A1 'name: CORS_ENABLED' /tmp/langfuse-render.yaml | grep -q 'value: "false"'
 
-      # Audit Logs alone -- clickhouse.enabled=true with langfuse-stack.enabled=false -- is a SHIPPED path
-      # that neither render above covers: the default render has no ClickHouse and the Langfuse render has
-      # both. The clickhouse.nodeSelector guard now applies here too, so this render
-      # must (a) succeed with the key set, (b) produce zero Langfuse objects, and (c) fail with the guard's
-      # own message when the key is missing -- the upgrade regression the README's upgrade note documents.
+      # Audit Logs alone -- ClickHouse on, langfuse-stack.enabled=false -- is the SHIPPED default path, so this
+      # render leaves clickhouse.enabled unset and exercises the chart default itself. The default render above
+      # has it without a release pin, and the Langfuse render has both features. The clickhouse.nodeSelector guard
+      # applies to a pinned release, so this render must (a) succeed with the key set, (b) produce zero Langfuse
+      # objects, and (c) fail with the guard's own message when the key is missing -- the upgrade regression the
+      # README's upgrade note documents.
       - name: Helm template (audit logs only, no langfuse)
         run: |
           set -euo pipefail
           AUDIT_FLAGS=(
             --set secrets.existingSecret="ci-placeholder-secret"
             --set backend.persistence.storageClass=standard
-            --set clickhouse.enabled=true
             --set clickhouse.auth.password=ci
             --set nodeSelector.tenantname=ci
             --set clickhouse.nodeSelector.tenantname=ci
             --set mongodb.nodeSelector.tenantname=ci
           )
           helm template helpdesk . -n helpdesk "${AUDIT_FLAGS[@]}" > /tmp/audit-render.yaml
-          grep -q 'image: quay.io/duplocloud/langfuse-clickhouse:' /tmp/audit-render.yaml
+          image='quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa'
+          grep -q "image: \"$image\"" /tmp/audit-render.yaml
           grep -q 'CREATE DATABASE IF NOT EXISTS audit' /tmp/audit-render.yaml
           if grep -q 'langfuse-stack' /tmp/audit-render.yaml; then
             echo "audit-only render must not contain Langfuse objects" >&2; exit 1
@@ -476,6 +488,11 @@ jobs:
       # container silently reverting to the amd64-only Bitnami image) fails here instead of in a customer cluster.
       - name: Template assertions
         run: ./scripts/test-templates.sh
+
+      # The first-run setup Job's script (DUPLOAI-5822), against an in-process fake of the backend's admin API.
+      # Stdlib only, so the runner's python3 is enough.
+      - name: First-run setup script tests
+        run: python3 -m unittest files/first-run-setup/test_setup.py -v
 
       # The default CI render sets secrets.existingSecret, which skips secret.yaml
       # entirely. These steps exercise the chart-managed Secret path instead.
@@ -687,7 +704,8 @@ jobs:
       - name: Embedded config values
         run: |
           pip install --quiet pyyaml==6.0.2
-          python scripts/check-embedded-config.py values.yaml
+          python scripts/check-embedded-config.py
+          python -m unittest scripts/test_check_embedded_config.py
 
       # Packaged here purely to measure it. The release and dev-publish jobs package their own artifact from a fresh
       # checkout, so this copy is discarded with the runner.

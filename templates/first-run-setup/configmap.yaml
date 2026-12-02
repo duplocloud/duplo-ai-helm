@@ -1,0 +1,20 @@
+{{- if include "duplo-ai-helpdesk.firstRunSetup.enabled" . }}
+# First-run setup (DUPLOAI-5822): the script the post-install Job runs, and the starter devops skill it seeds.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "duplo-ai-helpdesk.fullname" . }}-first-run-setup
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: first-run-setup
+  annotations:
+    "helm.sh/hook": post-install
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation
+data:
+  setup.py: |-
+    {{- .Files.Get "files/first-run-setup/setup.py" | nindent 4 }}
+  devops-skill.md: |-
+    {{- .Files.Get "files/first-run-setup/devops-skill.md" | nindent 4 }}
+{{- end }}
