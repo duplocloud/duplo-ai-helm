@@ -27,7 +27,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: 0.2.25
+    tag: branch-feature-active-standby-leader-dac7a647e
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
