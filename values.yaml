@@ -1302,7 +1302,7 @@ upgrader:
     mode: install-if-missing
     releaseName: helpdesk-upgrader
     chartRef: oci://quay.io/duplocloud/helpdesk-upgrader
-    bootstrapVersion: 0.6.26
+    bootstrapVersion: 0.6.28
     image:
       repository: quay.io/duplocloud/duplo-helpdesk-upgrader
       digest: ''
