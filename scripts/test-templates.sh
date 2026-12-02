@@ -3275,23 +3275,31 @@ assert_lacks "ConfigMap does not ship the tests" frs-script 'class FakeBackend'
 
 echo "first-run setup: bundled Qdrant"
 
-# Qdrant is on by default, and setup registers it with the key from the chart's Qdrant Secret.
-assert_has "Job passes the bundled Qdrant URL" frs-job 'value: "http://test-helpdesk-qdrant.default.svc:6333"'
-assert_has "Job reads the Qdrant key from a file" frs-job 'value: /qdrant/api-key'
-if tr -d ' \n' < "$RENDER_DIR/frs-job.yaml" | grep -Fq 'secret:secretName:test-helpdesk-qdrantoptional:trueitems:-key:api-keypath:api-key'; then
+# Qdrant is off by default, so a default install renders no Qdrant and setup registers no Knowledge Base provider.
+frs_full qdrant-default
+assert_lacks "Qdrant is off by default" qdrant-default 'name: test-helpdesk-qdrant'
+assert_lacks "default: Job passes no Qdrant URL" frs-job 'QDRANT_URL'
+assert_lacks "default: Job mounts no Qdrant Secret" frs-job 'qdrant-api-key'
+
+# With qdrant.enabled, setup registers it with the key from the chart's Qdrant Secret.
+FRS_QDRANT=("${FRS_ARGS[@]}" --set qdrant.enabled=true)
+render frs-qdrant "$FRS_JOB" "${FRS_QDRANT[@]}"
+assert_has "Job passes the bundled Qdrant URL" frs-qdrant 'value: "http://test-helpdesk-qdrant.default.svc:6333"'
+assert_has "Job reads the Qdrant key from a file" frs-qdrant 'value: /qdrant/api-key'
+if tr -d ' \n' < "$RENDER_DIR/frs-qdrant.yaml" | grep -Fq 'secret:secretName:test-helpdesk-qdrantoptional:trueitems:-key:api-keypath:api-key'; then
   pass "Job mounts the key from the chart's Qdrant Secret (optional, so a missing Secret fails only that step)"
 else
   fail "Job mounts the key from the chart's Qdrant Secret"
 fi
-render qdrant-default templates/qdrant/statefulset.yaml
-assert_has "Qdrant runs by default" qdrant-default 'name: test-helpdesk-qdrant'
-assert_has "Qdrant pulls the pinned Quay digest" qdrant-default \
+render qdrant-on templates/qdrant/statefulset.yaml --set qdrant.enabled=true
+assert_has "qdrant.enabled: Qdrant runs" qdrant-on 'name: test-helpdesk-qdrant'
+assert_has "Qdrant pulls the pinned Quay digest" qdrant-on \
   'image: "quay.io/duplocloud/dhi-qdrant@sha256:6bc2ad33d34ffb4f726ced46b4646333ca4974e7901b2fa634705e2f951c155c"'
 # The hardened image runs as 65532 and a new volume is root-owned, so the pod's fsGroup must let it write storage/.
-assert_has "Qdrant can write its volume (fsGroup 65532)" qdrant-default 'fsGroup: 65532'
-assert_has "Qdrant runs as the image's non-root user" qdrant-default 'runAsUser: 65532'
+assert_has "Qdrant can write its volume (fsGroup 65532)" qdrant-on 'fsGroup: 65532'
+assert_has "Qdrant runs as the image's non-root user" qdrant-on 'runAsUser: 65532'
 
-render frs-qdrant-existing "$FRS_JOB" "${FRS_ARGS[@]}" \
+render frs-qdrant-existing "$FRS_JOB" "${FRS_QDRANT[@]}" \
   --set qdrant.auth.existingSecret=my-qdrant --set qdrant.auth.existingSecretKey=key
 if tr -d ' \n' < "$RENDER_DIR/frs-qdrant-existing.yaml" | grep -Fq 'secret:secretName:my-qdrantoptional:trueitems:-key:keypath:api-key'; then
   pass "qdrant.auth.existingSecret: Job mounts the key from that Secret"
@@ -3307,18 +3315,19 @@ assert_lacks "qdrant.enabled=false: Job mounts no Qdrant Secret" frs-qdrant-off 
 echo "first-run setup: workspace and embedding model"
 
 assert_has "starter workspace is named devops" frs-job 'value: "devops"'
-# FRS_ARGS: Bedrock in eu-west-1 with the bundled Qdrant -> Cohere Embed v4 through the eu. profile.
-assert_has "Bedrock + Qdrant: registers Cohere Embed v4 (eu. profile)" frs-job \
+assert_lacks "default (no Qdrant): no embedding model" frs-job 'EMBEDDING_MODEL_JSON'
+# FRS_QDRANT: Bedrock in eu-west-1 with the bundled Qdrant -> Cohere Embed v4 through the eu. profile.
+assert_has "Bedrock + Qdrant: registers Cohere Embed v4 (eu. profile)" frs-qdrant \
   '{\"dimension\":1536,\"displayName\":\"Cohere Embed v4\",\"modelId\":\"eu.cohere.embed-v4:0\",\"provider\":\"bedrock\"}'
-render frs-embed-us "$FRS_JOB" "${FRS_ARGS[@]}" --set firstRunSetup.llm.bedrock.region=us-west-2
+render frs-embed-us "$FRS_JOB" "${FRS_QDRANT[@]}" --set firstRunSetup.llm.bedrock.region=us-west-2
 assert_has "us- region: us. profile" frs-embed-us 'us.cohere.embed-v4:0'
-render frs-embed-ap "$FRS_JOB" "${FRS_ARGS[@]}" --set firstRunSetup.llm.bedrock.region=ap-southeast-2
+render frs-embed-ap "$FRS_JOB" "${FRS_QDRANT[@]}" --set firstRunSetup.llm.bedrock.region=ap-southeast-2
 assert_has "other regions: global. profile (no apac. profile for Cohere Embed v4)" frs-embed-ap 'global.cohere.embed-v4:0'
-render frs-embed-custom "$FRS_JOB" "${FRS_ARGS[@]}" --set firstRunSetup.embedding.modelId=amazon.titan-embed-text-v2:0 \
+render frs-embed-custom "$FRS_JOB" "${FRS_QDRANT[@]}" --set firstRunSetup.embedding.modelId=amazon.titan-embed-text-v2:0 \
   --set firstRunSetup.embedding.dimension=1024 --set firstRunSetup.embedding.displayName=Titan
 assert_has "firstRunSetup.embedding.modelId/dimension override the default" frs-embed-custom \
   '{\"dimension\":1024,\"displayName\":\"Titan\",\"modelId\":\"amazon.titan-embed-text-v2:0\",\"provider\":\"bedrock\"}'
-render frs-embed-off "$FRS_JOB" "${FRS_ARGS[@]}" --set firstRunSetup.embedding.enabled=false
+render frs-embed-off "$FRS_JOB" "${FRS_QDRANT[@]}" --set firstRunSetup.embedding.enabled=false
 assert_lacks "firstRunSetup.embedding.enabled=false: no embedding model" frs-embed-off 'EMBEDDING_MODEL_JSON'
 render frs-embed-noqdrant "$FRS_JOB" "${FRS_ARGS[@]}" --set qdrant.enabled=false
 assert_lacks "qdrant.enabled=false: no embedding model" frs-embed-noqdrant 'EMBEDDING_MODEL_JSON'
