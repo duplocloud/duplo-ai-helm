@@ -424,11 +424,11 @@ xterm:
   proxy:
     image:
       repository: quay.io/duplocloud/duplo-ai-sso-proxy
-      tag: v1.0.2
+      tag: v1.0.3
       pullPolicy: IfNotPresent
     nginxImage:
       repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
-      tag: v1.0.2
+      tag: v1.0.3
       pullPolicy: IfNotPresent
     backendUrl: http://localhost:6060
     portalHost: ''
@@ -819,7 +819,7 @@ duploAgent:
     enabled: true
     image:
       repository: quay.io/duplocloud/docker
-      tag: 29.9.3-dind-p2
+      tag: 29.9.3-dind-p3
       pullPolicy: IfNotPresent
     resources:
       requests:
@@ -1196,7 +1196,7 @@ installer:
   enabled: true
   image:
     repository: quay.io/duplocloud/helpdesk-installer
-    tag: main-52db2327
+    tag: main-0f401169
     pullPolicy: IfNotPresent
   port: 8080
   licenseServerUrl: https://console.duplocloud.com
