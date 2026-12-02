@@ -67,8 +67,8 @@ jobs:
             --set backend.persistence.storageClass=standard \
             > /dev/null
 
-      # Qdrant is on by default; render it explicitly on anyway (so this step keeps testing it if
-      # the default changes), and assert each guard still refuses its misconfiguration --
+      # Qdrant is off by default, so render it explicitly on to test its templates, and assert each
+      # guard still refuses its misconfiguration --
       # a happy-path render alone would let a broken guard ship green.
       - name: Helm template (qdrant)
         run: |

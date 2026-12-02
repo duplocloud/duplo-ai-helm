@@ -165,7 +165,10 @@ external Audit Logs ClickHouse is configured. Langfuse requires the bundled inst
 
 **Qdrant is off by default.** `qdrant.enabled` defaults to `false`. A release that ran the bundled Qdrant without
 setting the value loses its Qdrant StatefulSet and Service on upgrade, while its Secret and PVC stay, since both are
-kept on uninstall. Set `qdrant.enabled=true` before upgrading to keep it. Turning it on later adds a Qdrant
+kept on uninstall. A Knowledge Base provider that first-run setup registered still points at the removed Service,
+so its knowledge bases stop working until Qdrant is back. Set `qdrant.enabled=true` before upgrading to keep it, or
+re-enable it later to reattach the kept PVC and Secret, or remove the `qdrant` provider under AI Admin ->
+Knowledge Base. Turning it on later adds a Qdrant
 StatefulSet, a Secret and a 25Gi PVC (`qdrant.persistence.size`, from the default StorageClass unless
 `qdrant.persistence.storageClass` is set). First-run setup does not run on upgrade, so register the Knowledge Base
 provider by hand with the URL and key the upgrade's NOTES print. **Argo CD and other `helm template` deployments:**
