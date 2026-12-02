@@ -414,7 +414,7 @@ xterm:
     targetPort: 8080
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: rc-1.0.0-18294a8
+    tag: rc-1.0.0-0526d56
     pullPolicy: IfNotPresent
   privileged: false
   resources: {}
@@ -713,7 +713,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: rc-1.0.0-979dc7c
+    tag: rc-1.0.0-3b89d4c
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 7200
@@ -852,7 +852,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: rc-1.0.0-3b1f01b
+    tag: rc-1.0.0-10932ad
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -903,7 +903,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: rc-1.0.0-3b1f01b
+    tag: rc-1.0.0-10932ad
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -965,7 +965,7 @@ helpdeskMcp:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: rc-1.0.0-25a33c2
+    tag: rc-1.0.0-4b293e9
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1254,7 +1254,6 @@ installer:
   tolerations: []
   affinity: {}
 qdrant:
-  # Off by default. Set true to run the bundled Qdrant vector database for the Knowledge Base.
   enabled: false
   image:
     repository: quay.io/duplocloud/dhi-qdrant
