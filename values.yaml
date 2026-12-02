@@ -1254,7 +1254,8 @@ installer:
   tolerations: []
   affinity: {}
 qdrant:
-  enabled: true
+  # Off by default. Set true to run the bundled Qdrant vector database for the Knowledge Base.
+  enabled: false
   image:
     repository: quay.io/duplocloud/dhi-qdrant
     tag: 1.20.2-debian13-6bc2ad33d34f
