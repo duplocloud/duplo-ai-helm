@@ -57,10 +57,13 @@ spec:
           resources:
             {{- toYaml .Values.helpdeskMcp.resources | nindent 12 }}
           env:
+            # Tool calls carry the user's token, so they go where the user's browser does.
             - name: DUPLO_HOST
               value: {{ .Values.config.authFrontendBaseUrl | quote }}
+            # The spec is unauthenticated and gates readiness, so it comes from the backend Service in-cluster: through
+            # the public URL it waits on the load balancer, DNS and certificate of a new install (DUPLOAI-5969).
             - name: SWAGGER_URLS
-              value: {{ printf "%s/swagger/v1/swagger.json" .Values.config.authFrontendBaseUrl | quote }}
+              value: {{ printf "http://%s-backend:%v/swagger/v1/swagger.json" (include "duplo-ai-helpdesk.fullname" .) .Values.backend.service.port | quote }}
             {{- if $customCA }}
             {{- include "duplo-ai-helpdesk.customCA.env" (dict "root" $ "component" "helpdeskMcp") | nindent 12 }}
             {{- end }}

@@ -26,6 +26,24 @@ MODELS = [
 ]
 
 
+FIVE = [
+    {"modelId": "us.anthropic.claude-sonnet-5-5", "displayName": "Claude Sonnet 5.5"},
+    {"modelId": "us.anthropic.claude-sonnet-5", "displayName": "Claude Sonnet 5"},
+    {"modelId": "us.anthropic.claude-opus-5-5", "displayName": "Claude Opus 5.5"},
+    {"modelId": "us.anthropic.claude-sonnet-4-6", "displayName": "Claude Sonnet 4.6"},
+    {"modelId": "us.anthropic.claude-haiku-4-5-20251001-v1:0", "displayName": "Claude Haiku 4.5"},
+]
+
+
+class FakeClientError(Exception):
+    """Shaped like botocore's ClientError: .response["Error"] has Code and Message."""
+
+    def __init__(self, code, message):
+        super().__init__("%s: %s" % (code, message))
+        self.response = {"Error": {"Code": code, "Message": message}}
+
+
+
 class FakeBackend:
     """Collections keyed by lowercase name, names lowercased on create, like the real backend."""
 
@@ -42,12 +60,20 @@ class FakeBackend:
         self.az_quota = {}  # deployment name -> quota units available (absent = unlimited)
         self.az_fic_pending = 0  # token exchanges that fail first (federated credential still propagating)
         self.az_forbidden = 0  # Azure calls that answer 403 AuthorizationFailed first (role assignment propagating)
+        # Azure accepts a Claude deployment with any industry, then fails it (AnthropicOrganizationCreationFailed)
+        # unless the industry is one Anthropic knows.
+        self.az_industries = {"technology", "finance", "healthcare", "education", "retail", "manufacturing",
+                              "government", "media", "other"}
         # GCP: Vertex models that answer 404 (not enabled in Model Garden), and the rawPredict bodies received.
         self.vertex_missing = set()
         self.vertex_calls = []
+        self.token_calls = 0
+        self.vertex_forbidden_models = set()  # models that always answer 403
+        self.vertex_drop_models = set()  # models whose call is cut off without an answer (network error)
         self.az_fic_code = "AADSTS700213"  # the AADSTS code a pending federated credential answers with
         self.gcp_iam_forbidden = 0  # generateAccessToken calls that answer 403 first (token creator propagating)
         self.vertex_forbidden = 0  # rawPredict calls that answer 403 first (aiplatform.user propagating)
+        self.embed_probe_fail = 0  # EmbeddingModels creates whose agent probe fails first (agent not up, no Bedrock)
 
     def coll(self, name):
         return self.data.setdefault(name.lower(), {})
@@ -133,8 +159,10 @@ def make_handler(fake):
                                                           "deployment requires %d quota units, but only %d quota units are "
                                                           "available in Tokens Per Minute (thousands) - claude." % (
                                                               body["sku"]["capacity"], avail)}})
+                    industry = body["properties"]["modelProviderData"].get("industry", "")
+                    state = "Succeeded" if industry.lower() in fake.az_industries else "Failed"
                     d = {"name": name, "sku": body["sku"], "properties": dict(body["properties"],
-                                                                             provisioningState="Succeeded")}
+                                                                             provisioningState=state)}
                     fake.az_deployments[name] = d
                     return self._send(201, d)
                 if method == "GET" and name:
@@ -146,6 +174,7 @@ def make_handler(fake):
                     return self._send(403, {"error": "missing Metadata-Flavor"})
                 return self._send(200, {"access_token": "gke-token", "expires_in": 3600})
             if path.endswith(":generateAccessToken") and method == "POST":
+                fake.token_calls += 1
                 if self.headers.get("Authorization") != "Bearer gke-token":
                     return self._send(401, {"error": {"code": 401, "message": "no", "status": "UNAUTHENTICATED"}})
                 self._body()
@@ -163,6 +192,12 @@ def make_handler(fake):
                     fake.vertex_forbidden -= 1
                     return self._send(403, {"error": {"code": 403, "status": "PERMISSION_DENIED", "message":
                                                       "Permission 'aiplatform.endpoints.predict' denied"}})
+                if model in fake.vertex_drop_models:
+                    self.close_connection = True
+                    return self.connection.close()
+                if model in fake.vertex_forbidden_models:
+                    return self._send(403, {"error": {"code": 403, "status": "PERMISSION_DENIED", "message":
+                                                      "Permission 'aiplatform.endpoints.predict' denied"}})
                 if model in fake.vertex_missing:
                     return self._send(404, {"error": {"code": 404, "status": "NOT_FOUND", "message":
                                                       "Publisher model %s was not found" % model}})
@@ -177,6 +212,12 @@ def make_handler(fake):
             coll = parts[0]
             if method == "GET" and len(parts) == 1:
                 return self._send(200, {"data": {"items": fake.items(coll)}})
+            if method == "POST" and len(parts) == 1 and coll.lower() == "embeddingmodels" and fake.embed_probe_fail > 0:
+                # The backend embeds a probe string through the agent before it saves the model.
+                fake.embed_probe_fail -= 1
+                body = self._body()
+                return self._send(400, {"message": "Could not validate embedding model '%s': Embedding provider "
+                                                   "call failed." % body.get("modelId")})
             if method == "POST" and len(parts) == 1:
                 if coll.lower() in fake.fail_create:
                     return self._send(400, {"message": "rejected"})
@@ -240,13 +281,25 @@ class SetupTest(unittest.TestCase):
             "HD_API_BASE": "http://127.0.0.1:%d" % self.server.server_address[1],
             "HD_TOKEN_FILE": token,
             "AGENT_URL": "http://test-helpdesk-duplo-agent:8000",
-            "WORKSPACE_NAME": "default",
+            "WORKSPACE_NAME": "devops",
             "LLM_PROVIDER": "bedrock",
             "BEDROCK_ROLE_ARN": ROLE,
             "BEDROCK_REGION": "us-west-2",
             "MODELS_JSON": json.dumps(MODELS),
             "SKILL_MD_FILE": skill,
         }
+        # Bedrock check: model id -> (code, message) or an Exception instance to raise for it.
+        self.refuse = {}
+        self.converse_calls = []
+        self.converse_factory = lambda env: self.fake_converse
+
+    def fake_converse(self, model_id):
+        self.converse_calls.append(model_id)
+        r = self.refuse.get(model_id)
+        if isinstance(r, Exception):
+            raise r
+        if r:
+            raise FakeClientError(*r)
 
     def tearDown(self):
         self.server.shutdown()
@@ -254,7 +307,7 @@ class SetupTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_main(self):
-        return setup.main(env=self.env, sleep=lambda s: None)
+        return setup.main(env=self.env, sleep=lambda s: None, bedrock_converse=self.converse_factory)
 
     def test_fresh_install_seeds_everything(self):
         self.assertEqual(self.run_main(), 0)
@@ -298,7 +351,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(personas[0]["skillIds"], [skills[0]["id"]])
 
         workspaces = f.items("Workspaces")
-        self.assertEqual([w["name"] for w in workspaces], ["default"])
+        self.assertEqual([w["name"] for w in workspaces], ["devops"])
         self.assertEqual(workspaces[0]["personaIds"], [personas[0]["id"]])
         self.assertEqual(workspaces[0]["agentIds"], [agents[0]["id"]])
 
@@ -364,7 +417,7 @@ class SetupTest(unittest.TestCase):
 
     def test_keeps_existing_workspace(self):
         # An admin's own workspace of the same name, without the agent: left as it is.
-        ws = self.fake.seed("Workspaces", {"name": "default", "personaIds": [], "agentIds": []})
+        ws = self.fake.seed("Workspaces", {"name": "devops", "personaIds": [], "agentIds": []})
         before = copy.deepcopy(ws)
         self.assertEqual(self.run_main(), 0)
         self.assertEqual(self.fake.items("Workspaces"), [before])
@@ -383,7 +436,8 @@ class SetupTest(unittest.TestCase):
         def fake_sleep(seconds):
             clock["now"] += seconds
 
-        self.assertEqual(setup.main(env=self.env, sleep=fake_sleep, clock=lambda: clock["now"]), 0)
+        self.assertEqual(setup.main(env=self.env, sleep=fake_sleep, clock=lambda: clock["now"],
+                                    bedrock_converse=self.converse_factory), 0)
         self.assertLessEqual(clock["now"], 20)
 
     def use_azure(self):
@@ -424,7 +478,7 @@ class SetupTest(unittest.TestCase):
             "AZURE_AUTHORITY_HOST": self.env["HD_API_BASE"] + "/",
             "ARM_ENDPOINT": self.env["HD_API_BASE"],
             "AZURE_FOUNDRY_ORG_NAME": "Contoso",
-            "AZURE_FOUNDRY_ORG_INDUSTRY": "Law",
+            "AZURE_FOUNDRY_ORG_INDUSTRY": "Technology",
             "AZURE_FOUNDRY_ORG_COUNTRY": "US",
         })
 
@@ -445,7 +499,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(sonnet["sku"], {"name": "GlobalStandard", "capacity": 1})
         self.assertEqual(sonnet["properties"]["model"], {"format": "Anthropic", "name": "claude-sonnet-4-6", "version": "1"})
         self.assertEqual(sonnet["properties"]["modelProviderData"],
-                         {"organizationName": "Contoso", "industry": "Law", "countryCode": "US"})
+                         {"organizationName": "Contoso", "industry": "technology", "countryCode": "US"})
         self.assertEqual(self.fake.az_tokens[0]["client_assertion"], "federated-jwt")
         self.assertEqual(sorted(m["modelId"] for m in self.fake.items("Models")),
                          ["claude-haiku-4-5", "claude-opus-4-7", "claude-sonnet-4-6"])
@@ -488,6 +542,51 @@ class SetupTest(unittest.TestCase):
         self.assertIn("Cloud Setup Helpdesk step", out)
         self.assertIn("helpdesk.values.organization_name", out)
         self.assertNotIn("not available to this Azure subscription", out)
+
+    def test_azure_industry_sent_as_one_azure_accepts(self):
+        # Azure fails a Claude deployment whose industry Anthropic doesn't know; the wizard's field is free text.
+        for given, sent in (("Financial Services", "finance"), ("  HEALTHCARE ", "healthcare"),
+                            ("Information Technology", "technology"), ("duploqa02", "other"), ("Law", "other"),
+                            ("Hospitality", "other"), ("Mediation services", "other"), ("IT-Services", "technology"),
+                            ("Item sales", "other"), ("EdTech", "education"), ("Biotech", "healthcare"),
+                            ("Public Sector", "government"), ("Telecom", "technology"), ("E-Commerce", "retail")):
+            with self.subTest(given=given):
+                self.assertEqual(setup.azure_industry(given), sent)
+
+    def test_azure_unknown_industry_deploys_as_other(self):
+        self.use_azure_deploy()
+        self.env["AZURE_FOUNDRY_ORG_INDUSTRY"] = "duploqa02"
+        out = self.run_logged()
+        self.assertEqual(self.fake.az_deployments["claude-sonnet-4-6"]["properties"]["modelProviderData"]["industry"],
+                         "other")
+        self.assertIn("industry 'duploqa02' is not one Azure accepts", out)
+        self.assertEqual(len(self.fake.items("Models")), 3)
+
+    def test_azure_failed_deployments_name_the_organization(self):
+        # A deployment Azure accepts and then fails is not "Claude unavailable": say what was sent and what to do.
+        self.use_azure_deploy()
+        self.fake.az_industries = set()
+        out = self.run_logged()
+        self.assertEqual(self.fake.items("Providers"), [])
+        self.assertNotIn("not available to this Azure subscription", out)
+        self.assertIn("Azure accepted the Claude deployments and then failed them", out)
+        self.assertIn("organization Contoso, industry technology, country US", out)
+        self.assertIn("Delete the failed deployments", out)
+
+    def test_azure_existing_failed_deployments_name_what_they_were_sent(self):
+        # A re-run after a failed install: the deployments exist and are Failed with the values sent back then.
+        self.use_azure_deploy()
+        for d in self.DEPLOY:
+            self.fake.az_deployments[d["name"]] = {"name": d["name"], "properties": {
+                "provisioningState": "Failed", "model": {"format": "Anthropic", "name": d["model"]},
+                "modelProviderData": {"organizationName": "qa", "industry": "duploqa02", "countryCode": "IN"}}}
+        out = self.run_logged()
+        self.assertEqual(self.fake.items("Providers"), [])
+        self.assertNotIn("PUT", [c[0] for c in self.fake.calls if "/deployments/" in c[1]])
+        self.assertIn("already exist and are Failed", out)
+        self.assertIn("claude-sonnet-4-6 (organization qa, industry duploqa02, country IN)", out)
+        self.assertIn("Delete them in Azure AI Foundry", out)
+        self.assertNotIn("industry technology", out)
 
     def test_azure_fits_capacity_to_quota(self):
         # A subscription with less Claude quota than the default capacity still gets a working deployment.
@@ -539,6 +638,79 @@ class SetupTest(unittest.TestCase):
                       "claude-sonnet-4-6 was not found). Enable the Anthropic Claude models there, then re-run "
                       "first-run setup; the LLM provider was not created.", out)
 
+    VERTEX_SIX = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-opus-4-8",
+                  "claude-haiku-4-5@20251001"]
+
+    def use_vertex_six(self):
+        self.use_gcp()
+        self.env["MODELS_JSON"] = json.dumps([{"modelId": m, "displayName": m} for m in self.VERTEX_SIX])
+
+    def test_vertex_registers_only_models_that_answer(self):
+        self.use_vertex_six()
+        self.fake.vertex_missing = set(self.VERTEX_SIX) - {"claude-sonnet-4-6"}
+        self.run_logged()
+        self.assertEqual([m["modelId"] for m in self.fake.items("Models")], ["claude-sonnet-4-6"])
+        self.assertEqual(self.system_mapping(), (["claude-sonnet-4-6"], "claude-sonnet-4-6"))
+
+    def test_vertex_all_answer_keeps_order(self):
+        self.use_vertex_six()
+        self.run_logged()
+        self.assertEqual([m["modelId"] for m in self.fake.items("Models")], self.VERTEX_SIX)
+        self.assertEqual(self.system_mapping(), (self.VERTEX_SIX, self.VERTEX_SIX[0]))
+
+    def test_vertex_none_answer_skips_llm(self):
+        self.use_vertex_six()
+        self.fake.vertex_missing = set(self.VERTEX_SIX)
+        out = self.run_logged()
+        for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
+            self.assertEqual(self.fake.items(coll), [], coll)
+        self.assertIn("Claude is not enabled in Vertex AI Model Garden", out)
+
+    def test_vertex_403_retried_until_first_answer(self):
+        self.use_vertex_six()
+        self.env["MODELS_JSON"] = json.dumps([{"modelId": m, "displayName": m} for m in self.VERTEX_SIX[:2]])
+        self.fake.vertex_forbidden = 2
+        self.fake.vertex_forbidden_models = {self.VERTEX_SIX[1]}
+        _, slept = self.run_clocked(720)
+        self.assertEqual([m["modelId"] for m in self.fake.items("Models")], [self.VERTEX_SIX[0]])
+        self.assertEqual(slept, 30)  # two 15 s retries, both on the first model
+        self.assertEqual(len(self.fake.vertex_calls), 4)
+
+    def test_vertex_network_error_keeps_rest_unchecked(self):
+        self.use_vertex_six()
+        self.fake.vertex_drop_models = {self.VERTEX_SIX[1]}
+        out = self.run_logged()
+        self.assertIn("unchecked", out)
+        self.assertEqual([m["modelId"] for m in self.fake.items("Models")], self.VERTEX_SIX)
+
+    def test_vertex_all_403_names_both_causes(self):
+        self.use_vertex_six()
+        self.fake.vertex_forbidden_models = set(self.VERTEX_SIX)
+        out, _ = self.run_clocked(3000)
+        self.assertEqual(self.fake.items("Models"), [])
+        self.assertIn("Vertex AI refused Claude", out)
+
+    def test_vertex_404_wins_over_403_in_the_message(self):
+        self.use_vertex_six()
+        self.fake.vertex_missing = {self.VERTEX_SIX[0]}
+        self.fake.vertex_forbidden_models = set(self.VERTEX_SIX[1:])
+        out, _ = self.run_clocked(3000)
+        self.assertEqual(self.fake.items("Models"), [])
+        self.assertIn("Claude is not enabled in Vertex AI Model Garden", out)
+
+    def test_vertex_spent_budget_registers_unchecked(self):
+        self.use_vertex_six()
+        self.fake.vertex_missing = set(self.VERTEX_SIX)
+        out, _ = self.run_clocked(40)
+        self.assertIn("run budget nearly spent", out)
+        self.assertEqual(self.fake.vertex_calls, [])
+
+    def test_vertex_mints_the_token_once(self):
+        self.use_vertex_six()
+        self.run_logged()
+        self.assertEqual(self.fake.token_calls, 1)
+        self.assertEqual(len(self.fake.vertex_calls), 6)
+
     def run_clocked(self, budget):
         """main() with a fake clock that advances only on sleep; returns (log, seconds slept)."""
         self.env["RUN_BUDGET_SECONDS"] = str(budget)
@@ -549,7 +721,8 @@ class SetupTest(unittest.TestCase):
 
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(setup.main(env=self.env, sleep=fake_sleep, clock=lambda: clock["now"]), 0)
+            self.assertEqual(setup.main(env=self.env, sleep=fake_sleep, clock=lambda: clock["now"],
+                                    bedrock_converse=self.converse_factory), 0)
         return out.getvalue(), clock["now"]
 
     def test_vertex_waits_for_token_creator_grant(self):
@@ -669,6 +842,263 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(len(self.fake.items("Workspaces")), 1)
         for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
             self.assertEqual(self.fake.items(coll), [], coll)
+
+    def system_mapping(self):
+        mappings = self.fake.items("ModelMappings")
+        self.assertEqual(len(mappings), 1)
+        by_id = {m["id"]: m["modelId"] for m in self.fake.items("Models")}
+        return [by_id[p["modelId"]] for p in mappings[0]["models"]], by_id[mappings[0]["defaultModelId"]]
+
+    def test_bedrock_check_all_answer_keeps_order(self):
+        self.run_logged()
+        self.assertEqual(self.converse_calls, [m["modelId"] for m in MODELS])
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+
+    def test_bedrock_check_refused_default_falls_to_next(self):
+        self.refuse = {MODELS[0]["modelId"]: (
+            "AccessDeniedException", "anthropic.claude-sonnet-5-5 is not available for this account.")}
+        out = self.run_logged()
+        self.assertNotIn(MODELS[0]["modelId"], [m["modelId"] for m in self.fake.items("Models")])
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS[1:]], MODELS[1]["modelId"]))
+        self.assertIn(MODELS[0]["modelId"], out)
+        self.assertIn("is not available for this account", out)
+
+    def test_bedrock_check_all_5x_refused_falls_back_to_sonnet_4_6(self):
+        self.env["MODELS_JSON"] = json.dumps(FIVE)
+        self.refuse = {m["modelId"]: ("AccessDeniedException", "not available for this account")
+                       for m in FIVE[:3]}
+        self.run_logged()
+        self.assertEqual(self.system_mapping(),
+                         ([m["modelId"] for m in FIVE[3:]], "us.anthropic.claude-sonnet-4-6"))
+
+    def test_bedrock_check_user_list_checked_in_its_own_order(self):
+        self.env["MODELS_JSON"] = json.dumps([FIVE[4], FIVE[3]])
+        self.run_logged()
+        self.assertEqual(self.converse_calls, [FIVE[4]["modelId"], FIVE[3]["modelId"]])
+        self.assertEqual(self.system_mapping()[1], FIVE[4]["modelId"])
+
+    def test_bedrock_check_legacy_and_unknown_dropped(self):
+        self.refuse = {MODELS[0]["modelId"]: ("ResourceNotFoundException", "This model version is Legacy."),
+                       MODELS[1]["modelId"]: ("ValidationException", "The provided model identifier is invalid.")}
+        self.run_logged()
+        self.assertEqual(self.system_mapping(), ([MODELS[2]["modelId"]], MODELS[2]["modelId"]))
+
+    def test_bedrock_check_transient_error_keeps_model(self):
+        self.refuse = {MODELS[0]["modelId"]: ("ThrottlingException", "Too many requests"),
+                       MODELS[1]["modelId"]: TimeoutError("read timed out")}
+        out = self.run_logged()
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+        self.assertIn("unchecked", out)
+
+    def test_bedrock_check_none_answer_skips_llm(self):
+        self.refuse = {m["modelId"]: ("AccessDeniedException", "not available for this account") for m in MODELS}
+        out = self.run_logged()
+        for coll in ("Providers", "Scopes", "Models", "ModelMappings"):
+            self.assertEqual(self.fake.items(coll), [], coll)
+        self.assertEqual(len(self.fake.items("Workspaces")), 1)
+        self.assertIn("Ask AWS (Support or Sales) to enable Claude in Amazon Bedrock", out)
+
+    def test_bedrock_check_use_case_not_submitted_keeps_models_and_says_so(self):
+        msg = ("Model use case details have not been submitted for this account. Fill out the Anthropic use case "
+               "details form before using the model. If you have already filled out the form, try again in 15 minutes.")
+        self.refuse = {m["modelId"]: ("AccessDeniedException", msg) for m in MODELS}
+        out = self.run_logged()
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+        self.assertIn("use case details", out)
+        self.assertNotIn("Ask AWS (Support or Sales)", out)
+
+    def test_bedrock_check_network_error_stops_checking(self):
+        self.refuse = {MODELS[0]["modelId"]: TimeoutError("connect timed out")}
+        out = self.run_logged()
+        self.assertEqual(self.converse_calls, [MODELS[0]["modelId"]])
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+        self.assertIn("unchecked", out)
+
+    def test_bedrock_check_respects_run_budget(self):
+        self.env["RUN_BUDGET_SECONDS"] = "40"
+        out = self.run_logged()
+        self.assertEqual(self.converse_calls, [])
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+        self.assertIn("run budget", out)
+
+    def test_bedrock_check_without_boto3_registers_unchecked(self):
+        self.converse_factory = lambda env: None
+        out = self.run_logged()
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+        self.assertIn("boto3 missing", out)
+
+    def test_bedrock_check_cannot_assume_role_registers_unchecked(self):
+        def factory(env):
+            raise RuntimeError("AccessDenied: sts:AssumeRole")
+        self.converse_factory = factory
+        out = self.run_logged()
+        self.assertEqual(self.system_mapping(), ([m["modelId"] for m in MODELS], MODELS[0]["modelId"]))
+        self.assertIn("sts:AssumeRole", out)
+        self.assertIn("First-run setup finished\n", out)
+
+    # -- Qdrant (bundled vector database) ------------------------------------------------------------------------
+
+    QDRANT_URL = "http://test-helpdesk-qdrant.ns.svc:6333"
+    QDRANT_KEY = "qdrant-master-key-123"
+
+    def with_qdrant(self, key=QDRANT_KEY):
+        path = os.path.join(self.tmp.name, "qdrant-api-key")
+        if key is not None:
+            with open(path, "w") as f:
+                f.write(key + "\n")
+        self.env.update(QDRANT_URL=self.QDRANT_URL, QDRANT_API_KEY_FILE=path)
+
+    def run_quiet(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.run_main(), 0)
+        return out.getvalue()
+
+    def qdrant_providers(self):
+        return [p for p in self.fake.items("Providers") if p.get("type") == "qdrant"]
+
+    def test_registers_bundled_qdrant_with_its_key(self):
+        self.with_qdrant()
+        log = self.run_quiet()
+        [q] = self.qdrant_providers()
+        self.assertEqual((q["name"], q["categoryId"], q["accountId"]), ("qdrant", "vectorDatabase", self.QDRANT_URL))
+        [cred] = q["credentials"]
+        self.assertEqual(cred["dataEx"], [{"key": "apiKey", "value": self.QDRANT_KEY, "type": "secret",
+                                           "isSensitive": True}])
+        # No scope over the Qdrant provider: it would hand the master key to tickets.
+        self.assertFalse([s for s in self.fake.items("Scopes") if s["providerId"] == q["id"]])
+        self.assertNotIn(self.QDRANT_KEY, log)
+        self.assertIn("finished\n", log)
+
+    def test_qdrant_rerun_changes_nothing(self):
+        self.with_qdrant()
+        self.run_quiet()
+        before = copy.deepcopy(self.fake.data)
+        self.fake.calls.clear()
+        self.run_quiet()
+        self.assertEqual(self.fake.writes(), [])
+        self.assertEqual(self.fake.data, before)
+
+    def test_no_qdrant_when_not_bundled(self):
+        log = self.run_quiet()
+        self.assertEqual(self.qdrant_providers(), [])
+        self.assertIn("Qdrant: not bundled", log)
+
+    def test_keeps_admin_registered_qdrant(self):
+        # An admin registered this Qdrant under another name and credential: matched by endpoint, left alone.
+        self.fake.seed("Providers", {"name": "kb-store", "type": "qdrant", "categoryId": "vectorDatabase",
+                                     "accountId": self.QDRANT_URL + "/",
+                                     "credentials": [{"name": "admin", "dataEx": [{"key": "apiKey", "value": "k"}]}]})
+        self.with_qdrant()
+        self.run_quiet()
+        [q] = self.qdrant_providers()
+        self.assertEqual(q["name"], "kb-store")
+        self.assertEqual([c["name"] for c in q["credentials"]], ["admin"])
+
+    def test_never_puts_the_key_on_another_provider_named_qdrant(self):
+        # An external Qdrant an admin named "qdrant": the bundled key must not land on it.
+        other = self.fake.seed("Providers", {"name": "qdrant", "type": "qdrant", "categoryId": "vectorDatabase",
+                                             "accountId": "https://qdrant.example.com:6333"})
+        self.with_qdrant()
+        log = self.run_quiet()
+        self.assertEqual([p["id"] for p in self.qdrant_providers()], [other["id"]])
+        self.assertNotIn("credentials", self.fake.coll("Providers")[other["id"]])
+        self.assertIn("with failures: Qdrant provider", log)
+
+    def test_qdrant_adds_missing_credential_on_rerun(self):
+        # A first run whose credential create failed left the provider without one.
+        self.fake.seed("Providers", {"name": "qdrant", "type": "qdrant", "categoryId": "vectorDatabase",
+                                     "accountId": self.QDRANT_URL})
+        self.with_qdrant()
+        self.run_quiet()
+        [q] = self.qdrant_providers()
+        self.assertEqual([d["value"] for d in q["credentials"][0]["dataEx"]], [self.QDRANT_KEY])
+
+    def test_unreadable_qdrant_key_fails_only_that_step(self):
+        self.with_qdrant(key=None)
+        log = self.run_quiet()
+        self.assertEqual(self.qdrant_providers(), [])
+        self.assertEqual([w["name"] for w in self.fake.items("Workspaces")], ["devops"])
+        self.assertIn("with failures: Qdrant provider", log)
+
+    def test_empty_qdrant_key_is_not_registered(self):
+        self.with_qdrant(key="")
+        log = self.run_quiet()
+        self.assertEqual(self.qdrant_providers(), [])
+        self.assertIn("Qdrant API key file is empty", log)
+
+    # -- Embedding model (Knowledge Base, AWS turnkey) ---------------------------------------------------------------
+
+    EMBED = {"modelId": "us.cohere.embed-v4:0", "dimension": 1536, "displayName": "Cohere Embed v4"}
+
+    def with_embedding(self):
+        self.with_qdrant()
+        self.env["EMBEDDING_MODEL_JSON"] = json.dumps(self.EMBED)
+
+    def test_workspace_defaults_to_devops(self):
+        del self.env["WORKSPACE_NAME"]
+        self.run_quiet()
+        self.assertEqual([w["name"] for w in self.fake.items("Workspaces")], ["devops"])
+
+    def test_registers_default_embedding_model(self):
+        self.with_embedding()
+        log = self.run_quiet()
+        [m] = self.fake.items("EmbeddingModels")
+        self.assertEqual((m["modelId"], m["provider"], m["dimension"], m["displayName"], m["enabled"], m["isDefault"]),
+                         ("us.cohere.embed-v4:0", "bedrock", 1536, "Cohere Embed v4", True, True))
+        self.assertIn("finished\n", log)
+
+    def test_embedding_rerun_changes_nothing(self):
+        self.with_embedding()
+        self.run_quiet()
+        before = copy.deepcopy(self.fake.data)
+        self.fake.calls.clear()
+        self.run_quiet()
+        self.assertEqual(self.fake.writes(), [])
+        self.assertEqual(self.fake.data, before)
+
+    def test_no_embedding_model_without_config(self):
+        self.with_qdrant()
+        log = self.run_quiet()
+        self.assertEqual(self.fake.items("EmbeddingModels"), [])
+        self.assertIn("Embedding model: none to register", log)
+
+    def test_keeps_admin_default_embedding_model(self):
+        admin = self.fake.seed("EmbeddingModels", {"modelId": "amazon.titan-embed-text-v2:0", "provider": "bedrock",
+                                                   "dimension": 1024, "enabled": True, "isDefault": True})
+        self.with_embedding()
+        self.run_quiet()
+        ours = next(m for m in self.fake.items("EmbeddingModels") if m["id"] != admin["id"])
+        self.assertFalse(ours["isDefault"])
+        self.assertTrue(self.fake.coll("EmbeddingModels")[admin["id"]]["isDefault"])
+
+    def test_keeps_existing_model_with_same_id(self):
+        self.fake.seed("EmbeddingModels", {"modelId": "us.cohere.embed-v4:0", "provider": "bedrock",
+                                           "dimension": 1536, "enabled": False, "isDefault": False})
+        self.with_embedding()
+        self.fake.calls.clear()
+        self.run_quiet()
+        self.assertFalse([c for c in self.fake.writes() if "EmbeddingModels" in c[1]])
+        self.assertEqual(len(self.fake.items("EmbeddingModels")), 1)
+
+    def test_embedding_waits_for_the_agent(self):
+        # The backend probes the model through the agent, which may still be starting.
+        self.with_embedding()
+        self.fake.embed_probe_fail = 3
+        log = self.run_quiet()
+        self.assertEqual(len(self.fake.items("EmbeddingModels")), 1)
+        self.assertIn("finished\n", log)
+
+    def test_embedding_probe_keeps_failing_says_what_to_fix(self):
+        self.with_embedding()
+        self.fake.embed_probe_fail = 1000
+        log = self.run_quiet()
+        self.assertEqual(self.fake.items("EmbeddingModels"), [])
+        self.assertIn("duploAgent.serviceAccount.irsaRoleArn", log)
+        self.assertIn("with failures: embedding model", log)
+        self.assertEqual([w["name"] for w in self.fake.items("Workspaces")], ["devops"])
+        posts = [c for c in self.fake.calls if c == ("POST", PREFIX + "EmbeddingModels")]
+        self.assertLessEqual(len(posts), setup.EMBED_ATTEMPTS)
 
 
 if __name__ == "__main__":

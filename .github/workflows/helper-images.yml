@@ -35,8 +35,11 @@ jobs:
         with:
           version: v3.19.0
 
-      - uses: helm/kind-action@v1
+      # v1.15.2 retries a bad kind download. The versions stay what this job already runs.
+      - uses: helm/kind-action@v1.15.2
         with:
+          version: v0.31.0
+          kubectl_version: v1.35.0
           cluster_name: helper-test
 
       - name: Render
@@ -112,7 +115,9 @@ jobs:
           kubectl -n "$NS" wait --for=condition=Complete "job/$job" --timeout=280s
           kubectl -n "$NS" logs "job/$job" --all-containers > /tmp/bedrock.log
           cat /tmp/bedrock.log
-          grep -q 'Bedrock subscription setup complete.' /tmp/bedrock.log
+          grep -q 'Bedrock subscription setup finished.' /tmp/bedrock.log
+          # With no credentials every offer lookup fails, so the summary must say so rather than claim success.
+          grep -q 'WARNING: offer lookup failed for:' /tmp/bedrock.log
           # The AWS CLI itself ran (its own error text), rather than the shell failing to find it.
           grep -q 'Unable to locate credentials' /tmp/bedrock.log
           if grep -q -E 'not found|No such file' /tmp/bedrock.log; then echo "::error::the script hit a missing binary"; exit 1; fi
