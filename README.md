@@ -23,12 +23,12 @@ This chart deploys the DuploCloud AI application stack:
   environment variables use the `CCA_` prefix
 - **MCP servers** — `helpdeskMcp` and `coreMcp`, Model Context Protocol servers for DuploCloud AI and the DuploCloud platform
 - **MongoDB** - Bitnami subchart on MongoDB 8.0.34 (amd64 only) by default. A self-hosted StatefulSet on the hardened MongoDB 8.0 image is opt-in (see [Self-hosted MongoDB](#self-hosted-mongodb))
-- **ClickHouse** — Bitnami subchart; single-node, indexed store shared by the self-service Audit Logs search screen and (when enabled) Langfuse's trace storage — one instance, not one per feature
+- **ClickHouse** - chart-owned single node on the hardened ClickHouse 25.8 image. Indexed store shared by Audit Logs and, when enabled, Langfuse. One instance, not one per feature
 - **Langfuse** — optional LLM observability platform, fronted by an SSO auth proxy; uses the shared ClickHouse above rather than bundling its own
 - **xterm terminal** — optional web-based terminal integration
 - **Slack and Teams backends** — optional Slack and Microsoft Teams bot integrations
 - **Collector** — optional analytics collector
-- **Qdrant** — optional vector database
+- **Qdrant** — optional vector database for the Knowledge Base, off by default (`qdrant.enabled`)
 
 The chart is **cloud-agnostic**. Cloud-specific configuration (ingress controller, file storage, object storage, IAM) is provided via values overrides documented below.
 
@@ -135,6 +135,58 @@ For detailed release process documentation, see [RELEASE_PROCESS.md](docs/RELEAS
 
 ### Upgrade notes
 
+**Bundled ClickHouse and Audit Logs are enabled by default.** ClickHouse requests 500m CPU
+and 1Gi memory and uses a 20Gi PVC. Make sure a usable StorageClass is available. To skip the
+bundled instance, set `clickhouse.enabled: false`. This also disables Audit Logs unless an
+external Audit Logs ClickHouse is configured. Langfuse requires the bundled instance.
+
+- **Placement.** ClickHouse inherits `global.nodeSelector`. Releases pinned only through the
+  top-level `nodeSelector` need a matching `clickhouse.nodeSelector` before enabling ClickHouse.
+  An explicit ClickHouse selector replaces the inherited selector, even if it is empty. On a
+  pinned release it must carry every required label pair.
+- **Upgrades.** A stored `clickhouse.enabled: false` takes precedence over the new default.
+  Helm's `--reuse-values` can also carry forward the old default. To enable ClickHouse on an
+  existing release, set `clickhouse.enabled: true` in the effective upgrade values and check placement.
+- **Stored image values.** A values file with `clickhouse.image.repository` set to
+  `duplocloud/langfuse-clickhouse` runs the pinned image. `clickhouse.image.registry` beside any other
+  repository fails the render. Set `clickhouse.image.repository` to the full reference.
+- **Bitnami volume.** An upgrade from the Bitnami subchart leaves `data-[RELEASE_NAME]-clickhouse-shard0-0`
+  in the namespace and mounts a new empty `data-[RELEASE_NAME]-clickhouse-0`. The old claim holds the
+  Bitnami tree from `/bitnami/clickhouse`. This server reads `/var/lib/clickhouse` and does not mount
+  that claim, so Audit Logs history and Langfuse traces on it are not served.
+  `clickhouse.persistence.existingClaim` does not take that claim. Its root is the Bitnami tree, so the
+  entrypoint sees a data directory and skips creating the databases.
+- **External ClickHouse.** With bundled ClickHouse enabled, the backend uses it even when an
+  external connection is configured. Set `clickhouse.enabled: false` to keep using an external
+  Audit Logs store. Use `externalClickhouse.existingSecret` with a shared application Secret,
+  or `externalClickhouse.connectionUrl` when the chart creates the application Secret.
+- **Argo CD.** Supply a stable `clickhouse.auth.password` before enabling the bundled instance.
+  See [Argo CD and other GitOps tools](#argo-cd-and-other-gitops-tools).
+
+**Qdrant is off by default.** `qdrant.enabled` defaults to `false`. A release that ran the bundled Qdrant without
+setting the value loses its Qdrant StatefulSet and Service on upgrade, while its Secret and PVC stay, since both are
+kept on uninstall. A Knowledge Base provider that first-run setup registered still points at the removed Service,
+so its knowledge bases stop working until Qdrant is back. Set `qdrant.enabled=true` before upgrading to keep it, or
+re-enable it later to reattach the kept PVC and Secret, or remove the `qdrant` provider under AI Admin ->
+Knowledge Base. Turning it on later adds a Qdrant
+StatefulSet, a Secret and a 25Gi PVC (`qdrant.persistence.size`, from the default StorageClass unless
+`qdrant.persistence.storageClass` is set). First-run setup does not run on upgrade, so register the Knowledge Base
+provider by hand with the URL and key the upgrade's NOTES print. **Argo CD and other `helm template` deployments:**
+with Qdrant on, set `qdrant.auth.existingSecret` first, or every render generates a new Qdrant key and restarts
+Qdrant with it, leaving the registered provider with a stale key.
+
+A Helm upgrade keeps the Qdrant volumeClaimTemplate already on the StatefulSet, so its size stays when
+`qdrant.persistence.size` differs. Setting `qdrant.persistence.storageClass` to a class other than the one
+on the installed claim fails the render. `helm template` and Argo CD do not see the cluster, so they
+render the chart values and the upgrade is rejected when those differ from the installed claim.
+
+**The Bedrock subscription job now subscribes Cohere Embed v4.** Knowledge Base embedding uses `cohere.embed-v4:0`,
+an AWS Marketplace model, and the agent's role cannot subscribe the account itself, so without the agreement every
+document stays unindexed. `bedrockSubscription.models` now includes it and drops ids Bedrock no longer serves. Helm
+replaces lists rather than merging them, so a release that sets its own `bedrockSubscription.models` must add
+`cohere.embed-v4:0` (or the base id of whatever `firstRunSetup.embedding.modelId` names) itself. The job's log now ends
+with a per-model summary and a WARNING for any model it could not subscribe.
+
 **Network egress control is off by default and has one switch.** Enforcement is
 the admin's Global toggle on Agent Policies → Network Egress. On startup the backend writes that
 setting from `bootstrap.networkEgress.enabled` (default `false`) only when none is stored yet;
@@ -200,12 +252,27 @@ away. A `post-install` hook Job (`<release>-first-run-setup`) calls the backend'
 - the bundled agent (at the backend's `AgentBaseUrl`);
 - a Bedrock **LLM provider** named `bedrock`, with an IAM-role credential and an LLM scope. The backend assumes the
   role each ticket turn and hands the agent short-lived credentials;
-- the models in `firstRunSetup.llm.models` (Sonnet 5.5, Opus 5.5, Haiku 4.5 by default), given the region's
-  cross-region inference-profile prefix (`us.`, `eu.`, `apac.`, else `global.`);
-- the System model mapping, with the first model as the default;
+- the models in `firstRunSetup.llm.models` (Sonnet 5.5, Sonnet 5, Opus 5.5, Sonnet 4.6, Haiku 4.5 by default), given
+  the region's cross-region inference-profile prefix (`us.`, `eu.`, `apac.`, else `global.`). On Bedrock, setup first
+  sends each model a one-token request as the LLM role and registers only those that answer, so a model AWS refuses
+  in the account (for example "not available for this account") is left out and logged. A model AWS refuses only
+  because the account's Anthropic use case details are missing (or were submitted in the last 15 minutes) is kept. The
+  setup Job runs as the backend's service account, the identity the LLM role trusts;
+- the System model mapping, with the first registered model as the default (with the default list, Sonnet 4.6 when
+  AWS refuses the 5.x models);
 - a starter `devops` skill and persona;
-- a workspace named `firstRunSetup.workspaceName` (`default`) with that persona. It has no cloud scope: add scopes
-  under AI Admin when the agent should reach your cloud accounts.
+- a workspace named `firstRunSetup.workspaceName` (`devops`) with that persona. It has no cloud scope: add scopes
+  under AI Admin when the agent should reach your cloud accounts;
+- when `qdrant.enabled` (off by default), a Knowledge Base **vector-database provider** named `qdrant` that points at the
+  bundled Qdrant, with its API key read from the Qdrant Secret. Setup creates no scope over it, so the key never
+  reaches a ticket: each knowledge base gets its own read-only scope from the backend;
+- on Bedrock with `qdrant.enabled`, the Knowledge Base's default **embedding model**: Cohere Embed v4 (1536
+  dimensions) through the Bedrock region's inference profile (`us.` or `eu.`, else `global.`). An admin can create a
+  knowledge base straight away. The agent runs embeddings with **its own** AWS identity, not the backend's Bedrock
+  role: `duploAgent.serviceAccount.irsaRoleArn` needs `bedrock:InvokeModel` on the model. The backend checks the model
+  through the agent before it saves it, so this step runs last and retries while the agent starts. If the agent still
+  can't embed, the Job says what to grant and the rest of the seed stands. Setup leaves an existing model alone and
+  never takes the default from one an admin chose.
 
 Set at most one LLM provider (`bedrock`, `azureFoundry` or `gcpVertex`; more than one fails the render). With none,
 setup skips the LLM provider, models and mapping, and logs it. Each provider signs in without a stored key.
@@ -217,10 +284,12 @@ setup skips the LLM provider, models and mapping, and logs it. Each provider sig
 | `firstRunSetup.llm.bedrock.region` | `''` | Bedrock region; empty uses `config.infraRegion`. |
 | `firstRunSetup.llm.azureFoundry.baseUrl` / `.clientId` | `''` | Azure: the Foundry Anthropic endpoint (`https://<resource>.services.ai.azure.com/anthropic`) and the client id of the managed identity the backend signs in as (AKS workload identity). |
 | `firstRunSetup.llm.azureFoundry.accountId` / `.deployments` | `''` / `[]` | Azure: the Foundry account's ARM id and the Claude deployments (`{name, model, version, capacity}`) setup creates there first, best-effort. If the subscription can't deploy Anthropic models the Job says so and skips the LLM; the install still succeeds. |
-| `firstRunSetup.llm.azureFoundry.organization.name` / `.industry` / `.country` | `''` | Azure: the organization that will use Claude. Azure requires it on every Anthropic deployment and asks for the real organization's values (country is a two-letter code such as `US`). Without it the Job says what to set. |
-| `firstRunSetup.llm.gcpVertex.projectId` / `.region` / `.serviceAccount` | `''` / `global` / `''` | GCP: the Vertex project and region, and the service account the backend impersonates. Setup first sends Vertex one tiny request and skips the LLM, with instructions, if Claude isn't enabled in Model Garden. |
-| `firstRunSetup.llm.models` | `[]` | Models to register (`{id, displayName}`), default first. Empty: Bedrock Sonnet 5.5 / Opus 5.5 / Haiku 4.5; Vertex `claude-sonnet-4-6` / `claude-opus-4-8` / `claude-haiku-4-5@20251001`; Azure the deployment names. |
-| `firstRunSetup.workspaceName` | `default` | Name of the starter workspace. |
+| `firstRunSetup.llm.azureFoundry.organization.name` / `.industry` / `.country` | `''` | Azure: the organization that will use Claude. Azure requires it on every Anthropic deployment and asks for the real organization's values (country is a two-letter code such as `US`). Industry is one of `technology`, `finance`, `healthcare`, `education`, `retail`, `manufacturing`, `government`, `media` or `other`; Azure fails a deployment with any other value, so the Job maps free text to the closest one (`other` when nothing fits). Without the organization the Job says what to set. |
+| `firstRunSetup.llm.gcpVertex.projectId` / `.region` / `.serviceAccount` | `''` / `global` / `''` | GCP: the Vertex project and region, and the service account the backend impersonates. Setup sends each model one tiny request and registers only those that answer (a network error or a spent run budget registers the rest unchecked); if none answers it skips the LLM, with instructions to enable Claude in Model Garden. |
+| `firstRunSetup.llm.models` | `[]` | Models to register (`{id, displayName}`), default first. Empty: Bedrock Sonnet 5.5 / Sonnet 5 / Opus 5.5 / Sonnet 4.6 / Haiku 4.5 (only those that answer are registered); Vertex `claude-sonnet-5-5` / `claude-opus-5-5` / `claude-sonnet-5` / `claude-sonnet-4-6` / `claude-opus-4-8` / `claude-haiku-4-5@20251001` (only those that answer are registered); Azure the deployment names. |
+| `firstRunSetup.workspaceName` | `devops` | Name of the starter workspace. |
+| `firstRunSetup.embedding.enabled` | `true` | Register the default embedding model (Bedrock with `qdrant.enabled` only). |
+| `firstRunSetup.embedding.modelId` / `.dimension` / `.displayName` | `''` / `1536` / `Cohere Embed v4` | The Bedrock embedding model to register. An empty `modelId` uses Cohere Embed v4 with the region's profile (`us.` / `eu.`, else `global.`). |
 | `firstRunSetup.activeDeadlineSeconds` | `270` | Job deadline; the script stops 120 s before it. Keep it under Helm's `--timeout` (default 5m). |
 | `firstRunSetup.ttlSecondsAfterFinished` | `86400` | How long the finished Job (and its log) is kept. |
 | `firstRunSetup.resources`, `.nodeSelector`, `.tolerations` | see `values.yaml` | Scheduling for the Job's pod. |
@@ -265,7 +334,7 @@ Secret, the Langfuse secrets (`langfuse-secrets`, when `langfuse-stack.enabled=t
 and the ClickHouse admin password. To deploy through Argo CD:
 
 - Create the application Secret yourself and point `secrets.existingSecret` at it, instead of letting the chart
-  generate one. Likewise use `qdrant.auth.existingSecret` if you enable Qdrant.
+  generate one. Likewise set `qdrant.auth.existingSecret` if you set `qdrant.enabled=true`.
 - If you enable Langfuse, pre-create `langfuse-secrets` with stable values before the first sync. Rotating its
   `encryptionKey` makes stored Langfuse data permanently unreadable.
 - Set explicit passwords (for example `clickhouse.auth.password` and `mongodb.auth.rootPassword`) rather than relying
@@ -329,9 +398,10 @@ mongodb:
     rootPassword: <DB_PASSWORD>
   useStatefulSet: true
 
-nodeSelector:
-  kubernetes.io/os: linux
-  tenantname: <NAMESPACE>
+global:
+  nodeSelector:               # every pod inherits this, including ClickHouse
+    kubernetes.io/os: linux
+    tenantname: <NAMESPACE>
 
 secrets:
   # jwtSharedSecret: <RANDOM_SECRET>  # optional — auto-generated and persisted across upgrades if omitted
@@ -415,8 +485,9 @@ mongodb:
     rootPassword: <DB_PASSWORD>
   useStatefulSet: true
 
-nodeSelector:
-  kubernetes.io/os: linux
+global:
+  nodeSelector:               # every pod inherits this, including ClickHouse
+    kubernetes.io/os: linux
 
 secrets:
   # jwtSharedSecret: <RANDOM_SECRET>  # optional — auto-generated and persisted across upgrades if omitted
@@ -424,11 +495,11 @@ secrets:
   googleClientSecret: <GOOGLE_CLIENT_SECRET>
 ```
 
-The chart creates a Filestore StorageClass named `<namespace>-<fullname>-filestore` by default, so each release gets its own class with its own tier/network/connect mode (set `filestore.storageClass.name` to share one; creation is skipped if a class with that name already exists outside this release). When `filestore.existingInstance.ip` is set it instead creates a static PV for that instance, bound to the backend PVC, and provisions nothing new. Installs fail early if the Filestore CSI driver is missing.
+The chart creates a Filestore StorageClass named `<namespace>-<fullname>-filestore` by default, so each release gets its own class with its own tier/network/connect mode (set `filestore.storageClass.name` to share one; a named class is created on install only, and skipped if a class with that name already exists outside this release). When `filestore.existingInstance.ip` is set it instead creates a static PV for that instance, bound to the backend PVC, and provisions nothing new. Installs fail early if the Filestore CSI driver is missing.
 
 **Permissions.** A new Filestore share's root directory is owned by `root:root` (UID 0, GID 0) with mode `755` (`drwxr-xr-x`), so the non-root app user can't write to it. When `filestore.enabled=true`, the chart therefore sets `fsGroup: 1001` (`appuser`) on the backend and duplo-agent pods, along with `fsGroupChangePolicy: OnRootMismatch`, merged into `backend.podSecurityContext` / `duploAgent.podSecurityContext`. Without `OnRootMismatch`, kubelet recursively re-owns every file on the share on each pod start, which on a large share (hundreds of thousands of files) keeps new pods stuck in init for tens of minutes; with it, the chown runs only when the share root's ownership doesn't already match. Values you set there take precedence.
 
-StorageClass parameters are immutable, so changing `filestore.storageClass.tier`, `network`, `connectMode` or `reservedIpRange` on an existing release fails the upgrade. To change them, provision a new volume (new release or new class name) and migrate the data.
+StorageClass parameters are immutable, so changing `filestore.storageClass.tier`, `network`, `connectMode` or `reservedIpRange` on an existing release fails the upgrade of the release-derived class. A named class (`filestore.storageClass.name`) is not rendered on upgrade, so the upgrade succeeds and leaves the class unchanged. Either way, to change them, provision a new volume (new release or new class name) and migrate the data.
 
 **Minimum sizes** (`filestore.size`) — GCP rejects smaller requests and the PVC stays Pending; check the [Filestore tiers doc](https://cloud.google.com/filestore/docs/service-tiers) for your region:
 
@@ -521,8 +592,9 @@ mongodb:
     rootPassword: <DB_PASSWORD>
   useStatefulSet: true
 
-nodeSelector:
-  kubernetes.io/os: linux
+global:
+  nodeSelector:               # every pod inherits this, including ClickHouse
+    kubernetes.io/os: linux
 
 secrets:
   # jwtSharedSecret: <RANDOM_SECRET>  # optional — auto-generated and persisted across upgrades if omitted
@@ -716,6 +788,8 @@ Before you install:
   `GCPBackendPolicy` on each routed Service with logging off unless `gateway.logging.enabled=true`. Anyone who
   relies on those logs should set it to `true`. A `GCPBackendPolicy` you attach yourself to these Services now
   conflicts (GKE allows one per Service).
+- **Backends get a 1900 s request timeout** (`gateway.timeoutSec`). GKE's 30 s default cut off the agent's command
+  approvals (504). Set `gateway.timeoutSec=0` to keep GKE's default.
 - **`gateway.tls.sslPolicy` now takes effect.** It used to be set as a `networking.gke.io/ssl-policy` annotation,
   which GKE ignores, so the policy was never applied. It is now applied with a `GCPGatewayPolicy`. A strict policy
   (for example `MODERN` with TLS 1.2+) can start rejecting older clients; check the policy before upgrading.
@@ -809,6 +883,11 @@ helm uninstall <RELEASE_NAME> --namespace <NAMESPACE>
 
 # Secrets are kept by default (helm.sh/resource-policy: keep). Delete manually if needed:
 kubectl delete secret <RELEASE_NAME>-helpdesk-secrets -n <NAMESPACE>
+
+# Bundled ClickHouse (on by default) also leaves its Secret and its data volume behind.
+# Deleting the PVC permanently deletes the stored Audit Logs:
+kubectl delete secret <RELEASE_NAME>-clickhouse-auth -n <NAMESPACE>
+kubectl delete pvc data-<RELEASE_NAME>-clickhouse-0 -n <NAMESPACE>
 ```
 
 Resource names are `<RELEASE_NAME>-helpdesk-<component>`. If the release name already contains `helpdesk`, the
@@ -866,7 +945,11 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `secrets.duploCloudPairingAudience` | `""` | Pairing audience shared by the backend (`DuploCloud__PairingAudience`) and the collector. Auto-generated once as `duplo-helpdesk-pairing:<namespace>:<32 random chars>` and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. An existing value is reused from `<fullname>-secrets` or from a `DuploCloud__PairingAudience` key already in `secrets.existingSecret` (checked first). Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new random value on every render, which restarts the backend and collector each time: set this value to pin it |
 | `secrets.hashingSalt` | `""` | General-purpose, deployment-scoped salt (HMAC key) the backend uses to hash data so it can be correlated without being readable (`Hashing__Salt`). Its first use is pseudonymizing user emails in the audit analytics stream. Auto-generated once as 48 random alphanumeric characters and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. Only the backend reads it. Losing or changing it changes every hash derived from it, so identities hashed before and after no longer match. Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new salt on every render and restart the backend each time: set this value to pin it |
 | `secrets.authProvisioningToken` | `""` | Deploy-time Administrator API token (`dahp_…`, valid 24 h) used only by [first-run setup](#first-run-setup). Generated on a fresh install when `firstRunSetup.enabled`, and dropped on the first upgrade. Set it only to run setup under `helm template` / Argo CD, and unset it after the first sync |
-| `firstRunSetup.*` | see [First-run setup](#first-run-setup) | Seeds the agent, Bedrock LLM provider, models, persona and a starter workspace on a fresh install |
+| `firstRunSetup.*` | see [First-run setup](#first-run-setup) | Seeds the agent, Bedrock LLM provider, models, persona, a starter `devops` workspace and (with `qdrant.enabled`) the Qdrant Knowledge Base provider and, on Bedrock, a default embedding model on a fresh install |
+| `qdrant.enabled` | `false` | Bundled Qdrant vector database for the Knowledge Base. When on, first-run setup registers it with its API key |
+| `qdrant.auth.existingSecret` / `.existingSecretKey` | `""` / `api-key` | Your own Secret holding the Qdrant API key. Required under Argo CD, where the chart-generated key changes on every render |
+| `qdrant.persistence.size` / `.storageClass` | `25Gi` / `""` | Qdrant's volume; empty storage class uses the cluster default |
+| `qdrant.podSecurityContext` | uid/gid/fsGroup `65532`, `runAsNonRoot` | Fits the bundled hardened image, which runs as 65532; `fsGroup` lets it write a new (root-owned) volume. With your own `qdrant.image`, set the uid/gid it runs as |
 | `mongodb.enabled` | `false` | Bitnami sub-chart, opt-in. Mutually exclusive with `mongodb.selfHosted.enabled` |
 | `mongodb.image.tag` | `8.0.34-debian-12-p1` | Bitnami server image (`quay.io/duplocloud/mongodb`), linux/amd64 only |
 | `mongodb.updateStrategy` | `RollingUpdate`, `maxUnavailable: 1` | One pod holds the ReadWriteOnce volume, so the old pod stops before the new one starts. No `maxSurge`, since `mongodb.useStatefulSet` renders this onto a StatefulSet, which refuses that field |
@@ -878,25 +961,26 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `mongodb.persistence.resourcePolicy` | `"keep"` | PVC retention — `"keep"` preserves the volume on uninstall or provider switch; `""` deletes with the release |
 | `mongodb.selfHosted.enabled` | `true` | Self-hosted mongod StatefulSet, the default provider, on the amd64-only hardened images by default (`mongodb.selfHosted.hardened: false` for the multi-arch image). Mutually exclusive with `mongodb.enabled=true`: to stay on Bitnami, set `mongodb.enabled=true` and this to `false`. A release on an external MongoDB (`secrets.mongoDbConnectionString`) sets this to `false`, and the render fails otherwise |
 | `mongodb.selfHosted.migrateFromBitnami` | `true` | When the release still runs the Bitnami workload, the upgrade dumps it in a pre-upgrade hook and the bootstrap restores the dump before mongod serves. Needs `mongodb.persistence.enabled` on (the dump goes on the self-hosted data volume) and `mongodb.persistence.existingClaim` unset. `false` leaves the move to you |
+| `mongodb.selfHosted.overwriteConflictingDatabaseOnMigrate` | `false` | When a second move finds a database already on the self-hosted data claim, the dump hook refuses. `true` overwrites that database and dumps the live Bitnami server. Clear it after the upgrade. Left set, the next upgrade after a rollback wipes the volume without asking again |
 | `mongodb.selfHosted.hardened` | `true` | Run the self-hosted StatefulSet on the hardened MongoDB 8.0 images (`hardenedImage.*`) instead of `image.*`. Those images are linux/amd64 only, so the StatefulSet (and a backup on the tools image) requires amd64 nodes. Set to `false` for the upstream multi-arch image on a cluster with no amd64 capacity. A self-hosted install on the upstream image moves to the 8.0 image on its existing volume when this is on, and its pod then needs an amd64 node. That in-place switch is unrehearsed, so take a `mongodump` first |
 | `mongodb.selfHosted.image.repository` | `quay.io/duplocloud/mongodb` | Self-hosted image repository (multi-arch, built from `docker.io/library/mongo`) |
 | `mongodb.selfHosted.image.tag` | `"7.0.14-p1"` | Self-hosted image tag |
 | `mongodb.selfHosted.image.toolsTag` | `""` | Tools image for the bootstrap and the backup; empty means the server image, which carries `mongosh` and the database tools |
 | `mongodb.selfHosted.image.digest` / `toolsDigest` | `""` | Optional digest pins; when set they replace the tags |
 | `mongodb.selfHosted.hardenedImage.repository` | `quay.io/duplocloud/dhi-mongodb` | Mirror of the Docker Hardened Images MongoDB tags, kept apart from the upstream and Bitnami mirrors so the source of a tag is clear from its name |
-| `mongodb.selfHosted.hardenedImage.tag` | `8.0-debian13-e75a052ad017` | Hardened MongoDB 8.0 server image (bare `mongod`: no shell, no `mongosh`). The mirror's own tag for the pinned build, which never moves |
-| `mongodb.selfHosted.hardenedImage.toolsTag` | `8.0-debian13-compat-8b19fefa7e92` | Its compat flavor (`mongosh`, database tools, bash), by the same kind of tag |
-| `mongodb.selfHosted.hardenedImage.digest` / `toolsDigest` | the 8.0.34 builds | Digest pins for the two images. A digest replaces its tag when both are set, so a private mirror has to keep the same digests, or these two values have to be set to the mirror's. A mirror also needs `imagePullSecrets` for its registry |
+| `mongodb.selfHosted.hardenedImage.tag` | `8.0-debian13-e71410c07a58` | Hardened MongoDB 8.0 server image (bare `mongod`: no shell, no `mongosh`). The mirror's own tag for the pinned build, which never moves |
+| `mongodb.selfHosted.hardenedImage.toolsTag` | `8.0-debian13-compat-a51179ea3527` | Its compat flavor (`mongosh`, database tools, bash), by the same kind of tag |
+| `mongodb.selfHosted.hardenedImage.digest` / `toolsDigest` | the 8.0.38 builds | Digest pins for the two images. A digest replaces its tag when both are set, so a private mirror has to keep the same digests, or these two values have to be set to the mirror's. A mirror also needs `imagePullSecrets` for its registry |
 | `mongodb.selfHosted.extraArgs` | `[]` | Extra `mongod` arguments |
-| `clickhouse.enabled` | `false` | Deploy the shared ClickHouse instance. **Required** (along with `clickhouse.auth.password`) when Audit Logs is used, and always when `langfuse-stack.enabled=true` — Langfuse stores its traces in this same instance rather than bundling its own (enforced at render time) |
+| `clickhouse.enabled` | `true` | Deploy bundled ClickHouse and enable Audit Logs. Set to `false` to omit the bundled instance or to use an external audit store. Must be `true` when `langfuse-stack.enabled=true` |
 | `clickhouse.auth.password` | `""` | ClickHouse admin password. Auto-generated and persisted across upgrades if left empty |
-| `clickhouse.image.repository` | `duplocloud/langfuse-clickhouse` | Mirrored to `quay.io/duplocloud/` (`clickhouse.image.registry`), same pattern as MongoDB — the sub-chart's own default `bitnami/clickhouse` repository on Docker Hub is empty (Bitnami moved free-tier images to the archived, no-longer-updated `bitnamilegacy/` in 2025) |
-| `clickhouse.global.security.allowInsecureImages` | `true` | Required for the mirrored image above to render: this Bitnami sub-chart version refuses to render an image repository it doesn't recognize as its own. Scoped to this sub-chart only |
-| `clickhouse.nodeSelector` | renders `global.nodeSelector` | Inherits `global.nodeSelector`; set a map here only to override it. On a shared multi-tenant cluster the pod must be pinned, or it can land on another tenant's network-isolated nodes — a release pinned through the top-level `nodeSelector` alone fails to render with `clickhouse.enabled=true` until `global.nodeSelector` (or this key) is set |
-| `clickhouse.resourcesPreset` | `medium` | Bitnami sizing preset. The sub-chart default `small` was sized for Audit Logs alone; Langfuse shares this node for all trace storage |
-| `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size |
-| `clickhouse.configdFiles` | low-memory configuration | Caps the bundled server's mark cache, merge pool, and system logs so Audit Logs search fits the pod |
-| `clickhouse.usersdFiles` | low-memory user profile | One thread and a 512Mi cap per query, with sorts and groupings spilling to disk past 256Mi |
+| `clickhouse.image.repository` | `quay.io/duplocloud/dhi-clickhouse-server` | Hardened ClickHouse server. The chart runs it itself. There is no Bitnami sub-chart |
+| `clickhouse.image.tag` | `25.8.33-debian13-5e67aabd16d6` | The mirror's tag for the pinned build. It does not move |
+| `clickhouse.image.digest` | `sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa` | Digest pin. When set, the pod pulls the digest and the tag is a label |
+| `clickhouse.nodeSelector` | renders `global.nodeSelector` | Inherits `global.nodeSelector`. Set a map here only to override it. On a shared multi-tenant cluster the pod must be pinned, or it can land on another tenant's network-isolated nodes. A release pinned through the top-level `nodeSelector` alone fails to render with `clickhouse.enabled=true` until `global.nodeSelector` (or this key) is set |
+| `clickhouse.resources` | 500m CPU, 1024Mi memory request | The old Bitnami `medium` preset. Langfuse shares this pod for trace storage |
+| `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size, mounted at `/var/lib/clickhouse`. The claim is `data-<release>-clickhouse-0`. A release name longer than 41 characters is shortened on the StatefulSet so the name stays within 52 characters, and the claim follows that name |
+| `clickhouse` server config | low-memory files in the chart | `templates/clickhouse/configmap.yaml` adds one file under `config.d` and one under `users.d`. The image's `docker_related_config.xml` stays, and `users.d` stays writable so the entrypoint can write the user file. The same ConfigMap creates the `audit` and `langfuse` databases on first boot |
 | `externalClickhouse.connectionUrl` | `""` | ADO.NET-style connection string for an external ClickHouse. Only read when `clickhouse.enabled=false` and `secrets.existingSecret` is unset |
 | `externalClickhouse.existingSecret` | `""` | Secret holding the connection string instead, read the same way the bundled ClickHouse is, and this works regardless of `secrets.existingSecret` |
 | `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
@@ -930,7 +1014,8 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `gateway.tls.preSharedCerts` | `""` | Google-managed SSL certificate name(s) (`networking.gke.io/pre-shared-certs`) |
 | `gateway.tls.secretName` | `""` | Kubernetes TLS Secret name (required when certMap, certManagerCerts and preSharedCerts are all unset) |
 | `gateway.tls.sslPolicy` | `""` | GCP SSL policy name, applied with a `GCPGatewayPolicy` targeting the external Gateway |
-| `gateway.logging.enabled` | `false` | Log HTTP requests from both Gateways' load balancers to Cloud Logging. GKE logs every request by default, so the chart always renders a `GCPBackendPolicy` on each routed Service with logging set from this value (off by default). GKE allows one `GCPBackendPolicy` per Service, so it conflicts with any you attach yourself (Cloud Armor, IAP, timeouts) |
+| `gateway.logging.enabled` | `false` | Log HTTP requests from both Gateways' load balancers to Cloud Logging. GKE logs every request by default, so the chart always renders a `GCPBackendPolicy` on each routed Service with logging set from this value (off by default). GKE allows one `GCPBackendPolicy` per Service, so it conflicts with any you attach yourself (Cloud Armor, IAP, timeouts). The same policy carries `gateway.timeoutSec` |
+| `gateway.timeoutSec` | `1900` | Request timeout, in seconds, on each routed Service's load balancer backend (GKE's own default is 30). The agent's approval and ask_human callbacks are held open up to 1860 s, so a lower value fails approved commands with a 504. `0` leaves GKE's default |
 | `gateway.logging.sampleRate` | `1000000` | Share of requests logged, in millionths (`1000000` = all, `100000` = 10%) |
 | `gateway.internal.enabled` | `true` | Create internal Gateway + HTTPRoute for internal services |
 | `gateway.internal.className` | `gke-l7-rilb` | GKE GatewayClass for the internal (VPC-internal) Gateway |
@@ -960,14 +1045,14 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `backend.serviceAccount.annotations` | `{}` | IRSA / Workload Identity / Pod Identity annotations |
 | `xterm.hostname` | `""` | XTerm hostname (leave empty to disable) |
 | `xterm.privileged` | `false` | Run the xterm container `privileged: true` instead of the default user-namespaced pod (uid 1001, no capabilities, no privilege escalation). Only for clusters that cannot run `hostUsers: false` pods; see [XTerm without privileged mode](#xterm-without-privileged-mode) |
-| `xterm.proxy.image.tag` | `v1.0.1` | SSO proxy application image tag (1.0.0 or later, the first version that runs the proxy as three containers) |
-| `xterm.proxy.nginxImage.tag` | `v1.0.1` | SSO proxy nginx image tag, the same version as `xterm.proxy.image.tag` |
+| `xterm.proxy.image.tag` | `v1.0.3` | SSO proxy application image tag (1.0.0 or later, the first version that runs the proxy as three containers) |
+| `xterm.proxy.nginxImage.tag` | `v1.0.3` | SSO proxy nginx image tag, the same version as `xterm.proxy.image.tag` |
 | `xterm.service.targetPort` | `8080` | Port the SSO proxy container listens on; the xterm Service and GKE health check target it. The image fixes nginx on 8080, so keep the default. Replaces `xterm.proxy.port`, which now fails the render |
 | `xterm.proxy.portalHost` | `""` | Portal URL for the proxy (CORS origin and token validation); defaults to `config.authFrontendBaseUrl`; must be a plain http(s) URL |
 | `xterm.proxy.backendUrl` | `http://localhost:6060` | URL the proxy forwards authenticated requests to; must be a plain http(s) URL |
 | `langfuse-stack.enabled` | `false` | Enable Langfuse (LLM observability) and its SSO auth proxy. Also the only switch for the backend's Langfuse Sessions search: it sets `Langfuse__ClickHouse__Enabled` and the connection string to the shared ClickHouse `langfuse` database. Note the key is `langfuse-stack`, not `langfuse` — the dependency is aliased because the upstream chart has its own top-level `langfuse:` key |
 | `langfuse-stack.clickhouse.deploy` | `false` | Must stay `false`. Langfuse always uses the chart's shared ClickHouse instance (`clickhouse.enabled=true` required); `true` is **rejected at render time** because `langfuse-stack.clickhouse.host` is pinned to the shared Service and the Langfuse chart resolves `host` before `deploy` — a bundled instance would deploy but never be connected to |
-| `langfuse-stack.clickhouse.database` | `langfuse` | Langfuse's database on the shared instance. Pre-created by `clickhouse.startdbScripts` (Langfuse's migrations never `CREATE DATABASE`); guarded to match that script and to differ from Audit Logs' `audit` database |
+| `langfuse-stack.clickhouse.database` | `langfuse` | Langfuse's database on the shared instance. The chart pre-creates it (Langfuse's migrations never `CREATE DATABASE`). The name must stay `langfuse` and must differ from Audit Logs' `audit` database |
 | `langfuse-stack.langfuse.additionalEnv[].LANGFUSE_INIT_PROJECT_ID` | `default` | The project Langfuse seeds itself with on first start (it generates a cuid when unset). **Single source of truth** — the backend's `Langfuse__ClickHouse__ProjectId` is derived from this value, so the Sessions dashboard always queries the project Langfuse actually created. Change it and the backend follows automatically; the two cannot drift. A mismatch would not error, it would filter on a project holding no traces and render the dashboard empty |
 | `langfuse-stack.langfuse.nextauth.url` | `""` | Canonical Langfuse URL. **Must** equal `https://<langfuseProxy.hostname>` — a mismatch breaks the OAuth callback and causes a login loop (enforced at render time) |
 | `langfuseProxy.hostname` | `""` | Public hostname users reach Langfuse on, via the SSO proxy. Required when `langfuse-stack.enabled=true` |
@@ -991,7 +1076,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `duploAgent.dind.egress.apiMode` | `enforce` | `CCA_DIND_DOCKER_API_MODE`. `audit` forwards unlisted Docker API endpoints and fields with an `AUDIT` log line (isolation and escape checks still apply); use it for a first rollout. Anything but `audit`/`enforce` fails the render |
 | `duploAgent.dind.egress.toolsResources` | requests `10m`/`16Mi`, limits `100m`/`64Mi` | Resources for the `cca-dind-tools` init container, which copies `/opt/cca-dind` from the agent image for the dind sidecar; set for namespaces whose `ResourceQuota` counts requests |
 | `duploAgent.dind.image.repository` | `quay.io/duplocloud/docker` | DinD daemon image repository (multi-arch, built from `docker.io/library/docker`) |
-| `duploAgent.dind.image.tag` | `29.9.3-dind-p1` | DinD daemon image tag (29.9.3-dind-p1 or newer for CVE-2024-41110) |
+| `duploAgent.dind.image.tag` | `29.9.3-dind-p3` | DinD daemon image tag (29.9.3-dind-p1 or newer for CVE-2024-41110) |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
 | `bootstrap.networkEgress.enabled` | `false` | Initial value of the Global **Enforce network egress** toggle (see [Network egress allowlist](#network-egress-allowlist)). The backend writes it (`Bootstrap__NetworkEgress__Enabled`) into its settings at startup only when no value is stored; after that the toggle on Admin → Agent Policies → Network Egress decides, both ways, on the next message — no redeploy — and this value is ignored. Must be an unquoted `true`/`false`: anything else fails the render, since the backend would refuse to start on it |
@@ -1021,12 +1106,13 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `collector.serviceAccount.irsaRoleArn` | `""` | Optional. IRSA IAM role ARN for the collector's cloud identity; rendered as the `eks.amazonaws.com/role-arn` annotation only when set. The license credential needs none |
 | `collector.auth.enabled` / `collector.auth.credentials` | `true` / license + cloud | Credentials the collector exchanges with the control plane. The default license entry reads its token from `COLLECTOR_LICENSE_TOKEN_FILE`, which the chart points at `Licensing__Token` in the Secret the backend reads (`secrets.existingSecret` or `<fullname>-secrets`), mounted as a directory at `/var/run/secrets/duplo/license` so a rotated token needs no restart. The pod starts without that key but the collector refuses to start until it exists (a crash loop that clears once the key is written). A list value replaces the default: keep the license entry when overriding. Entries use the bootstrap config format and render as written; the list must be non-empty while `collector.auth.enabled` is `true`. A literal `token` is refused, since it would sit in plaintext in the ConfigMap: use `tokenFile`, or an env placeholder such as `{{env.NAME}}` whose variable is set in `collector.extraEnv` with `valueFrom.secretKeyRef`, never a plain `value`. `collector.auth.enabled=false` renders no `collector.auth` block, so the collector sends a single cloud credential, which a control plane that rejects cloud-only exchanges refuses. The cloud entry is skipped with a warning where there is no cloud identity |
 | `bedrockSubscription.enabled` | `true` | Pre/post install and upgrade hook Job that accepts the Bedrock model agreements |
+| `bedrockSubscription.models` | Claude models + `cohere.embed-v4:0` | Base Bedrock model ids (not `us.`/`global.` inference profiles) whose Marketplace agreement the job accepts. An agreement covers the whole account, so the workloads invoke these with `bedrock:InvokeModel` alone. `cohere.embed-v4:0` is the Knowledge Base embedding model. The job ends with a per-model summary and exits 0 even when a model fails, so one model never rolls back the release |
 | `bedrockSubscription.image.repository` | `quay.io/duplocloud/dhi-awscli` | Hardened AWS CLI v2 (Docker Hardened Images `awscli:2-debian13`, multi-arch, mirrored to Quay under a `dhi-` name, so the source of a tag is clear from its name). The image has no shell; the job's script runs on busybox copied in from `busyboxImage`. The official AWS CLI image is ignored: `amazon/aws-cli`, the default before 0.2.25, or ECR Public's `aws-cli/aws-cli`, on any registry; see [Upgrade notes](#upgrade-notes) |
 | `bedrockSubscription.image.tag` / `digest` | `2-debian13` / `""` | AWS CLI image tag, or a digest pin that replaces it |
-| `upgrader.bootstrap.enabled` | `false` | Off unless set, so an install or upgrade does not create the hook Role and cannot fail on it. `true` runs a post-install and post-upgrade hook Job that installs the `helpdesk-upgrader` release beside this one when nothing manages it yet, with a namespace-scoped ServiceAccount, Role, RoleBinding and values ConfigMap of its own that helm removes once the hook succeeds. The identity running `helm install` or `helm upgrade` must hold every rule of the hook Role, since Kubernetes refuses a Role granting more than its creator holds. On a cluster serving `monitoring.coreos.com` or `gateway.networking.k8s.io`, a namespace `admin` holds those rules only when the CRDs aggregate into `admin`, and otherwise helm cannot create the hook Role and the release fails. `helm template` and a GitOps render without cluster lookups always include the hook when this is `true`, because `lookup` is empty there. The binary skips an existing `helpdesk-upgrader` release by name, so that render is harmless to the release, and the namespace-wide Role is recreated on each sync. See [Upgrader bootstrap hook cleanup](#upgrader-bootstrap-hook-cleanup) for a hook that failed |
+| `upgrader.bootstrap.enabled` | `false` | Off unless set, so an install or upgrade does not create the hook Role and cannot fail on it. `true` runs a post-install and post-upgrade hook Job that installs the `helpdesk-upgrader` release beside this one when nothing manages it yet, with a namespace-scoped ServiceAccount, Role, RoleBinding and values ConfigMap of its own that helm removes once the hook succeeds. Right after installing it, the hook starts the upgrader's first run as a Job from its CronJob, so a fresh install does not wait for the schedule. The identity running `helm install` or `helm upgrade` must hold every rule of the hook Role, since Kubernetes refuses a Role granting more than its creator holds. On a cluster serving `monitoring.coreos.com` or `gateway.networking.k8s.io`, a namespace `admin` holds those rules only when the CRDs aggregate into `admin`, and otherwise helm cannot create the hook Role and the release fails. `helm template` and a GitOps render without cluster lookups always include the hook when this is `true`, because `lookup` is empty there. The binary skips an existing `helpdesk-upgrader` release by name, so that render is harmless to the release, and the namespace-wide Role is recreated on each sync. See [Upgrader bootstrap hook cleanup](#upgrader-bootstrap-hook-cleanup) for a hook that failed |
 | `upgrader.bootstrap.mode` | `install-if-missing` | The only mode. Any other value fails the render |
 | `upgrader.bootstrap.releaseName` | `helpdesk-upgrader` | Name of the upgrader release the hook installs |
-| `upgrader.bootstrap.chartRef` / `bootstrapVersion` | `oci://quay.io/duplocloud/helpdesk-upgrader` / `0.6.22` | Upgrader chart the hook installs, and the version it installs, which also tags the hook image |
+| `upgrader.bootstrap.chartRef` / `bootstrapVersion` | `oci://quay.io/duplocloud/helpdesk-upgrader` / `0.6.28` | Upgrader chart the hook installs, and the version it installs, which also tags the hook image |
 | `upgrader.bootstrap.image.repository` / `digest` / `pullPolicy` | `quay.io/duplocloud/duplo-helpdesk-upgrader` / `""` / `IfNotPresent` | Hook image, tagged `bootstrapVersion` unless a digest pins it. A digest pins this hook image only. The upgrader chart is installed by `bootstrapVersion`. A mirror also sets `upgrader.bootstrap.values.image.repository`, so the upgrader the hook installs pulls from the mirror too |
 | `upgrader.bootstrap.values` | `{}` | Upgrader chart values, merged over the ones the hook computes (this release's name, its nodeSelector and tolerations, and the RBAC flags for the Roles this release renders) |
 | `upgrader.bootstrap.activeDeadlineSeconds` / `ttlSecondsAfterFinished` | `270` / `3600` | The hook Job fails at the deadline, under helm's default 5m timeout, so the deadline is the failure the release reports. `null` or `0` omits the bound. Kubernetes deletes the finished Job after the TTL |
@@ -1037,7 +1123,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `duploAgent.apiAuth.enforce` | `false` | Inject `CCA_API_AUTH_TOKEN` into the agent so it **enforces** the bearer header (401 without it). The token itself is always minted; this only controls enforcement. Flip true once the backend is confirmed sending and every other agent caller has been audited. |
 | `secrets.agentApiAuthToken` | `""` | Explicit shared bearer token. Empty = auto-generate on first mint and reuse across upgrades. The token is always minted; set this to bring your own value or to rotate. |
 | `secrets.agentApiAuthTokenPrevious` | `""` | The token being replaced, during a rotation only (chart-managed Secret only — with `secrets.existingSecret` the previous token goes in your own Secret's `CCA_API_AUTH_TOKEN_PREVIOUS`). Both sides accept it on **inbound** requests and neither ever sends it, which is what stops a 401 while the backend and agent Deployments roll independently — mid-roll a pod holding the new token talks to a pod holding the old one, and a failed agent callback is a fail-closed deny on a human approval. Rotating takes **three** upgrades, not two: a rolled pod sends only its own current value, so going straight to (token=new, previous=old) still 401s when a rolled pod calls one that has not rolled yet. Every pod must accept the new value before any pod sends it — (1) `Previous=<new>, Token=<old>`, (2) `Previous=<old>, Token=<new>`, (3) `Previous=''` — letting both Deployments finish rolling between each step. |
-| `global.nodeSelector` | `{}` | nodeSelector applied to **every** pod, sub-charts included (ClickHouse, MongoDB, Langfuse web/worker/postgresql/redis/s3, nfs-server, and their optional pods). Recommended way to pin a release to a tenant's nodes. A sub-chart's own `nodeSelector` **replaces** it rather than merging, and `clickhouse.keeper` never inherits it; see [Pod Scheduling](#pod-scheduling--nodeselector--tolerations) |
+| `global.nodeSelector` | `{}` | nodeSelector applied to **every** pod, including ClickHouse and the sub-charts (MongoDB, Langfuse web/worker/postgresql/redis/s3, nfs-server, and their optional pods). Recommended way to pin a release to a tenant's nodes. A sub-chart's own `nodeSelector` **replaces** it rather than merging. See [Pod Scheduling](#pod-scheduling--nodeselector--tolerations). ClickHouse does not deploy Keeper |
 | `nodeSelector` | `{}` | nodeSelector applied to this chart's own pods only — sub-charts cannot read it (per-component `nodeSelector` merges on top and wins; `global.nodeSelector` merges underneath). On a pinned release every pair here must also be in `global.nodeSelector`, or the render fails; for a key meant only for this chart's own pods, use `<component>.nodeSelector` |
 | `global.customCA.enabled` | `false` | Trust an extra CA (internal PKI, TLS-inspecting egress proxy) in backend, duploAgent, helpdeskMcp, coreMcp, collector, slackBackend and teamsBackend. See [Custom CA bundle](#custom-ca-bundle-internal-pki--tls-inspecting-proxies) |
 | `global.customCA.existingConfigMap` / `existingSecret` / `pem` | `""` | The CA source; set exactly one. With `pem` the chart creates ConfigMap `<fullname>-custom-ca` and rolls the pods when it changes |
@@ -1381,7 +1467,7 @@ What to plan for around the move:
   ```shell
   PW=$(kubectl -n <ns> get secret <release>-mongodb-selfhosted -o jsonpath='{.data.MONGO_INITDB_ROOT_PASSWORD}' | base64 -d)
   kubectl -n <ns> run mongo-shell --rm -it --restart=Never --env=HOME=/tmp \
-    --image=quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-8b19fefa7e92 \
+    --image=quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-a51179ea3527 \
     --overrides='{"spec":{"securityContext":{"runAsUser":999,"runAsGroup":999,"runAsNonRoot":true}}}' \
     --command -- mongosh "mongodb://<rootUser>:$PW@<release>-mongodb-selfhosted:27017/?authSource=admin"
   ```
@@ -1392,7 +1478,10 @@ to delete before the upgrade is run again:
 - **Not enough room.** After the dump, the Job needs three times the archive's size free on the claim for the
   restore, and deletes the archive when it falls short. Delete the claim, raise `mongodb.persistence.size`, then rerun.
 - **A second move after a rollback.** The claim still holds the earlier move's copy, and serving it would drop every
-  write Bitnami took since. Delete the claim so the dump lands on an empty volume, then rerun.
+  write Bitnami took since. Delete the claim so the dump lands on an empty volume, then rerun. Or set
+  `mongodb.selfHosted.overwriteConflictingDatabaseOnMigrate=true` to overwrite that database and dump the live Bitnami
+  server, and clear the value after the upgrade. Left set, the next upgrade after a rollback wipes the volume without
+  asking again.
 
 The claim carries `helm.sh/resource-policy: keep` and an empty hook delete policy, so no Helm upgrade, rollback or
 uninstall deletes it, and a later upgrade's hook creates it only when no claim of that name exists. A restore that is
@@ -1541,10 +1630,7 @@ Every component exposes `nodeSelector`, `tolerations`, and `affinity`. The top-l
 `nodeSelector` and `tolerations` are applied to all of this chart's own pods; per-component
 values are merged/appended on top.
 
-To pin a release to one tenant's nodes, set **`global.nodeSelector`**. Helm sub-charts cannot
-read the parent's top-level `nodeSelector`, only `global`, so `global.nodeSelector` is the one
-key every pod inherits — this chart's own pods, the ClickHouse and MongoDB sub-charts, and the
-whole Langfuse stack:
+To pin a release to one tenant's nodes, set **`global.nodeSelector`**. Helm sub-charts cannot read the parent's top-level `nodeSelector`, only `global`, so `global.nodeSelector` is the one key every pod inherits. That covers this chart's own pods, including ClickHouse, the MongoDB sub-chart, and the Langfuse sub-chart:
 
 ```yaml
 global:
@@ -1557,11 +1643,7 @@ Sub-chart pods include each sub-chart's optional pods: MongoDB's arbiter, hidden
 CronJob, and Langfuse's postgresql read replicas and backup CronJob, valkey replicas and minio
 provisioning Job.
 
-> ⚠️ **A sub-chart `nodeSelector` replaces `global.nodeSelector`; it does not add to it.** This
-> chart's own pods merge their selectors: per-component, then top-level, then `global`, with the
-> more specific one winning on a shared key. Sub-chart pods (ClickHouse, MongoDB, Langfuse) don't
-> merge. Their default *is* `global.nodeSelector`, and any explicit value, `{}` included, takes
-> its place:
+> ⚠️ **A sub-chart `nodeSelector` replaces `global.nodeSelector`. It does not add to it, and `clickhouse.nodeSelector` does the same.** Pods in this chart otherwise merge their selectors: per-component, then top-level, then `global`, with the more specific one winning on a shared key. For MongoDB, Langfuse, and ClickHouse the default *is* `global.nodeSelector`, and any explicit value, `{}` included, takes its place:
 >
 > ```yaml
 > global:
@@ -1582,10 +1664,10 @@ to use. This catches:
 
 - a release pinned through the top-level `nodeSelector` alone, which no sub-chart can read;
 - a sub-chart `nodeSelector` that lacks a pinned pair, `{}` included;
-- `clickhouse.keeper.nodeSelector`, which has no `global` default (Keeper is off in this chart) and must be set
-  explicitly when Keeper is enabled;
 - `langfuse-stack.postgresql.passwordUpdateJob`, which has no `nodeSelector` setting at all; leave
   it disabled on a pinned release.
+
+`clickhouse.keeper.enabled` fails the render whenever ClickHouse is enabled, pinned or not. This chart runs one ClickHouse server and does not deploy Keeper.
 
 A `null` `global.nodeSelector` (`nodeSelector: ~`) means "nothing pinned", the same as `{}`.
 
@@ -1593,16 +1675,16 @@ A sub-chart `nodeSelector` given as a template string is checked the way the sub
 that sub-chart's own values, so `{{ toYaml .Values.primary.extraNodeLabels }}`-style values work.
 
 > ⚠️ **Tolerations are duplicated across sub-charts — keep them in sync.**
-> Helm sub-charts do **not** inherit parent values, so `mongodb.tolerations` and
-> `nfs-server.tolerations` are separate lists from the top-level `tolerations`. The chart
-> defaults keep all three identical via a YAML anchor (`tolerations: &hdTolerations` at the
-> top of `values.yaml`, aliased with `*hdTolerations` on the sub-charts), so editing the
-> default in one place updates everything.
+> Helm sub-charts do **not** inherit parent values, so `mongodb.tolerations`,
+> `nfs-server.tolerations` and `clickhouse.tolerations` are separate lists from the top-level
+> `tolerations`. The chart defaults keep them identical through a YAML anchor at the top of
+> `values.yaml`, aliased on each sub-chart, so editing the default in one place updates everything.
 >
 > **If you override `tolerations` in your own values file**, the anchor does not span files
-> — you must set the same list on `mongodb.tolerations` and `nfs-server.tolerations` too, or
-> those pods will stay `Pending` on tainted nodes. A `helm install/upgrade` prints a loud
-> **TOLERATION DRIFT DETECTED** warning (see `NOTES.txt`) whenever an override has diverged.
+> — you must set the same list on `mongodb.tolerations`, `nfs-server.tolerations` and
+> `clickhouse.tolerations` too (ClickHouse is on by default), or those pods will stay `Pending`
+> on tainted nodes. A `helm install/upgrade` prints a loud **TOLERATION DRIFT DETECTED**
+> warning (see `NOTES.txt`) whenever an override has diverged.
 
 Example — retaint your nodes with a different key and keep the sub-charts aligned:
 
@@ -1615,6 +1697,8 @@ tolerations: &hdTolerations
 mongodb:
   tolerations: *hdTolerations
 nfs-server:
+  tolerations: *hdTolerations
+clickhouse:
   tolerations: *hdTolerations
 ```
 

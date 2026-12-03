@@ -80,6 +80,11 @@ rules:
     resources: ["healthcheckpolicies"]
     verbs: {{ $manage }}
   {{- end }}
+  {{- if $exts.gkeGatewayPolicy }}
+  - apiGroups: ["networking.gke.io"]
+    resources: ["gcpbackendpolicies", "gcpgatewaypolicies"]
+    verbs: {{ $manage }}
+  {{- end }}
   {{- with get $rbac "extraRules" }}
   {{- toYaml . | nindent 2 }}
   {{- end }}
