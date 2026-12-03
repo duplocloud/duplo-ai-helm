@@ -59,9 +59,3 @@ belongs to one cluster, so each install would get its own database and its own l
     {{- fail "backend.activeStandby.enabled needs a MongoDB that every install of the pair can reach. An in-cluster MongoDB belongs to one cluster only: set mongodb.enabled=false and mongodb.selfHosted.enabled=false, and give the shared database in secrets.mongoDbConnectionString (or in the MongoDB__ConnectionString key of secrets.existingSecret)." }}
   {{- end }}
 {{- end }}
-
-{{- /* With more than one backend pod only the active one is ever Ready. A PodDisruptionBudget counts Ready pods, so it
-would see one healthy pod out of several and never allow the active pod to be evicted: a node drain would hang. */}}
-{{- if and (include "duplo-ai-helpdesk.backend.multiReplica" .) .Values.backend.podDisruptionBudget.enabled }}
-  {{- fail "backend.podDisruptionBudget.enabled cannot be combined with more than one backend pod (backend.replicaCount above 1 or backend.hpa.enabled). Only the active backend is Ready, so the budget would block every eviction of it and node drains would hang. Set backend.podDisruptionBudget.enabled=false." }}
-{{- end }}

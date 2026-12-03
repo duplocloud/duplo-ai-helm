@@ -3468,9 +3468,6 @@ ha_has "two replicas: the rollout may take every pod down, or it would stall on 
 render ha-multi-svc templates/backend/service.yaml --set backend.replicaCount=2
 ha_has "two replicas: ALB sends users only to the active pod" ha-multi-svc 'healthcheck-path: /readyz'
 
-ha_render_fails "two replicas: a backend PodDisruptionBudget is refused" "would block every eviction" \
-  --set backend.replicaCount=2 --set backend.podDisruptionBudget.enabled=true
-
 render ha-hpa "$BACKEND_DEPLOYMENT" --set backend.hpa.enabled=true
 ha_has "HPA: backend is told to run lease-gated" ha-hpa '- name: HighAvailability__Enabled'
 ha_has "HPA: readiness follows the active pod" ha-hpa 'path: /readyz'
