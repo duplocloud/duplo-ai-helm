@@ -30,7 +30,7 @@ data:
   Audit__ClickHouse__Enabled: {{ or .Values.clickhouse.enabled (ne .Values.externalClickhouse.connectionUrl "") (ne .Values.externalClickhouse.existingSecret "") (ne .Values.secrets.clickHouseConnectionString "") | quote }}
   Audit__ClickHouse__TableName: {{ .Values.config.auditClickHouseTableName | quote }}
   Audit__ClickHouse__RetentionDays: {{ .Values.config.auditClickHouseRetentionDays | quote }}
-  {{- /* Its own scalar, so a channel or customer file can turn it on without replacing backend.extraEnv (a list: setting it replaces every entry). An extraEnv entry of the same name still wins, since env overrides envFrom. Not `default false`: Sprig's default treats an explicit false as empty, which would turn a default of true back on. */}}
+  {{- /* Its own scalar, so a channel or customer file can set it either way without replacing backend.extraEnv (a list: setting it replaces every entry). An extraEnv entry of the same name still wins, since env overrides envFrom. Not `default false`: Sprig's default treats an explicit false as empty, which would turn a default of true back on. */}}
   Audit__Http__IncludeGetRequests: {{ ternary "true" (.Values.config.auditIncludeGetRequests | toString) (kindIs "invalid" .Values.config.auditIncludeGetRequests) | quote }}
   {{- /* Gated on langfuse-stack.enabled alone: only Langfuse itself creates the traces/observations
          tables session search reads. clickhouse.enabled (needed by Audit Trail too) or a set
