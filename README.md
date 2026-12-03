@@ -1100,6 +1100,9 @@ Either way an upgrade makes the service unavailable for one backend start.
 - **No preferred cluster.** Whichever backend takes the lease first is active, and it stays active until it stops.
   After a failover the active backend may be in a different region from the database's primary. Use the takeover
   route below to move it back.
+- **Do not enable `backend.podDisruptionBudget` with more than one backend pod.** A disruption budget counts
+  Ready pods, and only the active backend is Ready, so the budget never allows the active pod to be evicted and a
+  node drain waits on it indefinitely. The chart does not refuse the combination.
 - **`helm upgrade --wait` is a weaker check in these modes.** A standby is Ready (one pod per install), or the
   rollout is allowed to have every pod unavailable (several pods), so the wait returns before the new backend
   serves. Confirm with `/v1/aistudio/readyz` after an upgrade.
