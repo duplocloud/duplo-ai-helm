@@ -111,6 +111,9 @@ jobs:
       # error inside those conditionals would merge green. Render the flag-on shape too,
       # and assert the load-bearing facts rather than only parse success: a render that
       # emitted a negative drain budget or dropped the grace period would otherwise pass.
+      # The backend stays at one pod here (the default): with more than one backend pod only
+      # the lease-holding one is Ready, so the chart refuses a backend PodDisruptionBudget
+      # (templates/validate.yaml). That refusal is asserted in scripts/test-templates.sh.
       - name: Helm template (gracefulDrain enabled)
         run: |
           set -euo pipefail
@@ -119,7 +122,6 @@ jobs:
             --set secrets.existingSecret="ci-placeholder-secret" \
             --set backend.persistence.storageClass=standard \
             --set gracefulDrain.enabled=true \
-            --set backend.replicaCount=2 \
             --set duploAgent.replicaCount=2 \
             --set backend.podDisruptionBudget.enabled=true \
             --set duploAgent.podDisruptionBudget.enabled=true \
