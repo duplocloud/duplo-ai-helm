@@ -39,7 +39,8 @@ The backend's and the collector's MongoDB waits are not part of this change; the
   carried over. The hooks need a data volume of their own (`mongodb.persistence.enabled` on,
   `mongodb.persistence.existingClaim` unset), and the render fails with the fix when either is missing. The dump Job
   fails the upgrade, with Bitnami still serving, when the claim lacks three times the archive's size free or already
-  holds a database.
+  holds a database. `mongodb.selfHosted.overwriteConflictingDatabaseOnMigrate=true` overwrites that database and dumps
+  the live Bitnami server. Clear it after the upgrade.
 - **From Bitnami, by hand:** with `mongodb.selfHosted.migrateFromBitnami=false`, or a client-side render, dump through
   the backup CronJob, `helm upgrade`, then `mongorestore` the dump from the tools image excluding `admin`, `config` and
   `local`.
@@ -61,7 +62,8 @@ The backend's and the collector's MongoDB waits are not part of this change; the
     back from the hardened 8.0 server, the feature compatibility version read (7.0 on Bitnami, 8.0 on the hardened
     server) and confirmed with `setFeatureCompatibilityVersion`, the hook claim kept and adopted by the StatefulSet with
     no migration mount, a second upgrade on the same claim that leaves the data alone, and after the reverse flip a
-    second move refused in its hook with Bitnami still serving.
+    second move refused in its hook with Bitnami still serving, then the same move with
+    `mongodb.selfHosted.overwriteConflictingDatabaseOnMigrate=true`.
 - **Not rehearsed:** the in-place switch of a self-hosted upstream volume to the hardened image, and the bootstrap's
   data check on EFS or block volumes, which is argued above, not measured. The automatic move is rehearsed on a small
   database only. The dump hook and the restore both run inside Helm's timeout (5 minutes unless `--timeout` raises
@@ -75,7 +77,7 @@ The backend's and the collector's MongoDB waits are not part of this change; the
 ## Needs outside this repo
 
 - `quay.io/duplocloud/dhi-mongodb` carries the mirrors of `dhi.io/mongodb:8.0-debian13` and `:8.0-debian13-compat` that
-  the default pins by digest (8.0.34, built 2026-10-28). The mirror workflow (`.github`, `mirror-dhi-images.yml`) also
+  the default pins by digest (8.0.38, built 2026-11-29). The mirror workflow (`.github`, `mirror-dhi-images.yml`) also
   tags every build `<tag>-<first 12 hex of its digest>`, before a refresh moves the floating tag, so a refresh no longer
   deletes a pinned build. `values.yaml` names that tag beside each digest. The kind proof installs those Quay mirrors.
 - DuploCloud's scheduled image scan runs outside this repository. It reads the hardened server and tools tags and the

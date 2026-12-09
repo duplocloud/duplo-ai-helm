@@ -14,8 +14,8 @@
 {{- if (index .Values "langfuse-stack").enabled }}{{- $services = append $services "langfuse-proxy" }}{{- end }}
 {{- range $services }}
 ---
-# HTTP request logging for this Service's load balancer backend. Off unless
-# gateway.logging.enabled. SampleRate is in millionths.
+# HTTP request logging (off unless gateway.logging.enabled; sampleRate is in millionths) and the request
+# timeout (gateway.timeoutSec; 0 omits it) for this Service's load balancer backend.
 apiVersion: networking.gke.io/v1
 kind: GCPBackendPolicy
 metadata:
@@ -26,6 +26,9 @@ metadata:
     app.kubernetes.io/component: {{ . }}
 spec:
   default:
+    {{- with $.Values.gateway.timeoutSec }}
+    timeoutSec: {{ int . }}
+    {{- end }}
     logging:
       {{- if $.Values.gateway.logging.enabled }}
       enabled: true

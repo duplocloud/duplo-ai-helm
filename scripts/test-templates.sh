@@ -91,7 +91,7 @@ assert_not_uses() {
 echo "mongodump backup image"
 
 # The default provider is the hardened self-hosted one, so the default backup runs its tools image (DUPLOAI-4789).
-HARDENED_TOOLS_IMAGE="quay.io/duplocloud/dhi-mongodb@sha256:8b19fefa7e92fd1540a777bcb765b0da67eae80800e7405a4a8c03ebfb9816cc"
+HARDENED_TOOLS_IMAGE="quay.io/duplocloud/dhi-mongodb@sha256:a51179ea35275ef04c3ad956b6a04c51e0673d759287d0225d65bb09828e5e9a"
 
 render backup-default "$BACKUP_CRONJOB"
 assert_images "defaults to the hardened tools image" "$HARDENED_TOOLS_IMAGE" backup-default
@@ -444,7 +444,9 @@ assert_has "without existingSecret, reads the chart's own Secret" installer-char
             secretName: test-helpdesk-secrets
 "
 
+# Exercise root-only placement for the installer without the bundled dependency.
 render installer-placed "$INSTALLER_DIR/statefulset.yaml" \
+  --set clickhouse.enabled=false \
   --set nodeSelector.tenantname=duploservices-t1 \
   --set nodeSelector.pool=global \
   --set installer.nodeSelector.pool=installer \
@@ -829,7 +831,17 @@ assert_images "Bedrock job runs on the hardened AWS CLI and busybox" \
   "$AWSCLI_IMAGE_DEFAULT,$BUSYBOX_IMAGE_DEFAULT" bedrock-default
 assert_contains "Bedrock script runs on the copied busybox shell" "- /shell/busybox" bedrock-default
 assert_count "Bedrock containers are nonroot with nothing to escalate" "allowPrivilegeEscalation: false" 2 bedrock-default
-assert_contains "Bedrock job keeps the completion message" 'echo "Bedrock subscription setup complete."' bedrock-default
+assert_contains "Bedrock job prints a per-model summary" 'echo "Bedrock subscription setup finished."' bedrock-default
+assert_contains "Bedrock summary lists models whose offer lookup failed" 'echo "  Failed:${FAILED:- none}"' bedrock-default
+assert_contains "Bedrock job warns when an agreement call fails" 'if [ -n "$NOT_CONFIRMED" ]; then' bedrock-default
+assert_count "Bedrock job no longer claims success unconditionally" 'echo "Bedrock subscription setup complete."' 0 bedrock-default
+# Knowledge Base embedding uses Cohere Embed v4, an AWS Marketplace model; the agent role has no Marketplace
+# permissions, so the account must be subscribed here (DUPLOAI-5976). Agreements use the base model id.
+assert_contains "Bedrock job subscribes Cohere Embed v4 by default" 'cohere.embed-v4:0' bedrock-default
+for dead in anthropic.claude-3-haiku-20240307-v1:0 anthropic.claude-3-5-sonnet-20240620-v1:0 \
+  anthropic.claude-sonnet-4-20250514-v1:0 anthropic.claude-opus-4-20250514-v1:0; do
+  assert_count "Bedrock job drops end-of-life model $dead" "$dead" 0 bedrock-default
+done
 
 echo
 echo "imagePullSecrets"
@@ -1075,6 +1087,17 @@ assert_has "logging.enabled logs the backend Service's requests at sampleRate" g
     name: test-helpdesk-backend'
 assert_has "logging covers the internal Gateway's duplo-agent Service" gw-log 'name: test-helpdesk-duplo-agent'
 
+# GKE's load balancer cuts a request off after 30 s by default. The agent's approval and ask_human callbacks wait on
+# the backend for up to 1860 s, so every backend Service gets gateway.timeoutSec (1900 by default).
+assert_has "backend Services get the default 1900 s request timeout" gw-log-off '
+  default:
+    timeoutSec: 1900
+    logging:'
+render gw-timeout templates/gateway/logging-policy.yaml "${GATEWAY[@]}" --set gateway.timeoutSec=600
+assert_has "gateway.timeoutSec sets the request timeout" gw-timeout 'timeoutSec: 600'
+render gw-timeout-off templates/gateway/logging-policy.yaml "${GATEWAY[@]}" --set gateway.timeoutSec=0
+assert_lacks "gateway.timeoutSec=0 leaves GKE's default" gw-timeout-off 'timeoutSec:'
+
 # duploAgent.callbackBaseUrl overrides AGENT_CALLBACK_BASE_URL, which the agent also hands to
 # skills as DUPLO_HOST, so it is limited to standalone installs and checked at render time.
 AGENT_DEPLOYMENT=templates/duplo-agent/deployment.yaml
@@ -1215,6 +1238,18 @@ assert_has "egress off: the operator deny list still renders" egress-off-floor '
 # Unconfined seccomp profile whatever the kubelet default is (RuntimeDefault blocks pivot_root).
 assert_has "egress off: the agent container still pins an Unconfined seccomp profile" egress-off-floor '            seccompProfile:
               type: Unconfined'
+# containerd's default AppArmor profile denies the bwrap sandbox's mounts on GKE and AKS nodes
+# ("bwrap: Failed to make / slave: Permission denied"), so the agent container is exempt by default.
+assert_has "the agent container is exempt from the default AppArmor profile" egress-off-floor '            appArmorProfile:
+              type: Unconfined'
+# Kubernetes before 1.30 does not know the appArmorProfile field. The README's recipe there is null plus the annotation.
+render agent-apparmor-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true \
+  --set duploAgent.securityContext.appArmorProfile=null \
+  --set-string 'duploAgent.podAnnotations.container\.apparmor\.security\.beta\.kubernetes\.io/duplo-agent=unconfined'
+assert_lacks "a null appArmorProfile removes the agent's AppArmor exemption" agent-apparmor-off 'appArmorProfile'
+assert_has "a null appArmorProfile keeps the agent's capabilities" agent-apparmor-off '              - SYS_ADMIN'
+assert_has "the pre-1.30 AppArmor annotation renders on the agent pod" agent-apparmor-off \
+  '        container.apparmor.security.beta.kubernetes.io/duplo-agent: unconfined'
 
 echo
 echo "mongodb provider default (DUPLOAI-4525)"
@@ -1224,7 +1259,7 @@ MONGODB_STATEFULSET=templates/mongodb/statefulset.yaml
 
 render mongo-provider-default "$MONGODB_STATEFULSET"
 assert_uses "the self-hosted StatefulSet is the default, on the hardened image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:e75a052ad0179726ff0e7cb340edc4cb1929006075a18cb740f020813af7fa78" mongo-provider-default
+  "quay.io/duplocloud/dhi-mongodb@sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9" mongo-provider-default
 assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
   "refusing to initialise it" mongo-provider-default
 assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-provider-default
@@ -1328,7 +1363,7 @@ assert_images "Bedrock job runs on the hardened AWS CLI and busybox" \
   "$AWSCLI_IMAGE_DEFAULT,$BUSYBOX_IMAGE_DEFAULT" bedrock-default
 assert_contains "Bedrock script runs on the copied busybox shell" "- /shell/busybox" bedrock-default
 assert_count "Bedrock containers are nonroot with nothing to escalate" "allowPrivilegeEscalation: false" 2 bedrock-default
-assert_contains "Bedrock job keeps the completion message" 'echo "Bedrock subscription setup complete."' bedrock-default
+assert_contains "Bedrock job prints a per-model summary" 'echo "Bedrock subscription setup finished."' bedrock-default
 
 # Charts before 0.2.25 defaulted bedrockSubscription.image to amazon/aws-cli:latest, and a release whose stored values
 # carry every old default still pins it. That image is Amazon Linux, where the copied Debian 13 busybox cannot load its
@@ -1613,7 +1648,7 @@ DHI=(
 
 render mongo-selfhosted "$MONGODB_STATEFULSET" "${DHI[@]}"
 assert_uses "selfHosted runs on the hardened image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:e75a052ad0179726ff0e7cb340edc4cb1929006075a18cb740f020813af7fa78" mongo-selfhosted
+  "quay.io/duplocloud/dhi-mongodb@sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9" mongo-selfhosted
 assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
   "refusing to initialise it" mongo-selfhosted
 assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-selfhosted
@@ -1660,6 +1695,153 @@ helm template "$long_release" "$CHART_DIR" "${BASE_ARGS[@]}" "${DHI[@]}" --show-
   > "$RENDER_DIR/mongo-long-release.yaml"
 assert_contains "a 43-character release name keeps the self-hosted StatefulSet name to 52 characters" \
   "  name: a-release-name-of-thirty-three-ch-mongodb-selfhosted" mongo-long-release
+echo
+echo "default ClickHouse and Audit Logs"
+
+CLICKHOUSE_STATEFULSET=templates/clickhouse/statefulset.yaml
+render_all audit-default
+assert_has "default installs render the bundled ClickHouse StatefulSet" audit-default \
+  '# Source: helpdesk/templates/clickhouse/statefulset.yaml'
+CLICKHOUSE_IMAGE='image: "quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa"'
+assert_has "ClickHouse runs the pinned Quay image" audit-default "$CLICKHOUSE_IMAGE"
+optimize_tag=number_of_free_entries_in_pool_to_execute_optimize_entire_partition
+assert_has "ClickHouse keeps the optimize setting on one line" audit-default "<${optimize_tag}>2</${optimize_tag}>"
+render ch-legacy-image "$CLICKHOUSE_STATEFULSET" \
+  --set clickhouse.image.registry=quay.io \
+  --set clickhouse.image.repository=duplocloud/langfuse-clickhouse
+assert_has "a stored Bitnami ClickHouse repository renders the pinned image" ch-legacy-image "$CLICKHOUSE_IMAGE"
+render_fails "a split ClickHouse image registry is rejected" \
+  "clickhouse.image.registry is not used" "$CLICKHOUSE_STATEFULSET" \
+  --set clickhouse.image.registry=quay.io --set clickhouse.image.repository=duplocloud/custom-clickhouse
+render_fails "clickhouse.fullnameOverride is rejected" \
+  "are not supported" "$CLICKHOUSE_STATEFULSET" --set clickhouse.fullnameOverride=custom
+render_fails "clickhouse.fullnameOverride is rejected on the ConfigMap" \
+  "are not supported" templates/clickhouse/configmap.yaml --set clickhouse.fullnameOverride=custom
+render_fails "clickhouse.nameOverride is rejected" \
+  "are not supported" "$CLICKHOUSE_STATEFULSET" --set clickhouse.nameOverride=custom
+render ch-ephemeral "$CLICKHOUSE_STATEFULSET" --set clickhouse.persistence.enabled=false
+assert_has "ClickHouse without persistence mounts an emptyDir at the data path" ch-ephemeral \
+  $'        - name: data\n          emptyDir: {}'
+assert_has "ClickHouse without persistence still mounts the data directory" ch-ephemeral \
+  'mountPath: /var/lib/clickhouse'
+assert_lacks "ClickHouse without persistence creates no volume claim" ch-ephemeral 'volumeClaimTemplates:'
+cat > "$RENDER_DIR/ch-sched-values.yaml" <<'EOF'
+clickhouse:
+  podAnnotations:
+    team: ai
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+      - topologyKey: kubernetes.io/hostname
+EOF
+render ch-sched "$CLICKHOUSE_STATEFULSET" -f "$RENDER_DIR/ch-sched-values.yaml"
+assert_has "ClickHouse renders podAnnotations" ch-sched "team: ai"
+assert_has "ClickHouse renders affinity" ch-sched "topologyKey: kubernetes.io/hostname"
+long_ch_sts=a-release-name-of-thirty-three-ch-plus-more
+helm template "$long_ch_sts" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only "$CLICKHOUSE_STATEFULSET" \
+  > "$RENDER_DIR/ch-long-sts.yaml"
+assert_has "a 43-character release keeps the ClickHouse StatefulSet name within 52 characters" ch-long-sts \
+  "  name: a-release-name-of-thirty-three-ch-plus-mo-clickhouse"
+helm template "$long_ch_sts" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only templates/clickhouse/service.yaml \
+  > "$RENDER_DIR/ch-long-svc.yaml"
+assert_has "a 43-character release keeps the full ClickHouse Service name" ch-long-svc \
+  "  name: a-release-name-of-thirty-three-ch-plus-more-clickhouse"
+assert_has "ClickHouse mounts its data volume at /var/lib/clickhouse" audit-default \
+  'mountPath: /var/lib/clickhouse'
+assert_has "ClickHouse adds its low-memory file beside the image config" audit-default \
+  'mountPath: /etc/clickhouse-server/config.d/low-memory.xml'
+assert_has "the ClickHouse Service publishes 8123 and 9000" audit-default \
+  $'    - name: http\n      port: 8123\n      targetPort: http\n    - name: tcp\n      port: 9000\n      targetPort: tcp'
+assert_has "the StatefulSet governs the headless ClickHouse Service" audit-default \
+  'serviceName: test-clickhouse-headless'
+assert_has "ClickHouse sets a RuntimeDefault seccomp profile" audit-default \
+  $'        fsGroup: 1001\n        seccompProfile:\n          type: RuntimeDefault\n      containers:\n        - name: clickhouse'
+assert_has "the ClickHouse container drops all capabilities" audit-default \
+  $'            allowPrivilegeEscalation: false\n            capabilities:\n              drop:\n                - ALL'
+render ch-svc templates/clickhouse/service.yaml
+assert_has "the client ClickHouse Service stays ClusterIP" ch-svc \
+  $'spec:\n  type: ClusterIP\n  selector:'
+assert_has "the governing ClickHouse Service is headless" ch-svc \
+  $'  name: test-clickhouse-headless\n'
+assert_has "the headless ClickHouse Service sets clusterIP to None" ch-svc \
+  '  clusterIP: None'
+long_ch_release=$(printf 'r%.0s' {1..51})
+if helm template "$long_ch_release" "$CHART_DIR" "${BASE_ARGS[@]}" --show-only templates/clickhouse/service.yaml \
+  >"$RENDER_DIR/ch-long.yaml" 2>"$RENDER_DIR/ch-long.err"; then
+  fail "a 51-character release is rejected when the headless name would match the client" "the render succeeded"
+else
+  if grep -q 'Use a shorter release name' "$RENDER_DIR/ch-long.err"; then
+    pass "a 51-character release is rejected when the headless name would match the client"
+  else
+    fail "a 51-character release is rejected when the headless name would match the client" "$(cat "$RENDER_DIR/ch-long.err")"
+  fi
+fi
+assert_has "ClickHouse authenticates as the audit user" audit-default \
+  'value: "audit"'
+assert_has "default installs enable Audit Logs" audit-default 'Audit__ClickHouse__Enabled: "true"'
+assert_has "default installs reference the bundled Secret even with a shared application Secret" audit-default \
+  $'name: test-clickhouse-auth\n                  key: Audit__ClickHouse__ConnectionString'
+
+render_all audit-disabled --set clickhouse.enabled=false
+assert_lacks "explicit opt-out omits all bundled ClickHouse resources" audit-disabled \
+  '^# Source: helpdesk/(charts/clickhouse/|templates/clickhouse/|templates/clickhouse-secret\.yaml)'
+assert_has "explicit opt-out disables Audit Logs without an external store" audit-disabled \
+  'Audit__ClickHouse__Enabled: "false"'
+
+render_all audit-external-secret --set clickhouse.enabled=false \
+  --set externalClickhouse.existingSecret=external-audit --set externalClickhouse.existingSecretKey=connection
+assert_lacks "external Secret with opt-out omits the bundled ClickHouse StatefulSet" audit-external-secret \
+  '^# Source: helpdesk/(charts/clickhouse/|templates/clickhouse/)'
+assert_has "external Secret with opt-out keeps Audit Logs enabled" audit-external-secret \
+  'Audit__ClickHouse__Enabled: "true"'
+assert_has "external audit connection uses the configured Secret and key" audit-external-secret \
+  $'name: external-audit\n                  key: connection'
+
+# The connection URL is supported when the chart creates the application Secret.
+render_all audit-external-url --set secrets.existingSecret= --set clickhouse.enabled=false \
+  --set-string 'externalClickhouse.connectionUrl=Host=audit.example.test;Database=audit'
+assert_has "external URL with opt-out keeps Audit Logs enabled" audit-external-url \
+  'Audit__ClickHouse__Enabled: "true"'
+assert_has "external URL is stored in the chart-managed application Secret" audit-external-url \
+  "Audit__ClickHouse__ConnectionString: \"$(printf '%s' 'Host=audit.example.test;Database=audit' | base64)\""
+
+render audit-bundled-precedence templates/backend/deployment.yaml \
+  --set externalClickhouse.existingSecret=external-audit --set externalClickhouse.existingSecretKey=connection
+assert_has "bundled ClickHouse retains precedence over an external configuration" audit-bundled-precedence \
+  $'name: test-clickhouse-auth\n                  key: Audit__ClickHouse__ConnectionString'
+
+render audit-shared-pin "$CLICKHOUSE_STATEFULSET" --set global.nodeSelector.tenantname=shared
+assert_has "default ClickHouse inherits a shared pin" audit-shared-pin 'tenantname: shared'
+
+render_fails "default ClickHouse rejects an unmatched legacy root-only pin" \
+  "clickhouse.nodeSelector (missing tenantname: legacy)" "$CLICKHOUSE_STATEFULSET" \
+  --set nodeSelector.tenantname=legacy
+render audit-legacy-pin "$CLICKHOUSE_STATEFULSET" \
+  --set nodeSelector.tenantname=legacy --set clickhouse.nodeSelector.tenantname=legacy
+assert_has "an explicit matching selector satisfies the legacy root-only guard" audit-legacy-pin 'tenantname: legacy'
+
+render_fails "default ClickHouse rejects conflicting global and root pins" \
+  "clickhouse.nodeSelector (missing tenantname: root)" "$CLICKHOUSE_STATEFULSET" \
+  --set global.nodeSelector.tenantname=global --set nodeSelector.tenantname=root
+render audit-conflict-resolved "$CLICKHOUSE_STATEFULSET" \
+  --set global.nodeSelector.tenantname=global --set nodeSelector.tenantname=root \
+  --set clickhouse.nodeSelector.tenantname=root
+assert_has "an explicit selector matching the effective root pin resolves the conflict" audit-conflict-resolved \
+  'tenantname: root'
+render_fails "an explicitly empty ClickHouse selector overrides the global pin and fails" \
+  "clickhouse.nodeSelector (missing tenantname: shared)" "$CLICKHOUSE_STATEFULSET" \
+  --set global.nodeSelector.tenantname=shared --set-json 'clickhouse.nodeSelector={}'
+
+# A backend-only selector is not a release pin: the guard is skipped and ClickHouse stays unpinned
+# unless it gets a selector of its own.
+render audit-backend-only-pin "$CLICKHOUSE_STATEFULSET" --set backend.nodeSelector.tenantname=backend
+assert_has "a backend-only pin leaves default ClickHouse with an empty node selector" audit-backend-only-pin \
+  $'nodeSelector:\n        {}'
+render audit-backend-only-explicit "$CLICKHOUSE_STATEFULSET" --set backend.nodeSelector.tenantname=backend \
+  --set clickhouse.nodeSelector.tenantname=audit
+assert_has "with a backend-only pin, an explicit ClickHouse selector is applied as written" \
+  audit-backend-only-explicit $'nodeSelector:\n        tenantname: audit'
+
 echo
 echo "tenant nodeSelector inheritance"
 
@@ -1790,9 +1972,8 @@ expect_unpinned "a custom nfs-server nodeSelector without the global pairs fails
   --set nfs-server.enabled=true --set backend.persistence.storageClass= --set nfs-server.nodeSelector.a=b
 
 # Pods that cannot inherit global.nodeSelector: the check asks for an explicit selector instead.
-expect_unpinned "ClickHouse Keeper without its own nodeSelector fails a pinned render" \
-  "clickhouse.keeper.nodeSelector (missing tenantname: duploservices-t1)" \
-  --set global.nodeSelector.tenantname=duploservices-t1 --set clickhouse.keeper.enabled=true
+render_fails "ClickHouse Keeper is not part of this chart" \
+  "does not deploy Keeper" "$CLICKHOUSE_STATEFULSET" --set clickhouse.keeper.enabled=true
 expect_unpinned "postgresql's password-update Job fails a pinned render" \
   "langfuse-stack.postgresql.passwordUpdateJob (missing tenantname: duploservices-t1) -- this Job has no nodeSelector setting" \
   --set global.nodeSelector.tenantname=duploservices-t1 --set langfuse-stack.postgresql.passwordUpdateJob.enabled=true
@@ -1823,20 +2004,16 @@ render_all unpinned-explicit-empty --set-json 'clickhouse.nodeSelector={}' \
   --set-json 'langfuse-stack.s3.nodeSelector={}'
 pass "explicit empty sub-chart nodeSelectors still render when nothing is pinned"
 
-# Every optional pod the sub-charts can render, not just the default topology: replica-set MongoDB
-# with arbiter, hidden member and backup CronJob; Keeper; postgresql read replicas and backup
-# CronJob; valkey replicas; minio provisioning; nfs-server. global.nodeSelector must reach each
-# one, so a pod added by a future sub-chart bump without the default fails here.
+# ClickHouse Keeper is absent here. clickhouse.keeper.enabled fails the render, and the chart runs one server.
 render_all pinned-full-topology --set global.nodeSelector.tenantname=duploservices-t1 \
   --set backend.persistence.storageClass= --set nfs-server.enabled=true \
   --set mongodb.architecture=replicaset --set mongodb.hidden.enabled=true --set mongodb.backup.enabled=true \
-  --set clickhouse.keeper.enabled=true --set clickhouse.keeper.nodeSelector.tenantname=duploservices-t1 \
   --set langfuse-stack.postgresql.architecture=replication --set langfuse-stack.postgresql.backup.enabled=true \
   --set langfuse-stack.redis.architecture=replication --set langfuse-stack.s3.provisioning.enabled=true
 full="$(grep -cE '^kind: (Deployment|StatefulSet|Job|CronJob)$' "$RENDER_DIR/pinned-full-topology.yaml" || true)"
 pinned="$(grep -c "$TENANT_SELECTOR" "$RENDER_DIR/pinned-full-topology.yaml" || true)"
 missing=""
-for name in mongodb-arbiter mongodb-hidden mongodb-mongodump clickhouse-keeper langfuse-stack-postgresql-read \
+for name in mongodb-arbiter mongodb-hidden mongodb-mongodump langfuse-stack-postgresql-read \
   langfuse-stack-postgresql-primary-pgdumpall langfuse-stack-redis-replicas langfuse-stack-s3-provisioning nfs-server; do
   grep -q "^  name: helpdesk-$name$" "$RENDER_DIR/pinned-full-topology.yaml" || missing="$missing $name"
 done
@@ -1869,10 +2046,9 @@ assert_lacks() {
   if grep -qF -- "$3" "$RENDER_DIR/$2.yaml"; then fail "$1" "must not contain: $3"; else pass "$1"; fi
 }
 
-CLICKHOUSE_ONLY=(--set clickhouse.enabled=true)
-render lf-off-cm templates/configmap.yaml "${CLICKHOUSE_ONLY[@]}"
-render lf-off-chsecret templates/clickhouse-secret.yaml "${CLICKHOUSE_ONLY[@]}"
-render lf-off-backend templates/backend/deployment.yaml "${CLICKHOUSE_ONLY[@]}"
+render lf-off-cm templates/configmap.yaml
+render lf-off-chsecret templates/clickhouse-secret.yaml
+render lf-off-backend templates/backend/deployment.yaml
 assert_contains "ClickHouse without Langfuse: session search is disabled" lf-off-cm \
   'Langfuse__ClickHouse__Enabled: "false"'
 assert_lacks "ClickHouse without Langfuse: no Langfuse connection string in the ClickHouse Secret" \
@@ -2221,6 +2397,19 @@ else
   fail "authority trims every trailing slash"
 fi
 
+assert_has "GET auditing is on by default" cfg-default 'Audit__Http__IncludeGetRequests: "true"'
+render cfg-get-off templates/configmap.yaml --set config.auditIncludeGetRequests=false
+assert_has "config.auditIncludeGetRequests=false turns GET auditing off" cfg-get-off 'Audit__Http__IncludeGetRequests: "false"'
+render cfg-get-off-str templates/configmap.yaml --set-string config.auditIncludeGetRequests=false
+assert_has "the string \"false\" also turns GET auditing off" cfg-get-off-str 'Audit__Http__IncludeGetRequests: "false"'
+render cfg-get-null templates/configmap.yaml --set config.auditIncludeGetRequests=null
+assert_has "a null value falls back to the default (on)" cfg-get-null 'Audit__Http__IncludeGetRequests: "true"'
+# The point of the dedicated value: it must not touch backend.extraEnv, a list that a values override replaces whole.
+render backend-get-on templates/backend/deployment.yaml --set config.auditIncludeGetRequests=true \
+  --set 'backend.extraEnv[0].name=KEEP_ME' --set 'backend.extraEnv[0].value=1'
+assert_has "turning GET auditing on leaves a customer's backend.extraEnv entries alone" backend-get-on 'name: KEEP_ME'
+assert_lacks "GET auditing is not injected through backend env" backend-get-on 'Audit__Http__IncludeGetRequests'
+
 # A blank list item is a YAML null; `quote` skips nil, which would render a key with no value and
 # make the API server reject the ConfigMap (data values must be strings).
 render cfg-blank-denied templates/configmap.yaml \
@@ -2511,6 +2700,20 @@ render fs-named-pvc templates/backend/pvc.yaml "${FILESTORE[@]}" \
   --set filestore.storageClass.create=false --set filestore.storageClass.name=filestore-rwx
 assert_contains "filestore: create=false with a name uses that class" fs-named-pvc 'storageClassName: "filestore-rwx"'
 
+# A named class is looked up cluster-wide, which a namespaced upgrader identity can't do, so only an install renders
+# it. A release-derived class needs no lookup and renders on every upgrade.
+render fs-named-install templates/backend/filestore.yaml "${FILESTORE[@]}" --set filestore.storageClass.name=shared-filestore
+assert_contains "filestore: an install renders the named StorageClass" fs-named-install "name: shared-filestore"
+# A whole-chart render, since the template renders nothing. The MongoDB sub-chart refuses an offline upgrade render.
+render_all fs-named-upgrade "${FILESTORE[@]}" --set filestore.storageClass.name=shared-filestore --is-upgrade \
+  --set mongodb.enabled=false
+assert_lacks "filestore: an upgrade does not render the named StorageClass" fs-named-upgrade "kind: StorageClass"
+assert_contains "filestore: the upgraded PVC still asks for the named class" fs-named-upgrade \
+  'storageClassName: "shared-filestore"'
+render fs-derived-upgrade templates/backend/filestore.yaml "${FILESTORE[@]}" --is-upgrade
+assert_contains "filestore: an upgrade renders the release-derived StorageClass" fs-derived-upgrade \
+  "name: default-test-helpdesk-filestore"
+
 # Existing instance: a static PV pre-bound to the backend PVC, and no StorageClass.
 render fs-existing-pv templates/backend/filestore.yaml "${FILESTORE[@]}" "${FS_EXISTING[@]}"
 render fs-existing-pvc templates/backend/pvc.yaml "${FILESTORE[@]}" "${FS_EXISTING[@]}"
@@ -2673,8 +2876,9 @@ ub_check() {
   want="subchartRbac=$(grep -q . <<<"$roles" && echo true || echo false)"
   want="$want serviceAccountToken=$(grep -qF 'serviceaccounts/token' <<<"$roles" && echo true || echo false)"
   want="$want gkeHealthCheckPolicy=$(grep -qx 'kind: HealthCheckPolicy' "$RENDER_DIR/$name.rest.yaml" && echo true || echo false)"
+  want="$want gkeGatewayPolicy=$(grep -qxE 'kind: GCP(Backend|Gateway)Policy' "$RENDER_DIR/$name.rest.yaml" && echo true || echo false)"
   got="subchartRbac=$(ub_flag "$name" subchartRbac) serviceAccountToken=$(ub_flag "$name" serviceAccountToken)"
-  got="$got gkeHealthCheckPolicy=$(ub_flag "$name" gkeHealthCheckPolicy)"
+  got="$got gkeHealthCheckPolicy=$(ub_flag "$name" gkeHealthCheckPolicy) gkeGatewayPolicy=$(ub_flag "$name" gkeGatewayPolicy)"
   if [ "$want" = "$got" ]; then
     pass "bootstrap $name: namespaceScopeExtensions follow the release's own render ($got)"
   else
@@ -2797,6 +3001,10 @@ ub_check flags-collector --set installer.enabled=false "${RBAC_ARGS[@]}" \
   --set-json 'collector.rbac.namespaced.rules=[{"apiGroups":[""],"resources":["pods"]}]'
 ub_check flags-sa-token --set installer.rbac.serviceAccountToken=true
 ub_check flags-gateway "${GATEWAY[@]}"
+ub_has "bootstrap: a gateway release's hook Role grants the GKE gateway policies" flags-gateway \
+  'resources: ["gcpbackendpolicies", "gcpgatewaypolicies"]'
+ub_lacks "bootstrap: a release without gateway gets no GKE gateway policy grant" flags-default \
+  'resources: ["gcpbackendpolicies", "gcpgatewaypolicies"]'
 ub_check flags-mongodb --set installer.enabled=false "${LANGFUSE[@]}" --set mongodb.rbac.create=true
 ub_check flags-postgresql --set installer.enabled=false "${LANGFUSE[@]}" --set langfuse-stack.postgresql.rbac.create=true
 ub_check flags-valkey --set installer.enabled=false "${LANGFUSE[@]}" --set langfuse-stack.redis.rbac.create=true
@@ -3077,6 +3285,7 @@ fi
 
 render frs-us "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=us-west-2
 assert_has "us-* regions use the us. prefix" frs-us 'us.anthropic.claude-sonnet-5-5'
+assert_has "bedrock default models: Sonnet 5.5, Sonnet 5, Opus 5.5, Sonnet 4.6, Haiku 4.5" frs-us '[{\"displayName\":\"Claude Sonnet 5.5\",\"modelId\":\"us.anthropic.claude-sonnet-5-5\"},{\"displayName\":\"Claude Sonnet 5\",\"modelId\":\"us.anthropic.claude-sonnet-5\"},{\"displayName\":\"Claude Opus 5.5\",\"modelId\":\"us.anthropic.claude-opus-5-5\"},{\"displayName\":\"Claude Sonnet 4.6\",\"modelId\":\"us.anthropic.claude-sonnet-4-6\"},{\"displayName\":\"Claude Haiku 4.5\",\"modelId\":\"us.anthropic.claude-haiku-4-5-20251001-v1:0\"}]'
 render frs-ap "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=ap-southeast-2
 assert_has "ap-* regions use the apac. prefix" frs-ap 'apac.anthropic.claude-sonnet-5-5'
 render frs-other "$FRS_JOB" "${FRS_ARGS[@]}" --set config.infraRegion=ca-central-1
@@ -3089,6 +3298,66 @@ render frs-script templates/first-run-setup/configmap.yaml "${FRS_ARGS[@]}"
 assert_has "ConfigMap carries the setup script" frs-script 'def ensure_agent(api, url):'
 assert_lacks "ConfigMap does not ship the tests" frs-script 'class FakeBackend'
 
+echo "first-run setup: bundled Qdrant"
+
+# Qdrant is off by default, so a default install renders no Qdrant and setup registers no Knowledge Base provider.
+frs_full qdrant-default
+assert_lacks "Qdrant is off by default" qdrant-default 'name: test-helpdesk-qdrant'
+assert_lacks "default: Job passes no Qdrant URL" frs-job 'QDRANT_URL'
+assert_lacks "default: Job mounts no Qdrant Secret" frs-job 'qdrant-api-key'
+
+# With qdrant.enabled, setup registers it with the key from the chart's Qdrant Secret.
+FRS_QDRANT=("${FRS_ARGS[@]}" --set qdrant.enabled=true)
+render frs-qdrant "$FRS_JOB" "${FRS_QDRANT[@]}"
+assert_has "Job passes the bundled Qdrant URL" frs-qdrant 'value: "http://test-helpdesk-qdrant.default.svc:6333"'
+assert_has "Job reads the Qdrant key from a file" frs-qdrant 'value: /qdrant/api-key'
+if tr -d ' \n' < "$RENDER_DIR/frs-qdrant.yaml" | grep -Fq 'secret:secretName:test-helpdesk-qdrantoptional:trueitems:-key:api-keypath:api-key'; then
+  pass "Job mounts the key from the chart's Qdrant Secret (optional, so a missing Secret fails only that step)"
+else
+  fail "Job mounts the key from the chart's Qdrant Secret"
+fi
+render qdrant-on templates/qdrant/statefulset.yaml --set qdrant.enabled=true
+assert_has "qdrant.enabled: Qdrant runs" qdrant-on 'name: test-helpdesk-qdrant'
+assert_has "Qdrant pulls the pinned Quay digest" qdrant-on \
+  'image: "quay.io/duplocloud/dhi-qdrant@sha256:6bc2ad33d34ffb4f726ced46b4646333ca4974e7901b2fa634705e2f951c155c"'
+# The hardened image runs as 65532 and a new volume is root-owned, so the pod's fsGroup must let it write storage/.
+assert_has "Qdrant can write its volume (fsGroup 65532)" qdrant-on 'fsGroup: 65532'
+assert_has "Qdrant runs as the image's non-root user" qdrant-on 'runAsUser: 65532'
+
+render frs-qdrant-existing "$FRS_JOB" "${FRS_QDRANT[@]}" \
+  --set qdrant.auth.existingSecret=my-qdrant --set qdrant.auth.existingSecretKey=key
+if tr -d ' \n' < "$RENDER_DIR/frs-qdrant-existing.yaml" | grep -Fq 'secret:secretName:my-qdrantoptional:trueitems:-key:keypath:api-key'; then
+  pass "qdrant.auth.existingSecret: Job mounts the key from that Secret"
+else
+  fail "qdrant.auth.existingSecret: Job mounts the key from that Secret"
+fi
+
+render frs-qdrant-off "$FRS_JOB" "${FRS_ARGS[@]}" --set qdrant.enabled=false
+assert_lacks "qdrant.enabled=false: Job passes no Qdrant URL" frs-qdrant-off 'QDRANT_URL'
+assert_lacks "qdrant.enabled=false: Job mounts no Qdrant Secret" frs-qdrant-off 'qdrant-api-key'
+
+
+echo "first-run setup: workspace and embedding model"
+
+assert_has "starter workspace is named devops" frs-job 'value: "devops"'
+assert_lacks "default (no Qdrant): no embedding model" frs-job 'EMBEDDING_MODEL_JSON'
+# FRS_QDRANT: Bedrock in eu-west-1 with the bundled Qdrant -> Cohere Embed v4 through the eu. profile.
+assert_has "Bedrock + Qdrant: registers Cohere Embed v4 (eu. profile)" frs-qdrant \
+  '{\"dimension\":1536,\"displayName\":\"Cohere Embed v4\",\"modelId\":\"eu.cohere.embed-v4:0\",\"provider\":\"bedrock\"}'
+render frs-embed-us "$FRS_JOB" "${FRS_QDRANT[@]}" --set firstRunSetup.llm.bedrock.region=us-west-2
+assert_has "us- region: us. profile" frs-embed-us 'us.cohere.embed-v4:0'
+render frs-embed-ap "$FRS_JOB" "${FRS_QDRANT[@]}" --set firstRunSetup.llm.bedrock.region=ap-southeast-2
+assert_has "other regions: global. profile (no apac. profile for Cohere Embed v4)" frs-embed-ap 'global.cohere.embed-v4:0'
+render frs-embed-custom "$FRS_JOB" "${FRS_QDRANT[@]}" --set firstRunSetup.embedding.modelId=amazon.titan-embed-text-v2:0 \
+  --set firstRunSetup.embedding.dimension=1024 --set firstRunSetup.embedding.displayName=Titan
+assert_has "firstRunSetup.embedding.modelId/dimension override the default" frs-embed-custom \
+  '{\"dimension\":1024,\"displayName\":\"Titan\",\"modelId\":\"amazon.titan-embed-text-v2:0\",\"provider\":\"bedrock\"}'
+render frs-embed-off "$FRS_JOB" "${FRS_QDRANT[@]}" --set firstRunSetup.embedding.enabled=false
+assert_lacks "firstRunSetup.embedding.enabled=false: no embedding model" frs-embed-off 'EMBEDDING_MODEL_JSON'
+render frs-embed-noqdrant "$FRS_JOB" "${FRS_ARGS[@]}" --set qdrant.enabled=false
+assert_lacks "qdrant.enabled=false: no embedding model" frs-embed-noqdrant 'EMBEDDING_MODEL_JSON'
+render frs-embed-nollm "$FRS_JOB" --set secrets.authProvisioningToken=dahp_x
+assert_lacks "no Bedrock: no embedding model" frs-embed-nollm 'EMBEDDING_MODEL_JSON'
 
 echo "first-run setup: providers (DUPLOAI-5822 Azure/GCP)"
 
@@ -3136,12 +3405,14 @@ assert_has "gcp Job env GCP_REGION defaults to global" frs-gcp '- name: GCP_REGI
 assert_has "gcp Job env GCP_SERVICE_ACCOUNT" frs-gcp '- name: GCP_SERVICE_ACCOUNT
               value: "llm@proj-1.iam.gserviceaccount.com"'
 assert_has "gcp default models are the Vertex ids" frs-gcp 'claude-haiku-4-5@20251001'
+assert_has "gcp default models: Sonnet 5.5, Opus 5.5, Sonnet 5, Sonnet 4.6, Opus 4.8, Haiku 4.5 (newest first)" frs-gcp '[{\"displayName\":\"Claude Sonnet 5.5\",\"modelId\":\"claude-sonnet-5-5\"},{\"displayName\":\"Claude Opus 5.5\",\"modelId\":\"claude-opus-5-5\"},{\"displayName\":\"Claude Sonnet 5\",\"modelId\":\"claude-sonnet-5\"},{\"displayName\":\"Claude Sonnet 4.6\",\"modelId\":\"claude-sonnet-4-6\"},{\"displayName\":\"Claude Opus 4.8\",\"modelId\":\"claude-opus-4-8\"},{\"displayName\":\"Claude Haiku 4.5\",\"modelId\":\"claude-haiku-4-5@20251001\"}]'
 assert_lacks "gcp default models carry no Bedrock ids" frs-gcp 'anthropic\.claude'
 assert_has "gcp Job runs as the backend service account" frs-gcp "serviceAccountName: test-helpdesk"
 assert_lacks "gcp Job pod has no azure workload identity label" frs-gcp 'azure.workload.identity'
 assert_has "bedrock Job env LLM_PROVIDER" frs-bedrock '- name: LLM_PROVIDER
               value: "bedrock"'
-assert_lacks "bedrock Job keeps no service account" frs-bedrock 'serviceAccountName:'
+assert_has "bedrock Job runs as the backend service account (IRSA may assume the LLM role for the model check)" frs-bedrock "serviceAccountName: test-helpdesk"
+assert_has "bedrock Job mounts the service account token (IRSA)" frs-bedrock "automountServiceAccountToken: true"
 render_fails "two providers fail the render" "set only one of bedrock, azureFoundry, gcpVertex" "$FRS_JOB" \
   "${FRS_ARGS[@]}" --set firstRunSetup.llm.gcpVertex.projectId=proj-1
 render backend-podlabels templates/backend/deployment.yaml --set 'backend.podLabels.azure\.workload\.identity/use=true'
@@ -3218,6 +3489,22 @@ ha_has "one replica, flag off: rollout never drops the running pod" ha-single 'm
 
 render ha-pair-multi "$BACKEND_DEPLOYMENT" "${HA[@]}" --set backend.replicaCount=2
 ha_has "pair with two replicas each: allowed, readiness follows the active pod" ha-pair-multi 'path: /readyz'
+
+echo
+echo "helpdesk-mcp spec source (DUPLOAI-5969)"
+# The Helpdesk MCP server stays not-ready until it has fetched the backend's OpenAPI spec. Through the public URL that
+# waits on the load balancer, DNS and certificate (about 8 minutes on a new GKE Gateway), and never succeeds where a
+# pod can't reach its own public URL. The spec is unauthenticated, so it comes from the backend Service in-cluster.
+# DUPLO_HOST stays the public URL: tool calls carry the user's token, as the portal would see it.
+# assert_has/assert_lacks here are the fixed-string, any-line versions redefined above: keep each needle on one line.
+render mcp templates/helpdesk-mcp/deployment.yaml --set config.authFrontendBaseUrl=https://hd.example.com
+assert_has "helpdesk-mcp fetches its spec from the in-cluster backend Service" mcp \
+  'value: "http://test-helpdesk-backend:60021/swagger/v1/swagger.json"'
+assert_has "helpdesk-mcp still sends tool calls to the public URL" mcp 'value: "https://hd.example.com"'
+assert_lacks "helpdesk-mcp does not fetch its spec through the public URL" mcp 'hd.example.com/swagger'
+render mcp-port templates/helpdesk-mcp/deployment.yaml --set backend.service.port=8080 --set fullnameOverride=hd
+assert_has "the spec URL follows the backend Service's name and port" mcp-port \
+  'value: "http://hd-backend:8080/swagger/v1/swagger.json"'
 
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"

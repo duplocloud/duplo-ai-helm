@@ -35,11 +35,11 @@ third-party software, which is licensed by its publishers under its own terms:
     THIRD_PARTY_NOTICES.md for each chart, its license and DuploCloud's changes.
   - Third-party container images, including copies and rebuilds of them that
     DuploCloud publishes under quay.io/duplocloud (for example mongodb,
-    docker, langfuse, langfuse-worker, langfuse-clickhouse,
-    langfuse-postgresql, langfuse-valkey, langfuse-minio and qdrant).
+    docker, langfuse, langfuse-worker, langfuse-postgresql, langfuse-valkey,
+    langfuse-minio and qdrant).
     Note that MongoDB Community Server is distributed under the Server Side
     Public License (SSPL), which is not a permissive license.
-  - The dhi-* images (dhi-busybox, dhi-awscli, dhi-mongodb) are mirrors of
+  - The dhi-* images (dhi-busybox, dhi-awscli, dhi-mongodb, dhi-clickhouse-server) are mirrors of
     Docker Hardened Images, Copyright Docker, Inc., distributed under the
     Apache License, Version 2.0, together with the licenses of the software
     they contain.

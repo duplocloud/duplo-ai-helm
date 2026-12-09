@@ -78,6 +78,8 @@ spec:
               value: {{ $claim }}
             - name: ARCHIVE
               value: /data/{{ include "duplo-ai-helpdesk.mongodb.migrationArchive" . }}
+            - name: OVERWRITE_CONFLICTING
+              value: {{ $sh.overwriteConflictingDatabaseOnMigrate | default false | toString | quote }}
           command: ["/bin/bash", "-c"]
           args:
             - |
@@ -87,9 +89,19 @@ spec:
               if [ ! -e /data/.bootstrap-incomplete ]; then
                 for f in WiredTiger storage.bson journal local.0; do
                   if [ -e "/data/$f" ]; then
-                    echo "migrate: $DATA_CLAIM already holds a database from an earlier move. Bitnami keeps serving." >&2
-                    echo "migrate: delete that PersistentVolumeClaim so this dump lands on an empty volume, then rerun the upgrade." >&2
-                    exit {{ $refused }}
+                    if [ "$OVERWRITE_CONFLICTING" = true ]; then
+                      # The claim already exists, so the hook cannot render a new one. Clearing it is the opt-in.
+                      echo "migrate: overwriting the database on $DATA_CLAIM and dumping the live Bitnami server." >&2
+                      find /data -mindepth 1 -maxdepth 1 ! -name lost+found ! -name helpdesk-migration -exec rm -rf {} +
+                    else
+                      echo "migrate: $DATA_CLAIM already holds a database from an earlier move. Bitnami keeps serving." >&2
+                      echo "migrate: delete that PersistentVolumeClaim so this dump lands on an empty volume, then rerun the upgrade." >&2
+                      echo "migrate: or set mongodb.selfHosted.overwriteConflictingDatabaseOnMigrate=true to overwrite that" \
+                        "database and dump the live Bitnami server. Clear the value after the upgrade, or the next" \
+                        "upgrade after a rollback wipes this volume without asking." >&2
+                      exit {{ $refused }}
+                    fi
+                    break
                   fi
                 done
               fi
