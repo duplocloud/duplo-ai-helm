@@ -1713,6 +1713,24 @@ assert_has "ClickHouse without persistence mounts an emptyDir at the data path" 
 assert_has "ClickHouse without persistence still mounts the data directory" ch-ephemeral \
   'mountPath: /var/lib/clickhouse'
 assert_lacks "ClickHouse without persistence creates no volume claim" ch-ephemeral 'volumeClaimTemplates:'
+# DUPLOAI-6172: a 0.2.x install upgraded to 1.0 gets ClickHouse for the first time, and its saved values name no
+# ClickHouse class. On a cluster with no default StorageClass the claim stayed Pending. The new claim takes
+# MongoDB's class when ClickHouse has none. helm template has no cluster, so lookup is empty and these are the
+# new-install claims; .github/scripts/clickhouse-claim-upgrade.sh covers an installed StatefulSet on kind.
+render ch-class-none "$CLICKHOUSE_STATEFULSET"
+assert_has "ClickHouse claims 20Gi by default" ch-class-none 'storage: 20Gi'
+assert_lacks "no ClickHouse or MongoDB class: the claim leaves the class to the cluster default" ch-class-none \
+  'storageClassName:'
+render ch-class-mongo "$CLICKHOUSE_STATEFULSET" --set mongodb.persistence.storageClass=gp3
+assert_has "no ClickHouse class: the claim takes MongoDB's class" ch-class-mongo 'storageClassName: "gp3"'
+render ch-class-own "$CLICKHOUSE_STATEFULSET" \
+  --set clickhouse.persistence.storageClass=fast --set mongodb.persistence.storageClass=gp3
+assert_has "clickhouse.persistence.storageClass wins over MongoDB's class" ch-class-own 'storageClassName: "fast"'
+assert_lacks "clickhouse.persistence.storageClass: MongoDB's class is not used" ch-class-own 'storageClassName: "gp3"'
+render ch-class-existing "$CLICKHOUSE_STATEFULSET" \
+  --set clickhouse.persistence.existingClaim=my-claim --set mongodb.persistence.storageClass=gp3
+assert_lacks "existingClaim: no claim template, so MongoDB's class is not used" ch-class-existing \
+  'volumeClaimTemplates:'
 cat > "$RENDER_DIR/ch-sched-values.yaml" <<'EOF'
 clickhouse:
   podAnnotations:

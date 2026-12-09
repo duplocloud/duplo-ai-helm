@@ -135,17 +135,54 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
   {{- if and .Values.clickhouse.persistence.enabled (not .Values.clickhouse.persistence.existingClaim) }}
+  {{- $chName := include "duplo-ai-helpdesk.clickHouseStatefulSetName" . }}
+  {{- $chSts := lookup "apps/v1" "StatefulSet" .Release.Namespace $chName }}
+  {{- $chClaims := dig "spec" "volumeClaimTemplates" (list) $chSts }}
+  {{- $chClass := .Values.clickhouse.persistence.storageClass | default "" | toString }}
+  {{- if $chClaims }}
+  {{- $installedClasses := list }}
+  {{- range $chClaims }}
+  {{- if eq .metadata.name "data" }}
+  {{- $installedClasses = append $installedClasses (dig "spec" "storageClassName" "" . | default "" | toString) }}
+  {{- end }}
+  {{- end }}
+  {{- $installedClass := first $installedClasses | default "" | toString }}
+  {{- if and $chClass (ne $chClass $installedClass) }}
+  {{- $want := printf "clickhouse.persistence.storageClass is %q" $chClass }}
+  {{- $have := printf "but the installed ClickHouse claim storageClassName is %q." $installedClass }}
+  {{- $drop := "The claim spec is immutable. Delete the StatefulSet without its pods." }}
+  {{- $pvc := printf "When PVC data-%s-0 is Pending and has no data, delete it too." $chName }}
+  {{- $again := "Then upgrade again so the chart can create the claim with the new class." }}
+  {{- $delSts := printf "kubectl -n %s delete statefulset %s --cascade=orphan" .Release.Namespace $chName }}
+  {{- $delPvc := printf "kubectl -n %s delete pvc data-%s-0" .Release.Namespace $chName }}
+  {{- fail (printf "%s %s %s %s %s %s %s" $want $have $drop $delSts $pvc $delPvc $again) }}
+  {{- end }}
+  {{- end }}
   volumeClaimTemplates:
+    {{- if $chClaims }}
+    {{- /* Keep the installed claim template. Its spec is immutable, so a class or size change is rejected. */}}
+    {{- range $chClaims }}
+    - metadata:
+        name: {{ .metadata.name }}
+      spec:
+        {{- toYaml .spec | nindent 8 }}
+    {{- end }}
+    {{- else }}
+    {{- /* A new claim. With no ClickHouse class, take MongoDB's: 0.2.x installs upgraded to 1.0 name a class for
+           MongoDB but not for ClickHouse, which was off by default, and a cluster with no default StorageClass
+           would leave the claim Pending (DUPLOAI-6172). Both are single-pod database disks. */}}
+    {{- $newClass := $chClass | default (.Values.mongodb.persistence.storageClass | default "" | toString) }}
     - metadata:
         name: data
       spec:
         accessModes:
           {{- toYaml .Values.clickhouse.persistence.accessModes | nindent 10 }}
-        {{- if .Values.clickhouse.persistence.storageClass }}
-        storageClassName: {{ .Values.clickhouse.persistence.storageClass | quote }}
+        {{- if $newClass }}
+        storageClassName: {{ $newClass | quote }}
         {{- end }}
         resources:
           requests:
             storage: {{ .Values.clickhouse.persistence.size }}
+    {{- end }}
   {{- end }}
 {{- end }}
