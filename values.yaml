@@ -399,6 +399,7 @@ clickhouse:
     enabled: true
     size: 20Gi
     storageClass: ''
+    useMongoStorageClass: true
     accessModes:
     - ReadWriteOnce
     existingClaim: ''
