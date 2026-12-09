@@ -148,7 +148,9 @@ external Audit Logs ClickHouse is configured. Langfuse requires the bundled inst
   Helm's `--reuse-values` can also carry forward the old default. To enable ClickHouse on an
   existing release, set `clickhouse.enabled: true` in the effective upgrade values and check placement.
 - **Storage class.** A new ClickHouse claim uses `clickhouse.persistence.storageClass`, else
-  `mongodb.persistence.storageClass`, else the cluster's default StorageClass. A 0.2.x release that
+  `mongodb.persistence.storageClass` when this chart runs MongoDB (self-hosted or Bitnami), else the
+  cluster's default StorageClass. With an external MongoDB, set `clickhouse.persistence.storageClass`
+  on a cluster that has no default StorageClass. A 0.2.x release that
   names a class only for MongoDB gets the same class for ClickHouse, so it upgrades on a cluster
   with no default StorageClass. An upgrade keeps the claim template already on the ClickHouse
   StatefulSet, including its class and size, because that template is immutable. Setting
@@ -995,7 +997,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `clickhouse.image.digest` | `sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa` | Digest pin. When set, the pod pulls the digest and the tag is a label |
 | `clickhouse.nodeSelector` | renders `global.nodeSelector` | Inherits `global.nodeSelector`. Set a map here only to override it. On a shared multi-tenant cluster the pod must be pinned, or it can land on another tenant's network-isolated nodes. A release pinned through the top-level `nodeSelector` alone fails to render with `clickhouse.enabled=true` until `global.nodeSelector` (or this key) is set |
 | `clickhouse.resources` | 500m CPU, 1024Mi memory request | The old Bitnami `medium` preset. Langfuse shares this pod for trace storage |
-| `clickhouse.persistence.storageClass` | `""` | StorageClass for a new ClickHouse claim. Empty uses `mongodb.persistence.storageClass`, and when that is empty too, the cluster's default StorageClass. An upgrade keeps the class on the installed claim. A different value here fails the render with the steps to recreate the StatefulSet |
+| `clickhouse.persistence.storageClass` | `""` | StorageClass for a new ClickHouse claim. Empty uses `mongodb.persistence.storageClass` when this chart runs MongoDB (self-hosted or Bitnami), and otherwise the cluster's default StorageClass. An upgrade keeps the class on the installed claim. A different value here fails the render with the steps to recreate the StatefulSet |
 | `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size, mounted at `/var/lib/clickhouse`. The claim is `data-<release>-clickhouse-0`. Applies to a new claim only: an upgrade keeps the size of the installed claim template. A release name longer than 41 characters is shortened on the StatefulSet so the name stays within 52 characters, and the claim follows that name |
 | `clickhouse` server config | low-memory files in the chart | `templates/clickhouse/configmap.yaml` adds one file under `config.d` and one under `users.d`. The image's `docker_related_config.xml` stays, and `users.d` stays writable so the entrypoint can write the user file. The same ConfigMap creates the `audit` and `langfuse` databases on first boot |
 | `externalClickhouse.connectionUrl` | `""` | ADO.NET-style connection string for an external ClickHouse. Only read when `clickhouse.enabled=false` and `secrets.existingSecret` is unset |

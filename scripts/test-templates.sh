@@ -1731,6 +1731,15 @@ render ch-class-existing "$CLICKHOUSE_STATEFULSET" \
   --set clickhouse.persistence.existingClaim=my-claim --set mongodb.persistence.storageClass=gp3
 assert_lacks "existingClaim: no claim template, so MongoDB's class is not used" ch-class-existing \
   'volumeClaimTemplates:'
+# The fallback follows the MongoDB this chart runs. An external MongoDB leaves mongodb.persistence.storageClass
+# unused, and a leftover value there could name a class this cluster lacks.
+render ch-class-mongo-external "$CLICKHOUSE_STATEFULSET" --set mongodb.selfHosted.enabled=false \
+  --set secrets.mongoDbConnectionString=mongodb://external.invalid:27017 --set mongodb.persistence.storageClass=gp3
+assert_lacks "external MongoDB: the claim does not take mongodb.persistence.storageClass" ch-class-mongo-external \
+  'storageClassName:'
+render ch-class-mongo-bitnami "$CLICKHOUSE_STATEFULSET" --set mongodb.enabled=true \
+  --set mongodb.selfHosted.enabled=false --set mongodb.persistence.storageClass=gp3
+assert_has "Bitnami MongoDB: the claim takes MongoDB's class" ch-class-mongo-bitnami 'storageClassName: "gp3"'
 cat > "$RENDER_DIR/ch-sched-values.yaml" <<'EOF'
 clickhouse:
   podAnnotations:

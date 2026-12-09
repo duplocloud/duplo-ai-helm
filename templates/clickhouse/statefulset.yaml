@@ -168,10 +168,15 @@ spec:
         {{- toYaml .spec | nindent 8 }}
     {{- end }}
     {{- else }}
-    {{- /* A new claim. With no ClickHouse class, take MongoDB's: 0.2.x installs upgraded to 1.0 name a class for
-           MongoDB but not for ClickHouse, which was off by default, and a cluster with no default StorageClass
-           would leave the claim Pending (DUPLOAI-6172). Both are single-pod database disks. */}}
-    {{- $newClass := $chClass | default (.Values.mongodb.persistence.storageClass | default "" | toString) }}
+    {{- /* A new claim. With no ClickHouse class, take the class of the MongoDB this chart runs: 0.2.x installs
+           upgraded to 1.0 name a class for MongoDB but not for ClickHouse, which was off by default, and a cluster
+           with no default StorageClass would leave the claim Pending (DUPLOAI-6172). Both are single-pod database
+           disks. An external MongoDB leaves mongodb.persistence.storageClass unused, so it is not read then. */}}
+    {{- $mongoClass := "" }}
+    {{- if include "duplo-ai-helpdesk.mongoInCluster" . }}
+    {{- $mongoClass = .Values.mongodb.persistence.storageClass | default "" | toString }}
+    {{- end }}
+    {{- $newClass := $chClass | default $mongoClass }}
     - metadata:
         name: data
       spec:
