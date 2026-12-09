@@ -1740,6 +1740,18 @@ assert_lacks "external MongoDB: the claim does not take mongodb.persistence.stor
 render ch-class-mongo-bitnami "$CLICKHOUSE_STATEFULSET" --set mongodb.enabled=true \
   --set mongodb.selfHosted.enabled=false --set mongodb.persistence.storageClass=gp3
 assert_has "Bitnami MongoDB: the claim takes MongoDB's class" ch-class-mongo-bitnami 'storageClassName: "gp3"'
+render ch-class-mongo-off "$CLICKHOUSE_STATEFULSET" --set mongodb.persistence.storageClass=gp3 \
+  --set clickhouse.persistence.useMongoStorageClass=false
+assert_lacks "useMongoStorageClass=false: the claim does not take MongoDB's class" ch-class-mongo-off \
+  'storageClassName'
+render ch-class-mongo-off-own "$CLICKHOUSE_STATEFULSET" --set mongodb.persistence.storageClass=gp3 \
+  --set clickhouse.persistence.useMongoStorageClass=false --set clickhouse.persistence.storageClass=fast
+assert_has "useMongoStorageClass=false: clickhouse.persistence.storageClass still applies" ch-class-mongo-off-own \
+  'storageClassName: "fast"'
+render ch-class-mongo-null "$CLICKHOUSE_STATEFULSET" --set mongodb.persistence.storageClass=gp3 \
+  --set clickhouse.persistence.useMongoStorageClass=null
+assert_has "useMongoStorageClass missing (reused values): the claim takes MongoDB's class" ch-class-mongo-null \
+  'storageClassName: "gp3"'
 cat > "$RENDER_DIR/ch-sched-values.yaml" <<'EOF'
 clickhouse:
   podAnnotations:

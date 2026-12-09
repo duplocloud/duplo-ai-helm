@@ -171,9 +171,12 @@ spec:
     {{- /* A new claim. With no ClickHouse class, take the class of the MongoDB this chart runs: 0.2.x installs
            upgraded to 1.0 name a class for MongoDB but not for ClickHouse, which was off by default, and a cluster
            with no default StorageClass would leave the claim Pending (DUPLOAI-6172). Both are single-pod database
-           disks. An external MongoDB leaves mongodb.persistence.storageClass unused, so it is not read then. */}}
+           disks. An external MongoDB leaves mongodb.persistence.storageClass unused, so it is not read then.
+           useMongoStorageClass=false turns this off: a render that cannot see the cluster (helm template, Argo CD)
+           needs it to match an installed claim that has no class. A missing key (--reuse-values) counts as true. */}}
     {{- $mongoClass := "" }}
-    {{- if include "duplo-ai-helpdesk.mongoInCluster" . }}
+    {{- $useMongoClass := ne (toString .Values.clickhouse.persistence.useMongoStorageClass) "false" }}
+    {{- if and $useMongoClass (include "duplo-ai-helpdesk.mongoInCluster" .) }}
     {{- $mongoClass = .Values.mongodb.persistence.storageClass | default "" | toString }}
     {{- end }}
     {{- $newClass := $chClass | default $mongoClass }}
