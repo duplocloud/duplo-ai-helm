@@ -36,7 +36,7 @@ The product is DuploCloud AI, the GitHub repos already say `duplo-ai`, and the c
 - **The in-cluster upgrader bakes the chart path in** (`chartOciUrl`, default `oci://quay.io/duplocloud/helpdesk`) and self-upgrades from `chartReleaseOciUrl` (default `oci://quay.io/duplocloud/helpdesk-upgrader`). Both are chart defaults. `install-upgrader.sh` does not set either. The self-upgrade runs `helm upgrade --reset-then-reuse-values`, so new chart defaults apply and only install-time overrides persist. Consequence: one upgrader chart version with the new defaults, published to the **old** upgrader chart path, moves every field upgrader to the new paths on its next self-upgrade. An install that set `chartOciUrl` explicitly keeps the old path, which keeps working through the deprecation window.
 - **Quay robot permissions are per repo.** New repos need the same robot grants as the old ones before any CI change can push. That is an org-admin action, not a code change.
 - **The Teams image is built from the Slack backend repo** (`ai-helpdesk-slack-backend/.github/workflows/ci-cd.yaml` builds both). Its rc and promote workflows only handle the Slack image today.
-- **The SSO proxy problem is a tag, not a repo.** The image is already `duplo-ai-sso-proxy`. The chart pins tag `duplo-ai-sso-helpdesk-<sha>`, which is the `<branch>-<sha>` scheme on an old branch of that name. Current builds publish `main-<sha>`.
+- **The SSO proxy problem is a tag, not a repo.** The image is already `duplo-ai-sso-proxy`. The chart pins tag `duplo-ai-sso-helpdesk-<sha>`, which is the `<branch>-<sha>` scheme on a branch of that name that no longer exists. The chart's other SSO proxy pin is the release tag `v1.0.3`.
 - **Release channels** (`ai-release/release-channels/channels/*.yaml`) carry image `repository:` pins, but none of them name a helpdesk image today (verified by grep). They need no change for this ticket, only a check at cut-over.
 - `crane` is already the copy tool in this org: `duplo-ai-helm/.github/mongodb-images/install-crane.sh` (pinned, checksummed) and `org/.github/.github/workflows/mirror-dhi-images.yml` (copy, then verify the destination digest equals the source digest).
 - **Images are signed.** The shared `ci.yml` signs every image with cosign keyless and attaches SLSA provenance, and `scan-image/scripts/verify-signature.sh` in the org `.github` verifies them. `crane copy` moves the manifest only, not the `.sig` and `.att` tags. Charts are not signed.
@@ -67,7 +67,7 @@ The product is DuploCloud AI, the GitHub repos already say `duplo-ai`, and the c
 | `quay.io/duplocloud/ai-helpdesk-ms-teams-backend` | `quay.io/duplocloud/duplo-ai-teams-backend` | image |
 | `quay.io/duplocloud/duplo-helpdesk-upgrader` | `quay.io/duplocloud/duplo-ai-upgrader` | image, upgrader engine |
 | `oci://quay.io/duplocloud/helpdesk-upgrader` | `oci://quay.io/duplocloud/duplo-ai-upgrader-chart` | chart (name stays `helpdesk-upgrader`) |
-| `duplo-ai-sso-proxy:duplo-ai-sso-helpdesk-<sha>` | `duplo-ai-sso-proxy:main-<sha>` | tag only, repo unchanged |
+| `duplo-ai-sso-proxy:duplo-ai-sso-helpdesk-<sha>` | `duplo-ai-sso-proxy:v1.0.3` | tag only, repo unchanged |
 
 The first six are the ticket's own examples. The two upgrader names are my call: the ticket's list stops at the chart's `values.yaml`, but its audit line covers every `quay.io/duplocloud/*helpdesk*` repo, and the upgrader is the one consumer that would otherwise force a second migration later. The image and the chart cannot share one repo name, hence the `-chart` suffix.
 
@@ -96,7 +96,7 @@ One shell step, same shape everywhere: install `crane` (reuse `install-crane.sh`
 - `ai-release`: upgrader `values.yaml` defaults (`image.repository`, `chartOciUrl`, `selfUpgrade.chartReleaseOciUrl`), upgrader `Dockerfile` `CHART_OCI_URL`, `install-upgrader.sh` `OCI_URL`, `install-helpdesk-with-upgrader.sh` default, `deploy.yaml` / `compare-revisions.yaml` / `chart-contract` `CHART_OCI_URL`, `build-installer-image.yaml` and `build-upgrader-image.yaml` `IMAGE`, upgrader README and CLAUDE.md. `resolve-chart-version.sh` already accepts any Quay repo.
 - `devkit`: `docker-compose.yml` installer and UI images, `.env.example` tags, README.
 - `helpdesk-release-extension`: `PipelineConfig.cs` repo-to-image map and `ChartOciRegistry` consumers; retag steps retag both names during the window.
-- `image-scans`: nightly scan matrix image names. This is the ticket's named follow-up task (17twvjx4vmh) and is handed to it, not done here.
+- Nightly scans: `image-scans` holds no helpdesk-named image (its matrix was checked), so it does not change. Each producer repo's own `nightly-image-scan.yml` and `image-smoke.yml` switch to the new name, and its `.scan/<image-name>/` policy directory is renamed, in that repo's producer PR. The ticket's follow-up task 17twvjx4vmh is DUPLOAI-5744, the image-scans repo itself, already closed.
 - `duplocloud/docs` (systems-integrator guide, licensing.md) and the `ai-ops` install skill: chart path.
 - Release channels: no change today. The cut-over check greps `release-channels/channels/*.yaml` for old names.
 
@@ -128,9 +128,8 @@ The ticket asks for the same proof from 0.2.25. 0.2.25 to 1.1.0 crosses the 1.0.
 
 - Exact crane install and copy step text per repo, following `mirror-dhi-images.yml`.
 - Whether the shared `ci.yml` / `cd.yml` input is cleaner than a second job in each caller. Either is fine as long as the digest check is kept.
-- Confirming with the SSO proxy owner that a `main-<sha>` tag carries whatever the `duplo-ai-sso-helpdesk` branch build had, before moving the chart pin.
-- Teams rc and promote coverage in the Slack backend repo, which is missing today and is needed for the new Teams name to get release tags.
-- Whether `image-scans` wants its matrix change in this ticket's window or in 17twvjx4vmh. Link, do not duplicate.
+- The SSO proxy pin moves to `v1.0.3`, the release tag the chart's other SSO proxy pin already uses, rather than a `main-<sha>` tag. The `duplo-ai-sso-helpdesk` branch that built the old tag is gone from `ai-sso-proxy` (its commit is not on the remote), so there is nothing to compare against. Settled during planning.
+- Teams release tags come from the release extension's retag stage, not from rc or promote, so no Teams rc job is needed. Settled during planning.
 - The wording of the deprecation descriptions in Quay and the RELEASE_PROCESS.md section.
 
 ## Verification summary
