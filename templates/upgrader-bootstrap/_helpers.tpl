@@ -26,9 +26,10 @@ lookup is empty under helm template, so a render there always carries them.
 {{- $managed := false }}
 {{- /* get and default, not a field read, since a null image is a nil map. */}}
 {{- $image := get $b "image" | default dict }}
-{{- $repo := default "duplo-helpdesk-upgrader" (get $image "repository") }}
+{{- $repo := default "duplo-ai-upgrader" (get $image "repository") }}
 {{- range $cj := (lookup "batch/v1" "CronJob" .Release.Namespace "").items }}
 {{- range $c := dig "spec" "jobTemplate" "spec" "template" "spec" "containers" list $cj }}
+{{- /* The old image name stays recognized so a release the old default installed is still seen as managed. */}}
 {{- if or (contains "duplo-helpdesk-upgrader" (toString $c.image)) (contains $repo (toString $c.image)) }}{{ $managed = true }}{{ end }}
 {{- end }}
 {{- end }}
