@@ -146,8 +146,8 @@ Images and charts moved to Quay names without "helpdesk".
 | `oci://quay.io/duplocloud/helpdesk-upgrader` | `oci://quay.io/duplocloud/duplo-ai-upgrader-chart` |
 
 - Images: tags stop at the old names on 2027-06-30. The repos stay readable.
-- Charts: the old paths stay published. The new paths are the documented ones.
-- 1.1.0 is the first release whose defaults use the new names. Earlier versions are also readable from the new path.
+- Charts: the old paths stay published.
+- The installer, the upgrader image and the upgrader chart pin the Old column. An unauthenticated pull of those New column names returns 401.
 - The chart name in `Chart.yaml` stays `helpdesk` because resource names derive from it.
 
 ## Troubleshooting
