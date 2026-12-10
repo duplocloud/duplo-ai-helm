@@ -9,6 +9,10 @@ pod, which is also the only place the server listens. The profile matches the ch
             <max_memory_usage>536870912</max_memory_usage>
             <max_bytes_before_external_sort>268435456</max_bytes_before_external_sort>
             <max_bytes_before_external_group_by>268435456</max_bytes_before_external_group_by>
+            <!-- The copy gathers rows into blocks of up to this size, and the new server, which receives this setting
+                 with the query, does the same. Each side holds a few copies of a block (gathered, split by partition,
+                 sorted), so the default, 256 MiB, passes the 512 MiB above, and so does 64 MiB on the new server. -->
+            <min_insert_block_size_bytes>16777216</min_insert_block_size_bytes>
         </default>
     </profiles>
     <users>

@@ -99,7 +99,8 @@ stop_temp() {
 trap stop_temp EXIT
 
 [ -d "$OLD_DATA/store" ] || [ -d "$OLD_DATA/metadata" ] ||
-  refuse "$OLD_CLAIM has no ClickHouse data folder at $OLD_DATA. Nothing was copied."
+  refuse "$OLD_CLAIM has no ClickHouse data folder at $OLD_DATA. Nothing was copied. If the volume is empty on purpose," \
+    "set clickhouse.migrateFromBitnami=false and upgrade again."
 log "old data $OLD_DATA on $OLD_CLAIM: owner $(stat -c '%u:%g mode %a' "$OLD_DATA")"
 
 # The chart's own server must answer. It may still be starting after the upgrade; one whose claim is Pending never does.

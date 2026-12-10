@@ -207,10 +207,11 @@ external Audit Logs ClickHouse is configured. Langfuse requires the bundled inst
   - Helm waits for the Job within `--timeout` (default 5m; Flux: `spec.timeout`). Raise it for a large
     history. When the time runs out the upgrade fails with `timed out waiting for the condition` while
     the Job keeps copying; its log shows how far it got, and the next upgrade carries on from there.
-  - Two checks fail the upgrade without a retry, before anything more is copied: this server's volume
-    has less free space than 1.2 times the history (grow `data-[RELEASE_NAME]-clickhouse-0` with
-    `kubectl patch pvc`, which needs a StorageClass that allows volume expansion), or Langfuse has not
-    built its tables (restart Langfuse web, then upgrade again). When this server itself does not
+  - Three checks fail the upgrade without a retry, before anything more is copied: the old claim
+    holds no ClickHouse data (set `clickhouse.migrateFromBitnami: false` if it is empty on purpose),
+    this server's volume has less free space than 1.2 times the history (grow
+    `data-[RELEASE_NAME]-clickhouse-0` with `kubectl patch pvc`, which needs a StorageClass that allows
+    volume expansion), or Langfuse has not built its tables (restart Langfuse web, then upgrade again). When this server itself does not
     answer for 3 minutes, the Job fails and names the claim to check; a claim that stays Pending is
     the case above ("ClickHouse claim left Pending by 1.0.0"). The Job's log says which:
     `kubectl logs -n [NAMESPACE] -l app.kubernetes.io/instance=[RELEASE_NAME],app.kubernetes.io/component=clickhouse-import`.

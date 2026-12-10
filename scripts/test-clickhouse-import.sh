@@ -412,6 +412,36 @@ LISTEN=$(docker run --rm --user 1001:1001 -v "$FILES/temp-server.xml":/opt/click
   extract-from-config --config-file=/opt/clickhouse-import/temp-server.xml --key=listen_host 2>/dev/null || true)
 check "the temporary server listens on localhost only" "$LISTEN" "127.0.0.1"
 
+echo "case: large_table_copies_within_memory"
+# A table larger than ClickHouse's default 256 MiB insert block. Both servers cap a query at 512 MiB, and an INSERT that
+# gathers its rows into one 256 MiB block needs a second copy while that block grows.
+LARGE=$(new_volume large)
+start_old "$ID-seed" "$LARGE"
+q "$ID-seed" "CREATE DATABASE IF NOT EXISTS audit; CREATE DATABASE IF NOT EXISTS langfuse; $AUDIT_DDL;
+  $(audit_rows large 13000 1 'randomPrintableASCII(25000)')"
+stop "$ID-seed"
+fsgroup_volume "$LARGE"
+# The new server gets the chart's per-query limit too (templates/clickhouse/configmap.yaml), since it receives the rows.
+cat > "$WORK/low-memory-users.xml" <<'XML'
+<clickhouse><profiles><default><max_memory_usage>536870912</max_memory_usage></default></profiles></clickhouse>
+XML
+chmod 644 "$WORK/low-memory-users.xml"
+start_new "$ID-new14" -v "$WORK/low-memory-users.xml":/etc/clickhouse-server/users.d/low-memory.xml:ro
+new_langfuse_schema "$ID-new14"
+check "the new server runs the chart's 512 MiB query limit" \
+  "$(q "$ID-new14" "SELECT value FROM system.settings WHERE name = 'max_memory_usage'")" 536870912
+run_import import14 "$LARGE" "$ID-new14"
+check "a table larger than one insert block imports (exit 0)" "$RC" 0
+check "every row of the large table is imported" "$(count "$ID-new14" audit.audit_events)" 13000
+
+echo "case: empty_old_volume_refuses_with_a_way_out"
+# A claim with no ClickHouse data folder is refused on every upgrade, so the refusal names the opt-out.
+EMPTY=$(new_volume empty)
+run_import import15 "$EMPTY" "$ID-no-such-server" -e NEW_SERVER_WAIT_SECONDS=5
+check "an old claim without ClickHouse data is refused (3)" "$RC" 3
+check_log "the refusal says nothing was copied" "$LOG" "Nothing was copied"
+check_log "the refusal names the opt-out" "$LOG" "set clickhouse.migrateFromBitnami=false and upgrade again"
+
 echo "case: room_refusal"
 BIG=$(new_volume big)
 seed_old "$BIG" "randomPrintableASCII(25000)"
