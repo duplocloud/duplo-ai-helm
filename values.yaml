@@ -161,7 +161,7 @@ backend:
     subPath: ''
 frontend:
   image:
-    repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
+    repository: quay.io/duplocloud/duplo-ai-ui
     tag: 5dd1fd46457aab13ad992ca6eed23811050225a7-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
@@ -576,7 +576,7 @@ langfuseProxy:
   replicaCount: 1
   image:
     repository: quay.io/duplocloud/duplo-ai-sso-proxy
-    tag: duplo-ai-sso-helpdesk-bd129c34d932302d39f12745b02fe99f4cb94c41
+    tag: v1.0.3
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -856,7 +856,7 @@ duploAgent:
 slackBackend:
   enabled: false
   image:
-    repository: quay.io/duplocloud/ai-helpdesk-slack-backend
+    repository: quay.io/duplocloud/duplo-ai-slack-backend
     tag: dev-0.1.5-475f3e2
     pullPolicy: IfNotPresent
   replicaCount: 1
@@ -907,7 +907,7 @@ slackBackend:
 teamsBackend:
   enabled: false
   image:
-    repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
+    repository: quay.io/duplocloud/duplo-ai-teams-backend
     tag: dev-0.1.5-475f3e2
     pullPolicy: IfNotPresent
   replicaCount: 1
@@ -969,7 +969,7 @@ teamsBackend:
 helpdeskMcp:
   enabled: true
   image:
-    repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
+    repository: quay.io/duplocloud/duplo-ai-mcp
     tag: dev-0.1.0-2bd6314
     pullPolicy: IfNotPresent
   replicaCount: 1
@@ -1200,7 +1200,7 @@ firstRunSetup:
 installer:
   enabled: true
   image:
-    repository: quay.io/duplocloud/helpdesk-installer
+    repository: quay.io/duplocloud/duplo-ai-installer
     tag: main-0f401169
     pullPolicy: IfNotPresent
   port: 8080
@@ -1305,10 +1305,10 @@ upgrader:
     enabled: false
     mode: install-if-missing
     releaseName: helpdesk-upgrader
-    chartRef: oci://quay.io/duplocloud/helpdesk-upgrader
+    chartRef: oci://quay.io/duplocloud/duplo-ai-upgrader-chart
     bootstrapVersion: 0.6.28
     image:
-      repository: quay.io/duplocloud/duplo-helpdesk-upgrader
+      repository: quay.io/duplocloud/duplo-ai-upgrader
       digest: ''
       pullPolicy: IfNotPresent
     values: {}

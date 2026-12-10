@@ -1,7 +1,7 @@
 # DuploCloud AI Helm Chart
 
 The Helm chart for **DuploCloud AI** by [DuploCloud](https://duplocloud.com). The chart is still named `helpdesk`
-and is published to `oci://quay.io/duplocloud/helpdesk`.
+and is published to `oci://quay.io/duplocloud/duplo-ai`.
 
 - [Overview](#overview)
 - [Install](#deploy)
@@ -48,7 +48,7 @@ The chart is **cloud-agnostic**. Cloud-specific configuration (ingress controlle
 Install the published chart from the OCI registry:
 
 ```bash
-helm upgrade --install <RELEASE_NAME> oci://quay.io/duplocloud/helpdesk \
+helm upgrade --install <RELEASE_NAME> oci://quay.io/duplocloud/duplo-ai \
   --version <VERSION> \
   --namespace <NAMESPACE> --create-namespace \
   --values ./values-myenv.yaml \
@@ -118,17 +118,17 @@ This chart uses two versioning schemes:
 ### Installing Latest Release
 
 ```bash
-helm install my-release oci://quay.io/duplocloud/helpdesk
+helm install my-release oci://quay.io/duplocloud/duplo-ai
 ```
 
 ### Installing Specific Version
 
 ```bash
 # Release version
-helm install my-release oci://quay.io/duplocloud/helpdesk --version 1.2.3
+helm install my-release oci://quay.io/duplocloud/duplo-ai --version 1.2.3
 
 # Dev version
-helm install my-dev oci://quay.io/duplocloud/helpdesk --version 0.2.25-main
+helm install my-dev oci://quay.io/duplocloud/duplo-ai --version 0.2.25-main
 ```
 
 For detailed release process documentation, see [RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md).
@@ -1060,7 +1060,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `langfuseProxy.hostname` | `""` | Public hostname users reach Langfuse on, via the SSO proxy. Required when `langfuse-stack.enabled=true` |
 | `langfuseProxy.portalHost` | `""` (falls back to `config.authFrontendBaseUrl`) | The site that issues the user's login token. The proxy validates every token against `<portalHost>/admin/GetUserRoleInfo`, and also uses it as the default CSP `frame-ancestors` (who may embed Langfuse in an iframe). **Must be set explicitly on an INTEGRATED install that logs in through the DuploCloud portal** (`config.aiStudioIsMasterDisabled: false`): set it to the portal URL, e.g. `https://portal.example.com`. Left empty there, the proxy checks the token against the DuploCloud AI URL, which did not issue it, and every Langfuse login fails with `403 No Permission to view this page`. Leave it empty for STANDALONE, or INTEGRATED with DuploCloud AI's own login URL (`aiStudioIsMasterDisabled: true`): the fallback is correct there. See [Langfuse login on an INTEGRATED install](#langfuse-login-on-an-integrated-install) |
 | `langfuseProxy.exposePublicApi` | `false` | Expose Langfuse's `/api/public/*` (SDK ingestion **and** the key-authenticated read API) unauthenticated on the public hostname. Off by default: `duplo-agent` reaches langfuse-web's ClusterIP Service directly and needs nothing here. Enable only for a deliberate external integration |
-| `langfuseProxy.image.tag` | `duplo-ai-sso-helpdesk-bd129c34d932302d39f12745b02fe99f4cb94c41` | SSO proxy image tag. `v0.0.16` fails to embed Langfuse in an iframe (Google's OAuth challenge triggers `NS_ERROR_XFO_VIOLATION` when rendered in a frame) |
+| `langfuseProxy.image.tag` | `v1.0.3` | SSO proxy image tag. `v0.0.16` fails to embed Langfuse in an iframe (Google's OAuth challenge triggers `NS_ERROR_XFO_VIOLATION` when rendered in a frame) |
 | `langfuseProxy.loginRedirectUrl` | `""` | Where unauthenticated browsers are sent for a token, including the trailing return-address parameter. Defaults to `<portalHost or config.authFrontendBaseUrl>/app/external-url-auth?redirectUrl=`: the portal form-POSTs the token it already holds, so there is no Google round-trip. The proxy hostname must be allow-listed there as an AI setting labelled `sso-proxy` |
 | `langfuseProxy.workspaceId` | `""` | Set for a standalone Langfuse that belongs to one workspace: the portal then also checks that workspace's `sso-proxy` settings. Leave empty for the Langfuse bundled with DuploCloud AI (global settings only) |
 | `langfuseProxy.backendUrl` | `""` | Override the upstream Langfuse URL (defaults to the bundled `<release>-langfuse-stack-web:3000`) |
@@ -1114,8 +1114,8 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `upgrader.bootstrap.enabled` | `false` | Off unless set, so an install or upgrade does not create the hook Role and cannot fail on it. `true` runs a post-install and post-upgrade hook Job that installs the `helpdesk-upgrader` release beside this one when nothing manages it yet, with a namespace-scoped ServiceAccount, Role, RoleBinding and values ConfigMap of its own that helm removes once the hook succeeds. Right after installing it, the hook starts the upgrader's first run as a Job from its CronJob, so a fresh install does not wait for the schedule. The identity running `helm install` or `helm upgrade` must hold every rule of the hook Role, since Kubernetes refuses a Role granting more than its creator holds. On a cluster serving `monitoring.coreos.com` or `gateway.networking.k8s.io`, a namespace `admin` holds those rules only when the CRDs aggregate into `admin`, and otherwise helm cannot create the hook Role and the release fails. `helm template` and a GitOps render without cluster lookups always include the hook when this is `true`, because `lookup` is empty there. The binary skips an existing `helpdesk-upgrader` release by name, so that render is harmless to the release, and the namespace-wide Role is recreated on each sync. See [Upgrader bootstrap hook cleanup](#upgrader-bootstrap-hook-cleanup) for a hook that failed |
 | `upgrader.bootstrap.mode` | `install-if-missing` | The only mode. Any other value fails the render |
 | `upgrader.bootstrap.releaseName` | `helpdesk-upgrader` | Name of the upgrader release the hook installs |
-| `upgrader.bootstrap.chartRef` / `bootstrapVersion` | `oci://quay.io/duplocloud/helpdesk-upgrader` / `0.6.28` | Upgrader chart the hook installs, and the version it installs, which also tags the hook image |
-| `upgrader.bootstrap.image.repository` / `digest` / `pullPolicy` | `quay.io/duplocloud/duplo-helpdesk-upgrader` / `""` / `IfNotPresent` | Hook image, tagged `bootstrapVersion` unless a digest pins it. A digest pins this hook image only. The upgrader chart is installed by `bootstrapVersion`. A mirror also sets `upgrader.bootstrap.values.image.repository`, so the upgrader the hook installs pulls from the mirror too |
+| `upgrader.bootstrap.chartRef` / `bootstrapVersion` | `oci://quay.io/duplocloud/duplo-ai-upgrader-chart` / `0.6.28` | Upgrader chart the hook installs, and the version it installs, which also tags the hook image |
+| `upgrader.bootstrap.image.repository` / `digest` / `pullPolicy` | `quay.io/duplocloud/duplo-ai-upgrader` / `""` / `IfNotPresent` | Hook image, tagged `bootstrapVersion` unless a digest pins it. A digest pins this hook image only. The upgrader chart is installed by `bootstrapVersion`. A mirror also sets `upgrader.bootstrap.values.image.repository`, so the upgrader the hook installs pulls from the mirror too |
 | `upgrader.bootstrap.values` | `{}` | Upgrader chart values, merged over the ones the hook computes (this release's name, its nodeSelector and tolerations, and the RBAC flags for the Roles this release renders) |
 | `upgrader.bootstrap.activeDeadlineSeconds` / `ttlSecondsAfterFinished` | `270` / `3600` | The hook Job fails at the deadline, under helm's default 5m timeout, so the deadline is the failure the release reports. `null` or `0` omits the bound. Kubernetes deletes the finished Job after the TTL |
 | `upgrader.bootstrap.resources` | requests `50m` CPU, `128Mi`, limits `500m` CPU, `512Mi` | Hook container resources |
