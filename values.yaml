@@ -55,7 +55,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.1.13-f6f68447b
+    tag: dev-1.2.2-68e34ef69
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -161,8 +161,8 @@ backend:
     subPath: ''
 frontend:
   image:
-    repository: quay.io/duplocloud/duplo-ai-ui
-    tag: 5dd1fd46457aab13ad992ca6eed23811050225a7-linux-amd64
+    repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
+    tag: 2463607d50a310443fab20ceaec90ec77d5f614f-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -856,7 +856,7 @@ duploAgent:
 slackBackend:
   enabled: false
   image:
-    repository: quay.io/duplocloud/duplo-ai-slack-backend
+    repository: quay.io/duplocloud/ai-helpdesk-slack-backend
     tag: dev-0.1.5-475f3e2
     pullPolicy: IfNotPresent
   replicaCount: 1
@@ -907,7 +907,7 @@ slackBackend:
 teamsBackend:
   enabled: false
   image:
-    repository: quay.io/duplocloud/duplo-ai-teams-backend
+    repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
     tag: dev-0.1.5-475f3e2
     pullPolicy: IfNotPresent
   replicaCount: 1
@@ -969,7 +969,7 @@ teamsBackend:
 helpdeskMcp:
   enabled: true
   image:
-    repository: quay.io/duplocloud/duplo-ai-mcp
+    repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
     tag: dev-0.1.0-2bd6314
     pullPolicy: IfNotPresent
   replicaCount: 1
