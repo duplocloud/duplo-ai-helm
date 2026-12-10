@@ -1,0 +1,223 @@
+# The ClickHouse history import (DUPLOAI-6148), on every PR that touches it.
+# harness: scripts/test-clickhouse-import.sh runs the import script against real servers in Docker.
+# upgrade: a release installed from chart 0.2.25 runs the Bitnami ClickHouse sub-chart, which gets 5,000 audit rows and a
+#   Langfuse traces table with 3,000 rows. Then, per path:
+#   direct: upgrade to this chart. The import Job copies the audit history. Langfuse is off and has built no tables, so
+#     the langfuse database stays on the old claim.
+#   via-1.0.0: upgrade to chart 1.0.0 first, which lost the history, and write 100 audit rows and the Langfuse schema
+#     there, as the backend and Langfuse would. The upgrade to this chart copies both histories and keeps the 100 rows.
+#   timeout: 40,000 more audit rows (about 1 GiB) and an upgrade with --timeout 30s, which fails while the Job runs and
+#     leaves it running. The next upgrade replaces that Job and finishes the copy: the exact count, no row twice.
+#   Every path then upgrades again (no new marker rows, the counts stay), keeps the Bitnami claim, and renders no import
+#   with clickhouse.migrateFromBitnami=false.
+# Checks read the marker table default.bitnami_import, not the Job's log: Helm deletes a Job that succeeds.
+name: ClickHouse import (kind)
+
+on:
+  pull_request:
+    paths:
+      - 'templates/clickhouse/**'
+      - 'files/clickhouse-import/**'
+      - 'scripts/test-clickhouse-import.sh'
+      - 'templates/_helpers.tpl'
+      - 'values.yaml'
+      - '.github/kind/clickhouse-release.yaml'
+      - '.github/workflows/clickhouse-migrate.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    name: Import script (Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # The harness reads the ClickHouse image from a render of this chart.
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - name: Import script against real servers
+        run: ./scripts/test-clickhouse-import.sh
+
+  upgrade:
+    name: Upgrade (${{ matrix.path }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        path: [direct, via-1.0.0, timeout]
+    env:
+      NS: ch-migrate
+      RELEASE: hd
+      CHART: oci://quay.io/duplocloud/helpdesk
+      VALUES: .github/kind/clickhouse-release.yaml
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - uses: helm/kind-action@v1.15.2
+        with:
+          version: v0.31.0
+          kubectl_version: v1.35.0
+          cluster_name: ch-migrate
+
+      - name: Password and helpers
+        run: |
+          set -euo pipefail
+          pw=$(openssl rand -hex 16)
+          echo "::add-mask::$pw"
+          echo "CH_PW=$pw" >> "$GITHUB_ENV"
+          cat > /tmp/ch.sh <<'SH'
+          OLD_POD=$RELEASE-clickhouse-shard0-0
+          NEW_POD=$RELEASE-clickhouse-0
+          OLD_CLAIM=data-$RELEASE-clickhouse-shard0-0
+          JOB=$RELEASE-helpdesk-clickhouse-import
+          # The audit table as the backend creates it.
+          AUDIT_DDL="CREATE TABLE IF NOT EXISTS audit.audit_events (\`EventId\` String, \`RequestId\` String,
+            \`EventType\` String, \`Timestamp\` DateTime64(3, 'UTC'), \`EffectiveEmail\` String, \`AuthenticatedEmail\` String,
+            \`WorkspaceId\` String, \`IsAdmin\` UInt8, \`OnBehalfOf\` String, \`Method\` Nullable(String),
+            \`Path\` Nullable(String), \`StatusCode\` Nullable(Int32), \`ElapsedMs\` Nullable(Int64),
+            \`QueryString\` Nullable(String), \`AdditionalHeaders\` Nullable(String), \`HubName\` Nullable(String),
+            \`HubMethod\` Nullable(String), \`ConnectionId\` Nullable(String), \`DisconnectReason\` Nullable(String),
+            \`DisconnectError\` Nullable(String), \`ActionName\` Nullable(String), \`Payload\` Nullable(String))
+            ENGINE = MergeTree PARTITION BY toYYYYMM(Timestamp) ORDER BY (WorkspaceId, Timestamp)
+            TTL toDateTime(Timestamp) + toIntervalDay(90)"
+          # audit_rows <prefix> <count> <payload expression>: rows spread over the last 80 days, so over several partitions.
+          audit_rows() {
+            echo "INSERT INTO audit.audit_events (EventId, EventType, Timestamp, WorkspaceId, Payload)
+              SELECT concat('$1', toString(number)), 'http', now64(3) - toIntervalHour(number % (24 * 80)), 'ws', $3
+              FROM numbers($2) SETTINGS max_block_size = 1000, min_insert_block_size_rows = 1000"
+          }
+          TRACES_COLUMNS="id String, timestamp DateTime64(3), name String, user_id Nullable(String), project_id String,
+            event_ts DateTime64(3), is_deleted UInt8"
+          TRACES_ENGINE="ENGINE = ReplacingMergeTree(event_ts, is_deleted) PARTITION BY toYYYYMM(timestamp)
+            ORDER BY (project_id, toDate(timestamp), id)"
+          MIGRATIONS_DDL="CREATE TABLE langfuse.schema_migrations (version Int64, dirty UInt8, sequence UInt64)
+            ENGINE = MergeTree ORDER BY sequence"
+          # ch <pod> <sql>: runs SQL as the audit user and prints the result.
+          ch() {
+            kubectl -n "$NS" exec "$1" -c clickhouse -- \
+              clickhouse-client --user audit --password "$CH_PW" --multiquery -q "$2" </dev/null
+          }
+          # expect <label> <actual> <expected>
+          expect() {
+            if [[ "$2" != "$3" ]]; then echo "::error::$1: expected $3, got $2"; return 1; fi
+            echo "- $1: $2" >> "$GITHUB_STEP_SUMMARY"
+          }
+          # upgrade_local [helm args...]: upgrades to this chart.
+          upgrade_local() {
+            helm upgrade "$RELEASE" . --namespace "$NS" -f "$VALUES" --set clickhouse.auth.password="$CH_PW" "$@"
+          }
+          # markers [where]: rows in the import's marker table on the new server.
+          markers() { ch "$NEW_POD" "SELECT count() FROM default.bitnami_import ${1:+WHERE $1}"; }
+          diagnose() {
+            kubectl -n "$NS" get pods,jobs,pvc -o wide || true
+            kubectl -n "$NS" describe job -l app.kubernetes.io/component=clickhouse-import | tail -30 || true
+            kubectl -n "$NS" logs -l app.kubernetes.io/component=clickhouse-import --tail=50 || true
+          }
+          SH
+
+      - name: Install chart 0.2.25 and seed its Bitnami ClickHouse
+        run: |
+          set -euo pipefail
+          source /tmp/ch.sh
+          helm install "$RELEASE" "$CHART" --version 0.2.25 --namespace "$NS" --create-namespace -f "$VALUES" \
+            --set clickhouse.auth.password="$CH_PW"
+          kubectl -n "$NS" rollout status statefulset/"$RELEASE"-clickhouse-shard0 --timeout=300s || { diagnose; exit 1; }
+          ch "$OLD_POD" "$AUDIT_DDL; $(audit_rows old 5000 "'p'");
+            $MIGRATIONS_DDL; INSERT INTO langfuse.schema_migrations VALUES (30, 0, 1);
+            CREATE TABLE langfuse.traces ($TRACES_COLUMNS) $TRACES_ENGINE;
+            INSERT INTO langfuse.traces SELECT toString(number), now64(3) - toIntervalDay(number % 60), 'trace', NULL,
+              'default', now64(3), 0 FROM numbers(3000)"
+          if [[ "${{ matrix.path }}" == timeout ]]; then
+            ch "$OLD_POD" "$(audit_rows big 40000 'randomPrintableASCII(25000)')"
+          fi
+          echo "OLD_AUDIT=$(ch "$OLD_POD" 'SELECT count() FROM audit.audit_events')" >> "$GITHUB_ENV"
+          ch "$OLD_POD" "SELECT 'old server: ' || formatReadableSize(sum(bytes_on_disk)) FROM system.parts WHERE active"
+
+      - name: Upgrade to chart 1.0.0 and write there, as the backend and Langfuse would
+        if: matrix.path == 'via-1.0.0'
+        run: |
+          set -euo pipefail
+          source /tmp/ch.sh
+          helm upgrade "$RELEASE" "$CHART" --version 1.0.0 --namespace "$NS" -f "$VALUES" \
+            --set clickhouse.auth.password="$CH_PW"
+          kubectl -n "$NS" rollout status statefulset/"$RELEASE"-clickhouse --timeout=300s || { diagnose; exit 1; }
+          ch "$NEW_POD" "$AUDIT_DDL; $(audit_rows new 100 "'p'");
+            $MIGRATIONS_DDL; INSERT INTO langfuse.schema_migrations VALUES (35, 0, 1);
+            CREATE TABLE langfuse.traces ($TRACES_COLUMNS, extra_col UInt8 DEFAULT 0) $TRACES_ENGINE"
+          expect "audit rows on 1.0.0 before the import" "$(ch "$NEW_POD" 'SELECT count() FROM audit.audit_events')" 100
+
+      - name: Upgrade with a 30s timeout, which stops while the import runs
+        if: matrix.path == 'timeout'
+        run: |
+          set -euo pipefail
+          source /tmp/ch.sh
+          if upgrade_local --timeout 30s; then
+            echo "::warning::the upgrade finished within 30s, so no interrupted import was exercised"
+          else
+            echo "- the 30s upgrade failed as intended" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          diagnose
+          # The next upgrade deletes this Job. Unless it has marked audit done by then, that interrupts it.
+          audit_done=$(markers "database = 'audit' AND state = 'done'" 2>/dev/null || echo 0)
+          staged=$(ch "$NEW_POD" "SELECT count() FROM system.tables WHERE startsWith(name, 'bitnami_import__')" \
+            2>/dev/null || echo 0)
+          if [[ "$audit_done" == 0 ]]; then
+            echo "- the first Job had not finished audit (staging tables: $staged), so the next upgrade interrupts it" \
+              >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::the first Job finished audit before the next upgrade, so no interrupted import was exercised"
+          fi
+
+      - name: Upgrade to this chart; the Job copies the history
+        run: |
+          set -euo pipefail
+          source /tmp/ch.sh
+          upgrade_local --timeout 15m || { diagnose; exit 1; }
+          new_rows=0
+          [[ "${{ matrix.path }}" == via-1.0.0 ]] && new_rows=100
+          expect "audit rows after the import" "$(ch "$NEW_POD" 'SELECT count() FROM audit.audit_events')" \
+            "$((OLD_AUDIT + new_rows))"
+          expect "audit rows imported twice" \
+            "$(ch "$NEW_POD" 'SELECT count() - uniqExact(EventId) FROM audit.audit_events')" 0
+          if [[ "${{ matrix.path }}" == via-1.0.0 ]]; then
+            expect "traces after the import" "$(ch "$NEW_POD" 'SELECT count() FROM langfuse.traces')" 3000
+            expect "completion marker" \
+              "$(ch "$NEW_POD" "SELECT count() FROM default.bitnami_import WHERE table = '*' AND state = 'done'")" 1
+          else
+            expect "Langfuse off: langfuse tables copied" "$(markers "database = 'langfuse'")" 0
+            expect "Langfuse off: completion marker" "$(markers "table = '*'")" 0
+          fi
+          expect "staging tables left" \
+            "$(ch "$NEW_POD" "SELECT count() FROM system.tables WHERE startsWith(name, 'bitnami_import__')")" 0
+
+      - name: A second upgrade copies nothing; the old claim stays; the opt-out renders no import
+        run: |
+          set -euo pipefail
+          source /tmp/ch.sh
+          before=$(ch "$NEW_POD" 'SELECT count() FROM audit.audit_events')
+          markers_before=$(markers)
+          upgrade_local --timeout 10m || { diagnose; exit 1; }
+          expect "audit rows after a second upgrade" "$(ch "$NEW_POD" 'SELECT count() FROM audit.audit_events')" "$before"
+          expect "marker rows after a second upgrade" "$(markers)" "$markers_before"
+          kubectl -n "$NS" get pvc "$OLD_CLAIM" >/dev/null
+          echo "- $OLD_CLAIM is kept" >> "$GITHUB_STEP_SUMMARY"
+          helm upgrade "$RELEASE" . --namespace "$NS" -f "$VALUES" --set clickhouse.auth.password="$CH_PW" \
+            --dry-run=server > /tmp/dry-run.txt
+          grep -q "name: $JOB" /tmp/dry-run.txt || { echo "::error::the dry run lacks the import Job"; exit 1; }
+          helm upgrade "$RELEASE" . --namespace "$NS" -f "$VALUES" --set clickhouse.auth.password="$CH_PW" \
+            --set clickhouse.migrateFromBitnami=false --dry-run=server > /tmp/dry-run-off.txt
+          if grep -q 'clickhouse-import' /tmp/dry-run-off.txt; then
+            echo "::error::clickhouse.migrateFromBitnami=false still renders the import"; exit 1
+          fi
+          echo "- clickhouse.migrateFromBitnami=false renders no import" >> "$GITHUB_STEP_SUMMARY"
