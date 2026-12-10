@@ -150,12 +150,55 @@ external Audit Logs ClickHouse is configured. Langfuse requires the bundled inst
 - **Stored image values.** A values file with `clickhouse.image.repository` set to
   `duplocloud/langfuse-clickhouse` runs the pinned image. `clickhouse.image.registry` beside any other
   repository fails the render. Set `clickhouse.image.repository` to the full reference.
-- **Bitnami volume.** An upgrade from the Bitnami subchart leaves `data-[RELEASE_NAME]-clickhouse-shard0-0`
-  in the namespace and mounts a new empty `data-[RELEASE_NAME]-clickhouse-0`. The old claim holds the
-  Bitnami tree from `/bitnami/clickhouse`. This server reads `/var/lib/clickhouse` and does not mount
-  that claim, so Audit Logs history and Langfuse traces on it are not served.
-  `clickhouse.persistence.existingClaim` does not take that claim. Its root is the Bitnami tree, so the
-  entrypoint sees a data directory and skips creating the databases.
+- **Bitnami volume.** Chart 0.2.x ran ClickHouse from the Bitnami subchart on
+  `data-[RELEASE_NAME]-clickhouse-shard0-0`. This server keeps its data on a new claim,
+  `data-[RELEASE_NAME]-clickhouse-0`, and does not mount the old one, so chart 1.0.0 lost sight of the
+  Audit Logs history and Langfuse traces. From 1.0.1, while the old claim exists, a post-install and
+  post-upgrade Job copies them:
+  - It starts a temporary ClickHouse on the old claim, listening on localhost only and with merges off,
+    so the old claim stays as Bitnami left it for a rollback. It copies every MergeTree table of the
+    `audit` and `langfuse` databases into this server. Rows this server already holds are kept, and the
+    old rows are added, in the columns both tables share. Views and Langfuse's `schema_migrations` are
+    not copied, and a Langfuse table the current schema no longer has is skipped.
+  - Langfuse builds its ClickHouse tables when its pods start. Chart 1.0.1 adds the pod annotation
+    `duplocloud.net/clickhouse-server` to Langfuse, so the upgrade restarts it once. The Job waits up to
+    3 minutes for Langfuse's migrations to reach the version the old server had. With Langfuse off, the
+    `langfuse` database stays on the old claim until an upgrade turns Langfuse on.
+  - `default.bitnami_import` on this server records each table copied (`done`) or skipped (`skipped`),
+    and a `('*', '*')` row ends the work: later upgrades start the Job and it exits at once. Repeating a
+    failed or timed-out upgrade is safe. Tables already copied are skipped, and a table that was being
+    moved in is finished, not copied twice.
+  - Helm waits for the Job within `--timeout` (default 5m; Flux: `spec.timeout`). Raise it for a large
+    history. When the time runs out the upgrade fails with `timed out waiting for the condition` while
+    the Job keeps copying; its log shows how far it got, and the next upgrade carries on from there.
+  - Two checks fail the upgrade without a retry, before anything more is copied: this server's volume
+    has less free space than 1.2 times the history (grow `data-[RELEASE_NAME]-clickhouse-0` with
+    `kubectl patch pvc`, which needs a StorageClass that allows volume expansion), or Langfuse has not
+    built its tables (restart Langfuse web, then upgrade again). The Job's log says which:
+    `kubectl logs -n [NAMESPACE] -l app.kubernetes.io/instance=[RELEASE_NAME],app.kubernetes.io/component=clickhouse-import`.
+  - The old claim is kept. Delete it by hand once Audit Logs and Langfuse show the old history; with a
+    `Delete` reclaim policy that deletes the volume too. The next upgrade then renders no import, unless
+    `clickhouse.bitnamiClaim` is set: unset it when you delete the claim, or the Job waits for a claim
+    that is gone until the upgrade times out.
+  - `clickhouse.migrateFromBitnami: false` turns the import off and leaves the history on the old
+    claim. To copy it later, render the Job from the release's chart version and values, and apply it:
+
+    ```bash
+    helm get values [RELEASE_NAME] -n [NAMESPACE] -o yaml > values.yaml
+    helm template [RELEASE_NAME] oci://quay.io/duplocloud/helpdesk --version [VERSION] -n [NAMESPACE] \
+      -f values.yaml --set clickhouse.migrateFromBitnami=true \
+      --set clickhouse.bitnamiClaim=data-[RELEASE_NAME]-clickhouse-shard0-0 \
+      --show-only templates/clickhouse/import-bitnami-configmap.yaml \
+      --show-only templates/clickhouse/import-bitnami-job.yaml | kubectl apply -n [NAMESPACE] -f -
+    SELECTOR=app.kubernetes.io/instance=[RELEASE_NAME],app.kubernetes.io/component=clickhouse-import
+    kubectl logs -n [NAMESPACE] -f -l "$SELECTOR"
+    kubectl delete job,configmap -n [NAMESPACE] -l "$SELECTOR"   # once the log says done
+    ```
+  - Helm's `lookup` finds the old claim. When the claim has another name, or the chart is rendered without
+    the cluster (`helm template`), set `clickhouse.bitnamiClaim` to it, and unset it again once the claim is deleted.
+  - `clickhouse.persistence.existingClaim` does not take the old claim. Its root is the Bitnami tree, so
+    the entrypoint sees a data directory and skips creating the databases. A release on `existingClaim`
+    gets no import.
 - **External ClickHouse.** With bundled ClickHouse enabled, the backend uses it even when an
   external connection is configured. Set `clickhouse.enabled: false` to keep using an external
   Audit Logs store. Use `externalClickhouse.existingSecret` with a shared application Secret,
@@ -975,6 +1018,8 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `clickhouse.nodeSelector` | renders `global.nodeSelector` | Inherits `global.nodeSelector`. Set a map here only to override it. On a shared multi-tenant cluster the pod must be pinned, or it can land on another tenant's network-isolated nodes. A release pinned through the top-level `nodeSelector` alone fails to render with `clickhouse.enabled=true` until `global.nodeSelector` (or this key) is set |
 | `clickhouse.resources` | 500m CPU, 1024Mi memory request | The old Bitnami `medium` preset. Langfuse shares this pod for trace storage |
 | `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size, mounted at `/var/lib/clickhouse`. The claim is `data-<release>-clickhouse-0`. A release name longer than 41 characters is shortened on the StatefulSet so the name stays within 52 characters, and the claim follows that name |
+| `clickhouse.migrateFromBitnami` | `true` | After an upgrade from chart 0.2.x, copy the Audit Logs and Langfuse history from the Bitnami ClickHouse volume into this server. See the "Bitnami volume" upgrade note |
+| `clickhouse.bitnamiClaim` | `""` | The Bitnami ClickHouse volume's claim. Empty: `data-<release>-clickhouse-shard0-0`, found by lookup. Set it for a claim with another name, or when rendering with `helm template` |
 | `clickhouse` server config | low-memory files in the chart | `templates/clickhouse/configmap.yaml` adds one file under `config.d` and one under `users.d`. The image's `docker_related_config.xml` stays, and `users.d` stays writable so the entrypoint can write the user file. The same ConfigMap creates the `audit` and `langfuse` databases on first boot |
 | `externalClickhouse.connectionUrl` | `""` | ADO.NET-style connection string for an external ClickHouse. Only read when `clickhouse.enabled=false` and `secrets.existingSecret` is unset |
 | `externalClickhouse.existingSecret` | `""` | Secret holding the connection string instead, read the same way the bundled ClickHouse is, and this works regardless of `secrets.existingSecret` |

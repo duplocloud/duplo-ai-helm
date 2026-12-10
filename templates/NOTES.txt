@@ -77,6 +77,14 @@
    sub-chart(s) above, or their pods will stay Pending on tainted nodes. The chart defaults keep these in sync via a YAML anchor
    (`&hdTolerations`); this warning means an override has diverged from the global list.
 {{- end }}
+{{- if include "duplo-ai-helpdesk.clickhouse.importFromBitnami" . }}
+{{- $job := printf "%s-clickhouse-import" (include "duplo-ai-helpdesk.fullname" .) | trunc 63 | trimSuffix "-" }}
+
+ClickHouse history: a post-upgrade Job copies the Audit Logs and Langfuse history from the Bitnami
+volume {{ include "duplo-ai-helpdesk.clickhouse.bitnamiClaim" . }} into the chart's ClickHouse, and Helm deletes it once it
+succeeds. If the upgrade fails on that Job, its log says why:
+   kubectl logs -n {{ .Release.Namespace }} job/{{ $job }}
+{{- end }}
 {{- if .Values.bedrockSubscription.enabled }}
 {{- with include "duplo-ai-helpdesk.bedrockSubscription.ignoredImage" . }}
 

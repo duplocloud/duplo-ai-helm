@@ -1,0 +1,125 @@
+{{- if include "duplo-ai-helpdesk.clickhouse.importFromBitnami" . }}
+{{- $refused := 3 }}
+{{- $claim := include "duplo-ai-helpdesk.clickhouse.bitnamiClaim" . }}
+{{- $name := printf "%s-clickhouse-import" (include "duplo-ai-helpdesk.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- /*
+Copies the Audit Logs and Langfuse history that chart 0.2.x kept on the Bitnami ClickHouse volume into the chart's own
+ClickHouse (DUPLOAI-6148). Chart 1.0.0 replaced that server and left the volume unmounted. The Job mounts only the old
+claim, starts a temporary server on it that listens on localhost, and pushes each table into the chart's server over
+its Service, keeping the rows already there (files/clickhouse-import/import.sh). Post-upgrade, so Langfuse has rolled
+and built its tables first. It reruns on every upgrade while the claim exists, and returns at once when a marker on the
+chart's server says the import is done. A refusal (exit 3: too little room, Langfuse tables missing) fails the upgrade
+without retries; the old claim is never changed beyond what its own server would write.
+*/}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clickhouse-import
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 3600
+  podFailurePolicy:
+    rules:
+      - action: FailJob
+        onExitCodes:
+          containerName: import
+          operator: In
+          values: [{{ $refused }}]
+  template:
+    metadata:
+      labels:
+        {{- include "duplo-ai-helpdesk.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: clickhouse-import
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      restartPolicy: Never
+      # The Bitnami pod ran as 1001:1001 with fsGroup 1001 and fsGroupChangePolicy Always, so the old volume is group
+      # 1001 throughout and its root already matches: OnRootMismatch leaves it as it is.
+      securityContext:
+        fsGroup: 1001
+        fsGroupChangePolicy: OnRootMismatch
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: import
+          image: {{ include "duplo-ai-helpdesk.clickHouseImage" . | quote }}
+          imagePullPolicy: {{ .Values.clickhouse.image.pullPolicy }}
+          command: ["bash", "/opt/clickhouse-import/import.sh"]
+          env:
+            - name: NEW_HOST
+              value: {{ include "duplo-ai-helpdesk.clickHouseFullname" . | quote }}
+            - name: NEW_PORT
+              value: "9000"
+            - name: NEW_CLAIM
+              value: {{ printf "data-%s-0" (include "duplo-ai-helpdesk.clickHouseStatefulSetName" .) | quote }}
+            - name: CLICKHOUSE_USER
+              value: {{ .Values.clickhouse.auth.username | quote }}
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-clickhouse-auth
+                  key: admin-password
+            - name: OLD_CLAIM
+              value: {{ $claim | quote }}
+            - name: OLD_DATA
+              value: /bitnami-claim/data
+            - name: LANGFUSE_ENABLED
+              value: {{ index .Values "langfuse-stack" "enabled" | toString | quote }}
+            # Well inside Helm's and Flux's default 5-minute hook timeout, so a Langfuse that has not built its tables
+            # ends in the Job's refusal message rather than a bare timeout.
+            - name: LANGFUSE_SCHEMA_WAIT_SECONDS
+              value: "180"
+          resources:
+            {{- toYaml .Values.clickhouse.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
+          volumeMounts:
+            - name: bitnami-claim
+              mountPath: /bitnami-claim
+            - name: import
+              mountPath: /opt/clickhouse-import
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: bitnami-claim
+          persistentVolumeClaim:
+            claimName: {{ $claim }}
+        - name: import
+          configMap:
+            name: {{ $name }}
+        - name: tmp
+          emptyDir: {}
+      {{- $chSelector := dict "value" .Values.clickhouse.nodeSelector "scope" .Values.clickhouse }}
+      {{- $nodeSelector := include "duplo-ai-helpdesk.subchartNodeSelector" (list . $chSelector) | fromYaml }}
+      nodeSelector:
+        {{- toYaml (default (dict) $nodeSelector) | nindent 8 }}
+      {{- with .Values.clickhouse.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.clickhouse.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -479,6 +479,30 @@ revision hash, and a label value stops at 63. The Service keeps the full [releas
 {{- end -}}
 
 {{/*
+The data claim the Bitnami ClickHouse sub-chart of chart 0.2.x left behind: data-<sub-chart fullname>-shard0-0. The
+sub-chart's fullname was the release name when that already held "clickhouse", else [release]-clickhouse, cut to 63.
+clickhouse.bitnamiClaim names the claim instead, when it has another name or the chart renders without the cluster.
+*/}}
+{{- define "duplo-ai-helpdesk.clickhouse.bitnamiClaim" -}}
+{{- $fullname := ternary .Release.Name (printf "%s-clickhouse" .Release.Name) (contains "clickhouse" .Release.Name) -}}
+{{- .Values.clickhouse.bitnamiClaim | default (printf "data-%s-shard0-0" ($fullname | trunc 63 | trimSuffix "-")) -}}
+{{- end -}}
+
+{{/*
+"true" when this release should copy the Bitnami ClickHouse history into the chart's ClickHouse: the bundled server
+keeps its data on a claim of its own, clickhouse.migrateFromBitnami is on, and the old claim is named in
+clickhouse.bitnamiClaim or found by lookup. Renders the import ConfigMap and Job (templates/clickhouse/import-bitnami-*).
+*/}}
+{{- define "duplo-ai-helpdesk.clickhouse.importFromBitnami" -}}
+{{- $ch := .Values.clickhouse -}}
+{{- if and $ch.enabled $ch.migrateFromBitnami $ch.persistence.enabled (not $ch.persistence.existingClaim) -}}
+{{- if or $ch.bitnamiClaim (lookup "v1" "PersistentVolumeClaim" .Release.Namespace (include "duplo-ai-helpdesk.clickhouse.bitnamiClaim" .)) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Governing Service for the StatefulSet. The Bitnami chart published this name, with the same 63-character truncation, so
 an upgrade updates that Service instead of creating a second one.
 */}}

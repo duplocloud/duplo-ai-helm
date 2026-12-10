@@ -402,6 +402,14 @@ clickhouse:
     accessModes:
     - ReadWriteOnce
     existingClaim: ''
+  # Upgrades from chart 0.2.x, which ran ClickHouse from the Bitnami sub-chart: after the upgrade, a Job copies the Audit
+  # Logs and Langfuse history from that sub-chart's volume, data-[release]-clickhouse-shard0-0, into this server, and
+  # keeps the rows written here since. It reruns on later upgrades until done. The old volume is kept. false leaves the
+  # history on the old volume; the README's "Bitnami volume" note has the steps to copy it by hand.
+  migrateFromBitnami: true
+  # The old volume's claim. Empty: the chart looks for data-[release]-clickhouse-shard0-0. Set it when the claim has
+  # another name, or when the chart is rendered without the cluster (helm template), where lookup finds nothing.
+  bitnamiClaim: ''
 externalClickhouse:
   connectionUrl: ''
   existingSecret: ''
@@ -467,6 +475,12 @@ langfuse-stack:
           key: nextauthSecret
     features:
       signUpDisabled: true
+    # Langfuse builds its ClickHouse tables only when its pods start. Chart 1.0 replaced the Bitnami ClickHouse without
+    # changing Langfuse's pod spec, so Langfuse kept running against an empty database. This annotation is new in 1.0.1:
+    # the upgrade rolls Langfuse once, it builds its tables, and the ClickHouse import Job then copies its history.
+    pod:
+      annotations:
+        duplocloud.net/clickhouse-server: chart-owned
     additionalEnv:
     - name: LANGFUSE_INIT_ORG_ID
       value: duplo

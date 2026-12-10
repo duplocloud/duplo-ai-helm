@@ -1,0 +1,28 @@
+<!--
+Users of the temporary ClickHouse server in temp-server.xml. One user, reachable only from inside the import Job's
+pod, which is also the only place the server listens. The profile matches the chart's low-memory profile.
+-->
+<clickhouse>
+    <profiles>
+        <default>
+            <max_threads>2</max_threads>
+            <max_memory_usage>536870912</max_memory_usage>
+            <max_bytes_before_external_sort>268435456</max_bytes_before_external_sort>
+            <max_bytes_before_external_group_by>268435456</max_bytes_before_external_group_by>
+        </default>
+    </profiles>
+    <users>
+        <default>
+            <password></password>
+            <networks>
+                <ip>127.0.0.1</ip>
+                <ip>::1</ip>
+            </networks>
+            <profile>default</profile>
+            <quota>default</quota>
+        </default>
+    </users>
+    <quotas>
+        <default></default>
+    </quotas>
+</clickhouse>
