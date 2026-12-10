@@ -1870,6 +1870,74 @@ assert_has "with a backend-only pin, an explicit ClickHouse selector is applied 
   audit-backend-only-explicit $'nodeSelector:\n        tenantname: audit'
 
 echo
+echo "ClickHouse Bitnami import (DUPLOAI-6148)"
+# An upgrade from the Bitnami ClickHouse sub-chart (0.2.x) copies the history left on data-<release>-clickhouse-shard0-0
+# into the chart's own ClickHouse (files/clickhouse-import/import.sh, tested against real servers by
+# scripts/test-clickhouse-import.sh). helm template has no cluster, so the claim lookup finds nothing.
+# clickhouse.bitnamiClaim names the claim instead and renders the Job.
+CH_IMPORT_JOB=templates/clickhouse/import-bitnami-job.yaml
+CH_IMPORT_CM=templates/clickhouse/import-bitnami-configmap.yaml
+CH_IMPORT_CLAIM=(--set clickhouse.bitnamiClaim=data-test-clickhouse-shard0-0)
+CH_IMPORT_SOURCES='^# Source: helpdesk/templates/clickhouse/import-bitnami'
+render_all ch-import-none
+assert_lacks "no import objects when no Bitnami claim is found" ch-import-none "$CH_IMPORT_SOURCES"
+if grep -q '^  migrateFromBitnami: true$' "$CHART_DIR/values.yaml"; then
+  pass "clickhouse.migrateFromBitnami defaults to true"
+else
+  fail "clickhouse.migrateFromBitnami defaults to true" "not found in values.yaml"
+fi
+render ch-import-job "$CH_IMPORT_JOB" "${CH_IMPORT_CLAIM[@]}"
+assert_has "the import runs after install and upgrade" ch-import-job 'helm.sh/hook: post-install,post-upgrade'
+assert_has "the import runs after the chart's other post-upgrade hooks (weight 10)" ch-import-job \
+  'helm.sh/hook-weight: "15"'
+assert_has "Helm keeps a succeeded import Job, which later upgrades look up to skip the import" ch-import-job \
+  $'helm.sh/hook-delete-policy: before-hook-creation\n'
+assert_has "the import Job records the claim and Langfuse state it ran with" ch-import-job \
+  'duplocloud.net/clickhouse-import-inputs: "data-test-clickhouse-shard0-0 langfuse=false"'
+assert_has "a refusal (exit 3) fails the import Job without a retry" ch-import-job 'values: [3]'
+assert_has "the import Job mounts the named Bitnami claim" ch-import-job 'claimName: data-test-clickhouse-shard0-0'
+assert_has "the import Job leaves an already-grouped volume alone" ch-import-job 'fsGroupChangePolicy: OnRootMismatch'
+assert_has "the import Job runs the pinned ClickHouse image" ch-import-job "$CLICKHOUSE_IMAGE"
+assert_has "the import Job writes to the chart's ClickHouse Service" ch-import-job \
+  $'- name: NEW_HOST\n              value: "test-clickhouse"'
+assert_has "the import Job reads the password from the ClickHouse auth Secret" ch-import-job \
+  $'name: test-clickhouse-auth\n                  key: admin-password'
+assert_has "the import Job knows Langfuse is off" ch-import-job $'- name: LANGFUSE_ENABLED\n              value: "false"'
+# A StatefulSet's claim template cannot change size, so a short volume is grown on the claim itself, named here.
+assert_has "the import Job names the chart's ClickHouse claim for a short-of-room refusal" ch-import-job \
+  $'- name: NEW_CLAIM\n              value: "data-test-clickhouse-0"'
+assert_has "the import Job runs the chart's script" ch-import-job '/opt/clickhouse-import/import.sh'
+# Helm and Flux wait 5 minutes for a hook by default. The Langfuse wait ends well inside that, so its refusal message,
+# not a bare timeout, reaches the person upgrading.
+assert_has "the import Job waits at most 180s for Langfuse's tables" ch-import-job \
+  $'- name: LANGFUSE_SCHEMA_WAIT_SECONDS\n              value: "180"'
+render ch-import-cm "$CH_IMPORT_CM" "${CH_IMPORT_CLAIM[@]}"
+assert_has "the import ConfigMap carries the script" ch-import-cm 'already imported from'
+assert_has "the import ConfigMap carries the localhost-only server config" ch-import-cm '<listen_host>127.0.0.1</listen_host>'
+render_all ch-import-optout "${CH_IMPORT_CLAIM[@]}" --set clickhouse.migrateFromBitnami=false
+assert_lacks "migrateFromBitnami=false renders no import" ch-import-optout "$CH_IMPORT_SOURCES"
+render_all ch-import-existing "${CH_IMPORT_CLAIM[@]}" --set clickhouse.persistence.existingClaim=mine
+assert_lacks "a release on its own existingClaim renders no import" ch-import-existing "$CH_IMPORT_SOURCES"
+render_all ch-import-ephemeral "${CH_IMPORT_CLAIM[@]}" --set clickhouse.persistence.enabled=false
+assert_lacks "ClickHouse without persistence renders no import" ch-import-ephemeral "$CH_IMPORT_SOURCES"
+render_all ch-import-off "${CH_IMPORT_CLAIM[@]}" --set clickhouse.enabled=false
+assert_lacks "external ClickHouse renders no import" ch-import-off "$CH_IMPORT_SOURCES"
+render_notes notes-ch-import "${CH_IMPORT_CLAIM[@]}"
+assert_contains "NOTES point at the import Job's log" \
+  "kubectl logs -n default job/test-helpdesk-clickhouse-import" notes-ch-import
+assert_count "NOTES say nothing of an import that does not run" "clickhouse-import" 0 notes-default
+# Langfuse builds its ClickHouse tables only when its pods start. Its pod spec does not change when the chart's ClickHouse
+# replaces the Bitnami one, so an annotation that 0.2.x and 1.0.0 lack makes the upgrade roll it.
+LF_ON=(--set langfuse-stack.enabled=true --set langfuseProxy.hostname=langfuse.example.test
+  --set langfuseProxy.portalHost=https://portal.example.test --set langfuse-stack.langfuse.nextauth.url=https://langfuse.example.test)
+for part in web worker; do
+  helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LF_ON[@]}" \
+    --show-only "charts/langfuse-stack/templates/$part/deployment.yaml" > "$RENDER_DIR/lf-$part.yaml"
+  assert_has "Langfuse $part rolls when the chart's ClickHouse replaces the Bitnami one" "lf-$part" \
+    'duplocloud.net/clickhouse-server: chart-owned'
+done
+
+echo
 echo "tenant nodeSelector inheritance"
 
 # Sub-charts cannot read the parent's top-level nodeSelector, only global. global.nodeSelector
