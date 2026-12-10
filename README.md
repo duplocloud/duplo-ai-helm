@@ -136,7 +136,7 @@ For detailed release process documentation, see [RELEASE_PROCESS.md](docs/RELEAS
 ### Upgrade notes
 
 **Bundled ClickHouse and Audit Logs are enabled by default.** ClickHouse requests 500m CPU
-and 1Gi memory and uses a 20Gi PVC. Make sure a usable StorageClass is available. To skip the
+and 1Gi memory and uses a 20Gi PVC. To skip the
 bundled instance, set `clickhouse.enabled: false`. This also disables Audit Logs unless an
 external Audit Logs ClickHouse is configured. Langfuse requires the bundled instance.
 
@@ -147,6 +147,35 @@ external Audit Logs ClickHouse is configured. Langfuse requires the bundled inst
 - **Upgrades.** A stored `clickhouse.enabled: false` takes precedence over the new default.
   Helm's `--reuse-values` can also carry forward the old default. To enable ClickHouse on an
   existing release, set `clickhouse.enabled: true` in the effective upgrade values and check placement.
+- **Storage class.** A new ClickHouse claim uses `clickhouse.persistence.storageClass`, else
+  `mongodb.persistence.storageClass` when this chart runs MongoDB (self-hosted or Bitnami), else the
+  cluster's default StorageClass. With an external MongoDB, set `clickhouse.persistence.storageClass`
+  on a cluster that has no default StorageClass. A 0.2.x release that
+  names a class only for MongoDB gets the same class for ClickHouse, so it upgrades on a cluster
+  with no default StorageClass. An upgrade keeps the claim template already on the ClickHouse
+  StatefulSet, including its class and size, because that template is immutable. Setting
+  `clickhouse.persistence.storageClass` to a class other than the installed one fails the render
+  with the steps to recreate the StatefulSet.
+- **Storage class under Argo CD.** `helm template` and Argo CD do not see the cluster, so they render
+  the class from the values instead of keeping the installed claim template, and the sync is rejected
+  when the two differ. A 1.0.0 release that sets `mongodb.persistence.storageClass` and whose
+  ClickHouse claim template has no class is that case. Set
+  `clickhouse.persistence.useMongoStorageClass: false` there so the render has no class either. When
+  the installed template names a class, set `clickhouse.persistence.storageClass` to it.
+- **ClickHouse claim left Pending by 1.0.0.** This chart does not change a ClickHouse claim or claim
+  template that already exists, so an upgrade does not free a claim that 1.0.0 created with no class.
+  That covers a release still on 1.0.0, and a 1.0.0 upgrade that was rolled back or uninstalled, which
+  leaves `data-[RELEASE_NAME]-clickhouse-0` behind for the next StatefulSet to reuse. Either make a
+  StorageClass the cluster default (Kubernetes 1.28 or later assigns it to the waiting claim), or
+  recreate the claim, which holds no data while it is Pending:
+
+  ```bash
+  kubectl -n <NAMESPACE> delete statefulset <RELEASE_NAME>-clickhouse --cascade=orphan
+  kubectl -n <NAMESPACE> delete pvc data-<RELEASE_NAME>-clickhouse-0
+  ```
+
+  Then upgrade again with `clickhouse.persistence.storageClass` or `mongodb.persistence.storageClass`
+  set. Skip the first command when the StatefulSet no longer exists.
 - **Stored image values.** A values file with `clickhouse.image.repository` set to
   `duplocloud/langfuse-clickhouse` runs the pinned image. `clickhouse.image.registry` beside any other
   repository fails the render. Set `clickhouse.image.repository` to the full reference.
@@ -1017,7 +1046,9 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `clickhouse.image.digest` | `sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa` | Digest pin. When set, the pod pulls the digest and the tag is a label |
 | `clickhouse.nodeSelector` | renders `global.nodeSelector` | Inherits `global.nodeSelector`. Set a map here only to override it. On a shared multi-tenant cluster the pod must be pinned, or it can land on another tenant's network-isolated nodes. A release pinned through the top-level `nodeSelector` alone fails to render with `clickhouse.enabled=true` until `global.nodeSelector` (or this key) is set |
 | `clickhouse.resources` | 500m CPU, 1024Mi memory request | The old Bitnami `medium` preset. Langfuse shares this pod for trace storage |
-| `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size, mounted at `/var/lib/clickhouse`. The claim is `data-<release>-clickhouse-0`. A release name longer than 41 characters is shortened on the StatefulSet so the name stays within 52 characters, and the claim follows that name |
+| `clickhouse.persistence.storageClass` | `""` | StorageClass for a new ClickHouse claim. Empty uses `mongodb.persistence.storageClass` when this chart runs MongoDB (self-hosted or Bitnami), and otherwise the cluster's default StorageClass. An upgrade keeps the class on the installed claim. A different value here fails the render with the steps to recreate the StatefulSet |
+| `clickhouse.persistence.useMongoStorageClass` | `true` | Lets a new ClickHouse claim take `mongodb.persistence.storageClass` when `clickhouse.persistence.storageClass` is empty. Set `false` so an empty ClickHouse class leaves the claim to the cluster's default StorageClass. Needed under `helm template` / Argo CD when the installed ClickHouse claim template has no class |
+| `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size, mounted at `/var/lib/clickhouse`. The claim is `data-<release>-clickhouse-0`. Applies to a new claim only: an upgrade keeps the size of the installed claim template. A release name longer than 41 characters is shortened on the StatefulSet so the name stays within 52 characters, and the claim follows that name |
 | `clickhouse.migrateFromBitnami` | `true` | After an upgrade from chart 0.2.x, copy the Audit Logs and Langfuse history from the Bitnami ClickHouse volume into this server. See the "Bitnami volume" upgrade note |
 | `clickhouse.bitnamiClaim` | `""` | The Bitnami ClickHouse volume's claim. Empty: `data-<release>-clickhouse-shard0-0`, found by lookup. Set it for a claim with another name, or when rendering with `helm template` |
 | `clickhouse` server config | low-memory files in the chart | `templates/clickhouse/configmap.yaml` adds one file under `config.d` and one under `users.d`. The image's `docker_related_config.xml` stays, and `users.d` stays writable so the entrypoint can write the user file. The same ConfigMap creates the `audit` and `langfuse` databases on first boot |
