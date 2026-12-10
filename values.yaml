@@ -55,7 +55,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.1.13-4bfb6168e
+    tag: dev-1.1.13-f6f68447b
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -716,7 +716,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-03dc499
+    tag: dev-0.1.2-ff70b50
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 7200
