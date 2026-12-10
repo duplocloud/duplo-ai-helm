@@ -194,19 +194,36 @@ external Audit Logs ClickHouse is configured. Langfuse requires the bundled inst
     3 minutes for Langfuse's migrations to reach the version the old server had. With Langfuse off, the
     `langfuse` database stays on the old claim until an upgrade turns Langfuse on.
   - `default.bitnami_import` on this server records each table copied (`done`) or skipped (`skipped`),
-    and a `('*', '*')` row ends the work: later upgrades start the Job and it exits at once. Repeating a
-    failed or timed-out upgrade is safe. Tables already copied are skipped, and a table that was being
-    moved in is finished, not copied twice.
+    and a `('*', '*')` row ends the work. Repeating a failed or timed-out upgrade is safe. Tables
+    already copied are skipped, and a table that was being moved in is finished, not copied twice.
+  - The Job that succeeds is kept as `[RELEASE_NAME]-clickhouse-import`. While it stands, later
+    upgrades render no import and start no pod on the old claim. Turning Langfuse on later runs it
+    once more, for the `langfuse` database. To run it again yourself, delete that Job and upgrade.
+  - The Job runs after the chart's other post-upgrade hooks, so an import that stops does not keep the
+    upgrader bootstrap or the Bedrock subscription from running.
+  - **History already copied back by hand.** The import cannot tell, and adds the old rows a second
+    time: Audit Logs would show each old event twice. Set `clickhouse.migrateFromBitnami: false`
+    before upgrading such a release.
   - Helm waits for the Job within `--timeout` (default 5m; Flux: `spec.timeout`). Raise it for a large
     history. When the time runs out the upgrade fails with `timed out waiting for the condition` while
     the Job keeps copying; its log shows how far it got, and the next upgrade carries on from there.
   - Two checks fail the upgrade without a retry, before anything more is copied: this server's volume
     has less free space than 1.2 times the history (grow `data-[RELEASE_NAME]-clickhouse-0` with
     `kubectl patch pvc`, which needs a StorageClass that allows volume expansion), or Langfuse has not
-    built its tables (restart Langfuse web, then upgrade again). The Job's log says which:
+    built its tables (restart Langfuse web, then upgrade again). When this server itself does not
+    answer for 3 minutes, the Job fails and names the claim to check; a claim that stays Pending is
+    the case above ("ClickHouse claim left Pending by 1.0.0"). The Job's log says which:
     `kubectl logs -n [NAMESPACE] -l app.kubernetes.io/instance=[RELEASE_NAME],app.kubernetes.io/component=clickhouse-import`.
-  - The old claim is kept. Delete it by hand once Audit Logs and Langfuse show the old history; with a
-    `Delete` reclaim policy that deletes the volume too. The next upgrade then renders no import, unless
+  - The old claim is kept. Delete it by hand once Audit Logs and Langfuse show the old history, the
+    kept Job first: Kubernetes keeps a claim in `Terminating` while a finished pod that mounted it
+    still exists.
+
+    ```bash
+    kubectl -n [NAMESPACE] delete job [RELEASE_NAME]-clickhouse-import
+    kubectl -n [NAMESPACE] delete pvc data-[RELEASE_NAME]-clickhouse-shard0-0
+    ```
+
+    With a `Delete` reclaim policy that deletes the volume too. The next upgrade then renders no import, unless
     `clickhouse.bitnamiClaim` is set: unset it when you delete the claim, or the Job waits for a claim
     that is gone until the upgrade times out.
   - `clickhouse.migrateFromBitnami: false` turns the import off and leaves the history on the old

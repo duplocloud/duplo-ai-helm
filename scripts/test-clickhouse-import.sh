@@ -170,13 +170,14 @@ count() { q "$1" "SELECT count() FROM $2"; }
 # part_names <volume>: every data part folder on a Bitnami volume, read without a server.
 part_names() { docker run --rm -v "$1":/v:ro alpine sh -c 'cd /v/data/store && ls -d */*/*_*_*_* | sort'; }
 # A test-only clickhouse-client for run_import: it fails any query that contains $FAULT_QUERY and runs the real client
-# otherwise. Mount it with "${FAULT[@]}" -e FAULT_QUERY=<text>.
+# otherwise. Mount it with "${FAULT[@]}" -e FAULT_QUERY=<text>. Like the real client in non-interactive mode, its error
+# repeats the full query text.
 mkdir -p "$WORK/fault"
 cat > "$WORK/fault/clickhouse-client" <<'SH'
 #!/bin/bash
 for a in "$@"; do
   if [[ -n "${FAULT_QUERY:-}" && "$a" == *"$FAULT_QUERY"* ]]; then
-    echo "injected failure for: $FAULT_QUERY" >&2
+    echo "Code: 210. DB::NetException: injected failure for: $FAULT_QUERY. (NETWORK_ERROR) (query: $a)" >&2
     exit 210
   fi
 done
@@ -347,6 +348,27 @@ run_import import11-clean "$OLD11" "$ID-new11"
 check "the clean rerun exits 0" "$RC" 0
 check "the clean rerun lands every audit row once" "$(count "$ID-new11" audit.audit_events)" 5100
 check "the clean rerun imports the traces" "$(count "$ID-new11" langfuse.traces)" 3000
+
+echo "case: failed_copy_hides_the_password"
+# The copy query carries the new server's password; a failed copy must not print it in the Job log.
+OLD12=$(copy_volume "$GOLDEN" old12)
+start_new "$ID-new12"
+new_audit_rows "$ID-new12"
+new_langfuse_schema "$ID-new12"
+run_import import12 "$OLD12" "$ID-new12" "${FAULT[@]}" -e FAULT_QUERY="INSERT INTO FUNCTION remote"
+check "a failed copy is retried (exit 1-2, not 0 or 3)" "$([ "$RC" != 0 ] && [ "$RC" != 3 ] && echo retried)" retried
+check_log "the failed copy's error is still logged" "$LOG" "NETWORK_ERROR"
+check "the Job log does not carry the password" "$(grep -cF -- "$PW" "$LOG" || true)" 0
+check_log "the password is shown as hidden" "$LOG" "[password hidden]"
+
+echo "case: new_server_down_says_what_to_check"
+# The chart's server never answers (as with a Pending claim): the error names the claim to check, and nothing is copied.
+OLD13=$(copy_volume "$GOLDEN" old13)
+run_import import13 "$OLD13" "$ID-no-such-server" -e NEW_SERVER_WAIT_SECONDS=5 -e NEW_CLAIM=data-test-clickhouse-0
+check "an unreachable server is retried (exit 1-2, not 0 or 3)" "$([ "$RC" != 0 ] && [ "$RC" != 3 ] && echo retried)" retried
+check_log "the error says the chart's ClickHouse is not running" "$LOG" "did not answer in 5s"
+check_log "the error names the claim to check" "$LOG" "data-test-clickhouse-0 is Bound"
+check_log "the error points at the README" "$LOG" "ClickHouse claim left Pending by 1.0.0"
 
 echo "case: audit_target_created_when_missing"
 OLD3=$(copy_volume "$GOLDEN" old3)

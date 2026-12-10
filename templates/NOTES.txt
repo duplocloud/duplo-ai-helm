@@ -78,11 +78,11 @@
    (`&hdTolerations`); this warning means an override has diverged from the global list.
 {{- end }}
 {{- if include "duplo-ai-helpdesk.clickhouse.importFromBitnami" . }}
-{{- $job := printf "%s-clickhouse-import" (include "duplo-ai-helpdesk.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- $job := include "duplo-ai-helpdesk.clickhouse.importName" . }}
 
 ClickHouse history: a post-upgrade Job copies the Audit Logs and Langfuse history from the Bitnami
-volume {{ include "duplo-ai-helpdesk.clickhouse.bitnamiClaim" . }} into the chart's ClickHouse, and Helm deletes it once it
-succeeds. If the upgrade fails on that Job, its log says why:
+volume {{ include "duplo-ai-helpdesk.clickhouse.bitnamiClaim" . }} into the chart's ClickHouse. The finished Job is
+kept, and later upgrades skip the import while it stands. Its log says what was copied, or why it stopped:
    kubectl logs -n {{ .Release.Namespace }} job/{{ $job }}
 {{- end }}
 {{- if .Values.bedrockSubscription.enabled }}

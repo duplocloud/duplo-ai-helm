@@ -1,15 +1,19 @@
 {{- if include "duplo-ai-helpdesk.clickhouse.importFromBitnami" . }}
 {{- $refused := 3 }}
 {{- $claim := include "duplo-ai-helpdesk.clickhouse.bitnamiClaim" . }}
-{{- $name := printf "%s-clickhouse-import" (include "duplo-ai-helpdesk.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- $name := include "duplo-ai-helpdesk.clickhouse.importName" . }}
 {{- /*
 Copies the Audit Logs and Langfuse history that chart 0.2.x kept on the Bitnami ClickHouse volume into the chart's own
 ClickHouse (DUPLOAI-6148). Chart 1.0.0 replaced that server and left the volume unmounted. The Job mounts only the old
 claim, starts a temporary server on it that listens on localhost, and pushes each table into the chart's server over
 its Service, keeping the rows already there (files/clickhouse-import/import.sh). Post-upgrade, so Langfuse has rolled
-and built its tables first. It reruns on every upgrade while the claim exists, and returns at once when a marker on the
-chart's server says the import is done. A refusal (exit 3: too little room, Langfuse tables missing) fails the upgrade
-without retries; the old claim is never changed beyond what its own server would write.
+and built its tables first, and after the chart's other post-upgrade hooks (weight 10), so a refusal here does not keep
+them from running. A refusal (exit 3: too little room, Langfuse tables missing) fails the upgrade without retries; the
+old claim is never changed beyond what its own server would write.
+Helm keeps the Job once it succeeds (no hook-succeeded delete policy): the importFromBitnami helper looks it up, and
+later upgrades render no import while that Job stands with the same inputs annotation. So an upgrade long after the
+import does not depend on a pod that can still mount the old claim. Until then a rerun is safe: a marker on the
+chart's server makes a finished import return at once.
 */}}
 apiVersion: batch/v1
 kind: Job
@@ -21,8 +25,9 @@ metadata:
     app.kubernetes.io/component: clickhouse-import
   annotations:
     helm.sh/hook: post-install,post-upgrade
-    helm.sh/hook-weight: "5"
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    helm.sh/hook-weight: "15"
+    helm.sh/hook-delete-policy: before-hook-creation
+    duplocloud.net/clickhouse-import-inputs: {{ include "duplo-ai-helpdesk.clickhouse.importInputs" . | quote }}
 spec:
   backoffLimit: 2
   activeDeadlineSeconds: 3600

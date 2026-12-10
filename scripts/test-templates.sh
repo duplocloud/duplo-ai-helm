@@ -1888,6 +1888,12 @@ else
 fi
 render ch-import-job "$CH_IMPORT_JOB" "${CH_IMPORT_CLAIM[@]}"
 assert_has "the import runs after install and upgrade" ch-import-job 'helm.sh/hook: post-install,post-upgrade'
+assert_has "the import runs after the chart's other post-upgrade hooks (weight 10)" ch-import-job \
+  'helm.sh/hook-weight: "15"'
+assert_has "Helm keeps a succeeded import Job, which later upgrades look up to skip the import" ch-import-job \
+  $'helm.sh/hook-delete-policy: before-hook-creation\n'
+assert_has "the import Job records the claim and Langfuse state it ran with" ch-import-job \
+  'duplocloud.net/clickhouse-import-inputs: "data-test-clickhouse-shard0-0 langfuse=false"'
 assert_has "a refusal (exit 3) fails the import Job without a retry" ch-import-job 'values: [3]'
 assert_has "the import Job mounts the named Bitnami claim" ch-import-job 'claimName: data-test-clickhouse-shard0-0'
 assert_has "the import Job leaves an already-grouped volume alone" ch-import-job 'fsGroupChangePolicy: OnRootMismatch'

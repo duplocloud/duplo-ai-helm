@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Copies Audit Logs and Langfuse history from the Bitnami ClickHouse volume that chart 0.2.x used
 # (data-<release>-clickhouse-shard0-0) into the chart's own ClickHouse. Runs in the import Job
-# (templates/clickhouse/import-bitnami-job.yaml) after every upgrade while that volume exists, and is safe to rerun.
+# (templates/clickhouse/import-bitnami-job.yaml) after an upgrade while that volume exists, until a run of it has
+# succeeded, and is safe to rerun.
 #
 # It starts a temporary server on the old volume, listening on localhost only (temp-server.xml), and pushes each
 # MergeTree-family table of the `audit` and `langfuse` databases into a staging table on the new server, then moves the
@@ -33,6 +34,7 @@ LANGFUSE_ENABLED=${LANGFUSE_ENABLED:-false}
 LANGFUSE_SCHEMA_WAIT_SECONDS=${LANGFUSE_SCHEMA_WAIT_SECONDS:-180}
 LANGFUSE_SCHEMA_SETTLE_SECONDS=${LANGFUSE_SCHEMA_SETTLE_SECONDS:-15}
 OLD_SERVER_WAIT_SECONDS=${OLD_SERVER_WAIT_SECONDS:-120}
+NEW_SERVER_WAIT_SECONDS=${NEW_SERVER_WAIT_SECONDS:-180}
 
 CONF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WORK=/tmp/clickhouse-import
@@ -60,6 +62,22 @@ new() {
     </dev/null
 }
 old() { clickhouse-client --host 127.0.0.1 --port "$TEMP_PORT" --user default --password '' "$@" </dev/null; }
+# push_old <query> - runs a query on the temporary server whose text carries the new server's password (the copy into
+# remote()). On an error clickhouse-client repeats the whole query, so its error output is printed with the password,
+# raw and as a SQL literal, masked. A failed query still stops the run.
+push_old() {
+  local rc=0 err quoted
+  old -q "$1" 2>"$WORK/push.err" || rc=$?
+  err=$(cat "$WORK/push.err")
+  rm -f "$WORK/push.err"
+  if [ -n "$err" ]; then
+    quoted=$(lit "$CLICKHOUSE_PASSWORD")
+    quoted=${quoted:1:${#quoted}-2}
+    err=${err//"$quoted"/[password hidden]}
+    printf '%s\n' "${err//"$CLICKHOUSE_PASSWORD"/[password hidden]}" >&2
+  fi
+  return "$rc"
+}
 # rows <array> <command...> - runs a query command and puts its output lines in the array. Call it as a statement of its
 # own, so a failed query stops the run.
 rows() {
@@ -84,11 +102,19 @@ trap stop_temp EXIT
   refuse "$OLD_CLAIM has no ClickHouse data folder at $OLD_DATA. Nothing was copied."
 log "old data $OLD_DATA on $OLD_CLAIM: owner $(stat -c '%u:%g mode %a' "$OLD_DATA")"
 
-for _ in $(seq 1 36); do
-  if new -q 'SELECT 1' >/dev/null 2>&1; then break; fi
+# The chart's own server must answer. It may still be starting after the upgrade; one whose claim is Pending never does.
+waited=0
+until new_err=$(new -q 'SELECT 1' 2>&1 >/dev/null); do
+  if [ "$waited" -ge "$NEW_SERVER_WAIT_SECONDS" ]; then
+    echo "clickhouse-import: $NEW_HOST did not answer in ${NEW_SERVER_WAIT_SECONDS}s: ${new_err##*$'\n'}" >&2
+    echo "clickhouse-import: the import needs the chart's ClickHouse running. Check its pod and that $NEW_CLAIM is" \
+      "Bound (kubectl get pod,pvc). For a claim that stays Pending, see \"ClickHouse claim left Pending by 1.0.0\" in" \
+      "the chart README, then upgrade again. Nothing was copied, and $OLD_CLAIM is unchanged." >&2
+    exit 1
+  fi
   sleep 5
+  waited=$((waited + 5))
 done
-new -q 'SELECT 1' >/dev/null
 
 new -q "CREATE TABLE IF NOT EXISTS $MARKER (database String, table String, rows UInt64, state LowCardinality(String),
   finished DateTime DEFAULT now()) ENGINE = MergeTree ORDER BY (database, table)"
@@ -239,7 +265,7 @@ copy_table() { # copy_table <db> <table>
   # The staging table takes the live table's TTL. A TTL merge right after the insert would drop old rows past it before
   # they are counted and moved.
   new -q "SYSTEM STOP TTL MERGES $(ident "$db").$(ident "$stage")"
-  old -q "INSERT INTO FUNCTION remote($(lit "$NEW_HOST:$NEW_PORT"), $(lit "$db"), $(lit "$stage"),
+  push_old "INSERT INTO FUNCTION remote($(lit "$NEW_HOST:$NEW_PORT"), $(lit "$db"), $(lit "$stage"),
       $(lit "$CLICKHOUSE_USER"), $(lit "$CLICKHOUSE_PASSWORD")) ($cols)
     SELECT $cols FROM $(ident "$db").$(ident "$t")"
   staged=$(new -q "SELECT count() FROM $(ident "$db").$(ident "$stage")")

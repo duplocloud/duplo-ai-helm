@@ -492,14 +492,34 @@ clickhouse.bitnamiClaim names the claim instead, when it has another name or the
 "true" when this release should copy the Bitnami ClickHouse history into the chart's ClickHouse: the bundled server
 keeps its data on a claim of its own, clickhouse.migrateFromBitnami is on, and the old claim is named in
 clickhouse.bitnamiClaim or found by lookup. Renders the import ConfigMap and Job (templates/clickhouse/import-bitnami-*).
+Empty again once the import Job of an earlier upgrade has succeeded with the same inputs: Helm keeps that Job, and
+lookup finds it, so later upgrades start no pod on the old claim. Deleting the Job makes the next upgrade run it again.
 */}}
 {{- define "duplo-ai-helpdesk.clickhouse.importFromBitnami" -}}
 {{- $ch := .Values.clickhouse -}}
 {{- if and $ch.enabled $ch.migrateFromBitnami $ch.persistence.enabled (not $ch.persistence.existingClaim) -}}
 {{- if or $ch.bitnamiClaim (lookup "v1" "PersistentVolumeClaim" .Release.Namespace (include "duplo-ai-helpdesk.clickhouse.bitnamiClaim" .)) -}}
+{{- $job := lookup "batch/v1" "Job" .Release.Namespace (include "duplo-ai-helpdesk.clickhouse.importName" .) -}}
+{{- $succeeded := ge (int (dig "status" "succeeded" 0 $job)) 1 -}}
+{{- $sameInputs := eq (dig "metadata" "annotations" "duplocloud.net/clickhouse-import-inputs" "" $job) (include "duplo-ai-helpdesk.clickhouse.importInputs" .) -}}
+{{- if not (and $succeeded $sameInputs) -}}
 true
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Name of the import Job and its ConfigMap. */}}
+{{- define "duplo-ai-helpdesk.clickhouse.importName" -}}
+{{- printf "%s-clickhouse-import" (include "duplo-ai-helpdesk.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+What a finished import depended on: the old claim, and whether Langfuse was on (with Langfuse off the langfuse database
+is not copied). The import Job carries it as an annotation; a change here runs the import again.
+*/}}
+{{- define "duplo-ai-helpdesk.clickhouse.importInputs" -}}
+{{- printf "%s langfuse=%v" (include "duplo-ai-helpdesk.clickhouse.bitnamiClaim" .) (index .Values "langfuse-stack" "enabled") -}}
 {{- end -}}
 
 {{/*
