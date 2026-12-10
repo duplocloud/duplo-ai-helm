@@ -326,8 +326,8 @@ assert_lacks "installer.enabled=false gives the backend no Extensions__Installer
 
 render installer-statefulset "$INSTALLER_DIR/statefulset.yaml"
 case "$(unique_images installer-statefulset)" in
-  quay.io/duplocloud/duplo-ai-installer:*) pass "runs the duplo-ai-installer image" ;;
-  *) fail "runs the duplo-ai-installer image" "images found: $(unique_images installer-statefulset)" ;;
+  quay.io/duplocloud/helpdesk-installer:*) pass "runs the helpdesk-installer image" ;;
+  *) fail "runs the helpdesk-installer image" "images found: $(unique_images installer-statefulset)" ;;
 esac
 assert_has "a StatefulSet, which creates its pod again only once the old one is gone" installer-statefulset "kind: StatefulSet"
 assert_has "one replica, Parallel so a rollback is not held behind a pod that never became Ready" installer-statefulset "spec:
@@ -2921,10 +2921,10 @@ else
 fi
 
 ub_has "bootstrap: the Job runs the upgrader image at bootstrapVersion" ub-default \
-  "image: \"quay.io/duplocloud/duplo-ai-upgrader:$ub_ver\""
+  "image: \"quay.io/duplocloud/duplo-helpdesk-upgrader:$ub_ver\""
 ub_has "bootstrap: the Job runs the binary's -bootstrap entrypoint" ub-default '- -bootstrap'
 for pair in RELEASE_NAME=helpdesk UPGRADER_RELEASE_NAME=helpdesk-upgrader "BOOTSTRAP_VERSION=$ub_ver" \
-  CHART_RELEASE_OCI_URL=oci://quay.io/duplocloud/duplo-ai-upgrader-chart BOOTSTRAP_VALUES_FILE=/etc/upgrader-bootstrap/values.yaml HOME=/tmp; do
+  CHART_RELEASE_OCI_URL=oci://quay.io/duplocloud/helpdesk-upgrader BOOTSTRAP_VALUES_FILE=/etc/upgrader-bootstrap/values.yaml HOME=/tmp; do
   ub_env_is "bootstrap: the Job sets $pair" ub-default "$pair"
 done
 for pair in NAMESPACE:metadata.namespace POD_NAME:metadata.name; do
@@ -2954,7 +2954,7 @@ ub_has "bootstrap: the image pullPolicy comes from values" ub-image 'imagePullPo
 ub_render ub-override --set upgrader.bootstrap.chartRef=oci://registry.example.test/upgrader \
   --set upgrader.bootstrap.bootstrapVersion=0.7.1 --set upgrader.bootstrap.releaseName=hd-upgrader
 ub_has "bootstrap: a bootstrapVersion override picks the image tag" ub-override \
-  'image: "quay.io/duplocloud/duplo-ai-upgrader:0.7.1"'
+  'image: "quay.io/duplocloud/duplo-helpdesk-upgrader:0.7.1"'
 for pair in UPGRADER_RELEASE_NAME=hd-upgrader BOOTSTRAP_VERSION=0.7.1 CHART_RELEASE_OCI_URL=oci://registry.example.test/upgrader; do
   ub_env_is "bootstrap: an override sets $pair" ub-override "$pair"
 done
@@ -3024,7 +3024,7 @@ done
 ub_render ub-null-image --set upgrader.bootstrap.image=null
 ub_has "bootstrap: a null image still renders the hook Job" ub-null-image 'kind: Job'
 ub_has "bootstrap: a null image falls back to the quay repository" ub-null-image \
-  "image: \"quay.io/duplocloud/duplo-ai-upgrader:$ub_ver\""
+  "image: \"quay.io/duplocloud/duplo-helpdesk-upgrader:$ub_ver\""
 ub_render extra-rules \
   --set-json 'upgrader.bootstrap.values.rbac.extraRules=[{"apiGroups":["example.test"],"resources":["widgets"],"verbs":["get"]}]' \
   --set upgrader.bootstrap.values.rbac.namespaceScopeExtensions.gkeHealthCheckPolicy=true

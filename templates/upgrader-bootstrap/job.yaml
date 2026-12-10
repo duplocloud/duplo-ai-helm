@@ -4,7 +4,7 @@
 {{- $ver := required "upgrader.bootstrap.bootstrapVersion is required" $b.bootstrapVersion | toString }}
 {{- /* get and default, not a field read, since a null image is a nil map. */}}
 {{- $img := get $b "image" | default dict }}
-{{- $repo := get $img "repository" | default "quay.io/duplocloud/duplo-ai-upgrader" }}
+{{- $repo := get $img "repository" | default "quay.io/duplocloud/duplo-helpdesk-upgrader" }}
 {{- $image := dict "repository" $repo "digest" (get $img "digest") "tag" $ver }}
 apiVersion: batch/v1
 kind: Job
