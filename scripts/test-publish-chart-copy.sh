@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The chart copy to duplo-ai must be digest-verified and pulled back from the new path, and any failure must stop the publish.
+# Digest-check the duplo-ai chart copy and pull it back. A failure stops the publish.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -47,7 +47,8 @@ env_run() {
 }
 
 env_run "$W/err_ok"
-check "copies helpdesk:<v> to duplo-ai:<v>" "$(grep -c '^crane copy quay.io/duplocloud/helpdesk:1.1.0 quay.io/duplocloud/duplo-ai:1.1.0$' "$W/calls")" "1"
+check "copies helpdesk:<v> to duplo-ai:<v>" \
+  "$(grep -c '^crane copy quay.io/duplocloud/helpdesk:1.1.0 quay.io/duplocloud/duplo-ai:1.1.0$' "$W/calls")" "1"
 check "pulls from the new path" "$(grep -c '^helm pull oci://quay.io/duplocloud/duplo-ai --version 1.1.0' "$W/calls")" "1"
 
 env_run "$W/err_mismatch" STUB_DST_DIGEST=sha256:bbb
