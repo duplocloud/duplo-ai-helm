@@ -136,7 +136,7 @@ For detailed release process documentation, see [RELEASE_PROCESS.md](docs/RELEAS
 ### Upgrade notes
 
 **Bundled ClickHouse and Audit Logs are enabled by default.** ClickHouse requests 500m CPU
-and 1Gi memory and uses a 20Gi PVC. Make sure a usable StorageClass is available. To skip the
+and 1Gi memory and uses a 20Gi PVC. To skip the
 bundled instance, set `clickhouse.enabled: false`. This also disables Audit Logs unless an
 external Audit Logs ClickHouse is configured. Langfuse requires the bundled instance.
 
@@ -147,15 +147,105 @@ external Audit Logs ClickHouse is configured. Langfuse requires the bundled inst
 - **Upgrades.** A stored `clickhouse.enabled: false` takes precedence over the new default.
   Helm's `--reuse-values` can also carry forward the old default. To enable ClickHouse on an
   existing release, set `clickhouse.enabled: true` in the effective upgrade values and check placement.
+- **Storage class.** A new ClickHouse claim uses `clickhouse.persistence.storageClass`, else
+  `mongodb.persistence.storageClass` when this chart runs MongoDB (self-hosted or Bitnami), else the
+  cluster's default StorageClass. With an external MongoDB, set `clickhouse.persistence.storageClass`
+  on a cluster that has no default StorageClass. A 0.2.x release that
+  names a class only for MongoDB gets the same class for ClickHouse, so it upgrades on a cluster
+  with no default StorageClass. An upgrade keeps the claim template already on the ClickHouse
+  StatefulSet, including its class and size, because that template is immutable. Setting
+  `clickhouse.persistence.storageClass` to a class other than the installed one fails the render
+  with the steps to recreate the StatefulSet.
+- **Storage class under Argo CD.** `helm template` and Argo CD do not see the cluster, so they render
+  the class from the values instead of keeping the installed claim template, and the sync is rejected
+  when the two differ. A 1.0.0 release that sets `mongodb.persistence.storageClass` and whose
+  ClickHouse claim template has no class is that case. Set
+  `clickhouse.persistence.useMongoStorageClass: false` there so the render has no class either. When
+  the installed template names a class, set `clickhouse.persistence.storageClass` to it.
+- **ClickHouse claim left Pending by 1.0.0.** This chart does not change a ClickHouse claim or claim
+  template that already exists, so an upgrade does not free a claim that 1.0.0 created with no class.
+  That covers a release still on 1.0.0, and a 1.0.0 upgrade that was rolled back or uninstalled, which
+  leaves `data-[RELEASE_NAME]-clickhouse-0` behind for the next StatefulSet to reuse. Either make a
+  StorageClass the cluster default (Kubernetes 1.28 or later assigns it to the waiting claim), or
+  recreate the claim, which holds no data while it is Pending:
+
+  ```bash
+  kubectl -n <NAMESPACE> delete statefulset <RELEASE_NAME>-clickhouse --cascade=orphan
+  kubectl -n <NAMESPACE> delete pvc data-<RELEASE_NAME>-clickhouse-0
+  ```
+
+  Then upgrade again with `clickhouse.persistence.storageClass` or `mongodb.persistence.storageClass`
+  set. Skip the first command when the StatefulSet no longer exists.
 - **Stored image values.** A values file with `clickhouse.image.repository` set to
   `duplocloud/langfuse-clickhouse` runs the pinned image. `clickhouse.image.registry` beside any other
   repository fails the render. Set `clickhouse.image.repository` to the full reference.
-- **Bitnami volume.** An upgrade from the Bitnami subchart leaves `data-[RELEASE_NAME]-clickhouse-shard0-0`
-  in the namespace and mounts a new empty `data-[RELEASE_NAME]-clickhouse-0`. The old claim holds the
-  Bitnami tree from `/bitnami/clickhouse`. This server reads `/var/lib/clickhouse` and does not mount
-  that claim, so Audit Logs history and Langfuse traces on it are not served.
-  `clickhouse.persistence.existingClaim` does not take that claim. Its root is the Bitnami tree, so the
-  entrypoint sees a data directory and skips creating the databases.
+- **Bitnami volume.** Chart 0.2.x ran ClickHouse from the Bitnami subchart on
+  `data-[RELEASE_NAME]-clickhouse-shard0-0`. This server keeps its data on a new claim,
+  `data-[RELEASE_NAME]-clickhouse-0`, and does not mount the old one, so chart 1.0.0 lost sight of the
+  Audit Logs history and Langfuse traces. From 1.0.1, while the old claim exists, a post-install and
+  post-upgrade Job copies them:
+  - It starts a temporary ClickHouse on the old claim, listening on localhost only and with merges off,
+    so the old claim stays as Bitnami left it for a rollback. It copies every MergeTree table of the
+    `audit` and `langfuse` databases into this server. Rows this server already holds are kept, and the
+    old rows are added, in the columns both tables share. Views and Langfuse's `schema_migrations` are
+    not copied, and a Langfuse table the current schema no longer has is skipped.
+  - Langfuse builds its ClickHouse tables when its pods start. Chart 1.0.1 adds the pod annotation
+    `duplocloud.net/clickhouse-server` to Langfuse, so the upgrade restarts it once. The Job waits up to
+    3 minutes for Langfuse's migrations to reach the version the old server had. With Langfuse off, the
+    `langfuse` database stays on the old claim until an upgrade turns Langfuse on.
+  - `default.bitnami_import` on this server records each table copied (`done`) or skipped (`skipped`),
+    and a `('*', '*')` row ends the work. Repeating a failed or timed-out upgrade is safe. Tables
+    already copied are skipped, and a table that was being moved in is finished, not copied twice.
+  - The Job that succeeds is kept as `[RELEASE_NAME]-clickhouse-import`. While it stands, later
+    upgrades render no import and start no pod on the old claim. Turning Langfuse on later runs it
+    once more, for the `langfuse` database. To run it again yourself, delete that Job and upgrade.
+  - The Job runs after the chart's other post-upgrade hooks, so an import that stops does not keep the
+    upgrader bootstrap or the Bedrock subscription from running.
+  - **History already copied back by hand.** The import cannot tell, and adds the old rows a second
+    time: Audit Logs would show each old event twice. Set `clickhouse.migrateFromBitnami: false`
+    before upgrading such a release.
+  - Helm waits for the Job within `--timeout` (default 5m; Flux: `spec.timeout`). Raise it for a large
+    history. When the time runs out the upgrade fails with `timed out waiting for the condition` while
+    the Job keeps copying; its log shows how far it got, and the next upgrade carries on from there.
+  - Three checks fail the upgrade without a retry, before anything more is copied: the old claim
+    holds no ClickHouse data (set `clickhouse.migrateFromBitnami: false` if it is empty on purpose),
+    this server's volume has less free space than 1.2 times the history (grow
+    `data-[RELEASE_NAME]-clickhouse-0` with `kubectl patch pvc`, which needs a StorageClass that allows
+    volume expansion), or Langfuse has not built its tables (restart Langfuse web, then upgrade again). When this server itself does not
+    answer for 3 minutes, the Job fails and names the claim to check; a claim that stays Pending is
+    the case above ("ClickHouse claim left Pending by 1.0.0"). The Job's log says which:
+    `kubectl logs -n [NAMESPACE] -l app.kubernetes.io/instance=[RELEASE_NAME],app.kubernetes.io/component=clickhouse-import`.
+  - The old claim is kept. Delete it by hand once Audit Logs and Langfuse show the old history, the
+    kept Job first: Kubernetes keeps a claim in `Terminating` while a finished pod that mounted it
+    still exists.
+
+    ```bash
+    kubectl -n [NAMESPACE] delete job [RELEASE_NAME]-clickhouse-import
+    kubectl -n [NAMESPACE] delete pvc data-[RELEASE_NAME]-clickhouse-shard0-0
+    ```
+
+    With a `Delete` reclaim policy that deletes the volume too. The next upgrade then renders no import, unless
+    `clickhouse.bitnamiClaim` is set: unset it when you delete the claim, or the Job waits for a claim
+    that is gone until the upgrade times out.
+  - `clickhouse.migrateFromBitnami: false` turns the import off and leaves the history on the old
+    claim. To copy it later, render the Job from the release's chart version and values, and apply it:
+
+    ```bash
+    helm get values [RELEASE_NAME] -n [NAMESPACE] -o yaml > values.yaml
+    helm template [RELEASE_NAME] oci://quay.io/duplocloud/helpdesk --version [VERSION] -n [NAMESPACE] \
+      -f values.yaml --set clickhouse.migrateFromBitnami=true \
+      --set clickhouse.bitnamiClaim=data-[RELEASE_NAME]-clickhouse-shard0-0 \
+      --show-only templates/clickhouse/import-bitnami-configmap.yaml \
+      --show-only templates/clickhouse/import-bitnami-job.yaml | kubectl apply -n [NAMESPACE] -f -
+    SELECTOR=app.kubernetes.io/instance=[RELEASE_NAME],app.kubernetes.io/component=clickhouse-import
+    kubectl logs -n [NAMESPACE] -f -l "$SELECTOR"
+    kubectl delete job,configmap -n [NAMESPACE] -l "$SELECTOR"   # once the log says done
+    ```
+  - Helm's `lookup` finds the old claim. When the claim has another name, or the chart is rendered without
+    the cluster (`helm template`), set `clickhouse.bitnamiClaim` to it, and unset it again once the claim is deleted.
+  - `clickhouse.persistence.existingClaim` does not take the old claim. Its root is the Bitnami tree, so
+    the entrypoint sees a data directory and skips creating the databases. A release on `existingClaim`
+    gets no import.
 - **External ClickHouse.** With bundled ClickHouse enabled, the backend uses it even when an
   external connection is configured. Set `clickhouse.enabled: false` to keep using an external
   Audit Logs store. Use `externalClickhouse.existingSecret` with a shared application Secret,
@@ -974,7 +1064,11 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `clickhouse.image.digest` | `sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa` | Digest pin. When set, the pod pulls the digest and the tag is a label |
 | `clickhouse.nodeSelector` | renders `global.nodeSelector` | Inherits `global.nodeSelector`. Set a map here only to override it. On a shared multi-tenant cluster the pod must be pinned, or it can land on another tenant's network-isolated nodes. A release pinned through the top-level `nodeSelector` alone fails to render with `clickhouse.enabled=true` until `global.nodeSelector` (or this key) is set |
 | `clickhouse.resources` | 500m CPU, 1024Mi memory request | The old Bitnami `medium` preset. Langfuse shares this pod for trace storage |
-| `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size, mounted at `/var/lib/clickhouse`. The claim is `data-<release>-clickhouse-0`. A release name longer than 41 characters is shortened on the StatefulSet so the name stays within 52 characters, and the claim follows that name |
+| `clickhouse.persistence.storageClass` | `""` | StorageClass for a new ClickHouse claim. Empty uses `mongodb.persistence.storageClass` when this chart runs MongoDB (self-hosted or Bitnami), and otherwise the cluster's default StorageClass. An upgrade keeps the class on the installed claim. A different value here fails the render with the steps to recreate the StatefulSet |
+| `clickhouse.persistence.useMongoStorageClass` | `true` | Lets a new ClickHouse claim take `mongodb.persistence.storageClass` when `clickhouse.persistence.storageClass` is empty. Set `false` so an empty ClickHouse class leaves the claim to the cluster's default StorageClass. Needed under `helm template` / Argo CD when the installed ClickHouse claim template has no class |
+| `clickhouse.persistence.size` | `20Gi` | ClickHouse PVC size, mounted at `/var/lib/clickhouse`. The claim is `data-<release>-clickhouse-0`. Applies to a new claim only: an upgrade keeps the size of the installed claim template. A release name longer than 41 characters is shortened on the StatefulSet so the name stays within 52 characters, and the claim follows that name |
+| `clickhouse.migrateFromBitnami` | `true` | After an upgrade from chart 0.2.x, copy the Audit Logs and Langfuse history from the Bitnami ClickHouse volume into this server. See the "Bitnami volume" upgrade note |
+| `clickhouse.bitnamiClaim` | `""` | The Bitnami ClickHouse volume's claim. Empty: `data-<release>-clickhouse-shard0-0`, found by lookup. Set it for a claim with another name, or when rendering with `helm template` |
 | `clickhouse` server config | low-memory files in the chart | `templates/clickhouse/configmap.yaml` adds one file under `config.d` and one under `users.d`. The image's `docker_related_config.xml` stays, and `users.d` stays writable so the entrypoint can write the user file. The same ConfigMap creates the `audit` and `langfuse` databases on first boot |
 | `externalClickhouse.connectionUrl` | `""` | ADO.NET-style connection string for an external ClickHouse. Only read when `clickhouse.enabled=false` and `secrets.existingSecret` is unset |
 | `externalClickhouse.existingSecret` | `""` | Secret holding the connection string instead, read the same way the bundled ClickHouse is, and this works regardless of `secrets.existingSecret` |
@@ -998,6 +1092,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `backend.podDisruptionBudget.enabled` / `duploAgent.podDisruptionBudget.enabled` | `false` / `true` | PDBs (`maxUnavailable: 1`): a node drain evicts one pod at a time. The agent's is on by default (a no-op at one replica); the backend's is opt-in |
 | `duploAgent.rbac.create` | `false` | Role + RoleBinding (`patch` on `pods/status` in the namespace — RBAC cannot be narrowed to the pod's own annotations, but the status subresource keeps annotations and discards spec changes, so the Role cannot swap another pod's image) so the agent can annotate its own pod with how busy it is (`controller.kubernetes.io/pod-deletion-cost`; `karpenter.sh/do-not-disrupt` while a turn runs): a scale-down removes idle pods first and Karpenter leaves pods mid-turn alone. Without it the agent logs one warning and still drains on SIGTERM. Off by default because Kubernetes lets an installer grant only what it holds itself: if the identity running `helm upgrade` lacks `patch` on `pods/status`, turning this on fails the upgrade and rolls it back. Turn it on where the installer holds that permission. It needs the agent's own service account: the render fails if the binding would go to `default`. The SA token is projected into the agent container only (never the dind sidecar) and the agent hides it from tenant commands; note that the agent's documented break-glass `CCA_DISABLE_BWRAP=true` removes that hiding, so pair it with `rbac.create=false`. A busy pod is held for up to `terminationGracePeriodSeconds` on every removal and keeps `do-not-disrupt` on its node for as long as its work runs: set the Karpenter NodePool `terminationGracePeriod`, and expect EKS managed node group updates (15-minute drain limit) to need a longer window or `force` while agents are mid-turn |
 | `backend.topologySpreadConstraints` / `duploAgent.topologySpreadConstraints` | `[]` | Optional pod spread (raw k8s syntax); recommended with gracefulDrain + `replicaCount >= 2` |
+| `backend.activeStandby.enabled` | `false` | Run this install's backend as one half of an active/standby pair across two clusters. More than one backend pod in an install is lease-gated without this flag. See [Backend active/standby across two clusters](#backend-activestandby-across-two-clusters) |
 | `config.cloudProvider` | `""` | Cloud provider for LLM model seeding — set `GCP` for Vertex AI model IDs |
 | `config.googleCloudProject` | `""` | GCP project ID for Vertex AI calls. Required when `config.cloudProvider=GCP` |
 | `gateway.enabled` | `false` | Enable Gateway API resources (Gateway + HTTPRoute) — GCP GKE only |
@@ -1492,6 +1587,96 @@ effectively write-once — the bootstrap init container creates the root user on
 when `/data/db` is empty. Rotate by running `db.changeUserPassword()` on the
 server first, then `helm upgrade` with the new value.
 
+
+## Backend active/standby across two clusters
+
+The backend can run as an active/standby pair: one install of this chart in each of two clusters, both using the
+same MongoDB and the same file store. Exactly one backend serves at a time. The other starts nothing but a small
+listener that answers health checks, and takes over when the active one stops. This is disaster recovery across
+clusters, not scaling.
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `backend.activeStandby.enabled` | `false` | Run this install's backend as one half of an active/standby pair. Needs a backend image that supports it |
+
+Set it in **both** installs, with these also in place:
+
+- **A MongoDB both clusters reach.** `mongodb.enabled=false`, `mongodb.selfHosted.enabled=false`, and the shared
+  database in `secrets.mongoDbConnectionString` (or the `MongoDB__ConnectionString` key of `secrets.existingSecret`).
+  An in-cluster MongoDB belongs to one cluster and cannot be shared; the render fails if one is enabled.
+- **The same file store, version, secrets and public address** in both installs. The file store has to be one
+  that both clusters mount; a store that exists in one region only does not qualify.
+
+### When the backend runs lease-gated
+
+The chart sets `HighAvailability__Enabled=true` on the backend, so that only the pod holding the lease serves, in
+two cases:
+
+- `backend.activeStandby.enabled=true`, or
+- this install can run more than one backend pod: `backend.replicaCount` above 1, or `backend.hpa.enabled=true`.
+
+The second case needs no flag. Several backend pods on one database and one file store must not all serve, so the
+chart gates them by itself. Extra replicas are standbys that take over when the active pod fails; they do not add
+capacity, and an HPA only adds standbys.
+
+### What changes
+
+| | One pod, flag off | Flag on, one pod per install | More than one pod in the install |
+|---|---|---|---|
+| Backend env | unchanged | `HighAvailability__Enabled=true` | `HighAvailability__Enabled=true` |
+| ALB health check and GKE `HealthCheckPolicy` path | `/healthz` | `/readyz` | `/readyz` |
+| Pod readiness probe | `/healthz` | `/healthz` | `/readyz` |
+| Pod liveness and startup probes | `/healthz` | `/healthz` | `/healthz` |
+| Rollout `maxUnavailable` | `0` | `0` | `100%` |
+
+Only the active backend answers 200 on `/readyz`; a standby answers 503 there and 200 on `/healthz`.
+
+- **One pod per install.** Readiness stays on `/healthz`, so the standby in the second cluster is Ready and
+  `helm upgrade --wait` and rollouts complete there. Which cluster users reach is decided by the load balancer in
+  front of both clusters. The chart does not create it. Point its health check at
+  **`https://<cluster address>/v1/aistudio/readyz`**. Through the ingress, plain `/readyz` reaches the frontend, not
+  the backend, and would report both clusters healthy.
+- **More than one pod in the install.** The Service has to send in-cluster calls to the active pod only, so
+  readiness moves to `/readyz`. The standbys are then never Ready: the Deployment shows `1/2` for as long as it runs,
+  and tools that wait for every replica (Argo CD health, `kubectl rollout status`) may report it as still progressing.
+  A rollout replaces all backend pods at once, because new pods cannot become Ready while the old active one holds
+  the lease.
+
+Either way an upgrade makes the service unavailable for one backend start.
+
+### Operating notes
+
+- **Upgrade the standby cluster first, then the active one.** When the active backend stops for its upgrade, any
+  standby may take the lease, including the one in the other cluster. If that one is still on the old version, the
+  old version becomes active.
+- **No preferred cluster.** Whichever backend takes the lease first is active, and it stays active until it stops.
+  After a failover the active backend may be in a different region from the database's primary. Use the takeover
+  route below to move it back.
+- **Do not enable `backend.podDisruptionBudget` with more than one backend pod.** A disruption budget counts
+  Ready pods, and only the active backend is Ready, so the budget never allows the active pod to be evicted and a
+  node drain waits on it indefinitely. The chart does not refuse the combination.
+- **`helm upgrade --wait` is a weaker check in these modes.** A standby is Ready (one pod per install), or the
+  rollout is allowed to have every pod unavailable (several pods), so the wait returns before the new backend
+  serves. Confirm with `/v1/aistudio/readyz` after an upgrade.
+- **Other workloads run in both clusters.** The agents, the collector and the integration services are not
+  lease-gated by this chart.
+
+### Ordering a takeover from the standby
+
+A standby takes over by itself when the active backend stops, or after about 30 seconds when it disappears. To move
+the active role to the standby while the other backend is still running, order it on the standby pod. The route has
+no credential check. It answers only direct callers on the pod's own loopback interface, which is what a
+port-forward is, and refuses anything relayed by a proxy or an ingress:
+
+```bash
+kubectl port-forward deploy/<release>-backend 60021:60021 &
+curl -s localhost:60021/v1/aistudio/ha/status            # who holds the lease
+curl -s -X POST localhost:60021/v1/aistudio/ha/takeover  # 202: this backend now holds the lease
+```
+
+The standby waits about 25 seconds before it starts, so the previous active backend has stopped first; that one
+exits when it sees it lost the lease and comes back as the standby. A second call answers 409. A 503 means the
+write to the database was not confirmed: check `ha/status` to see who holds the lease. The route does not exist on the active backend.
 
 ## Agent API Authentication
 

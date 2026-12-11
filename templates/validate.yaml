@@ -51,3 +51,11 @@ here, at render time, with a message naming the value. */}}
 {{- if not (kindIs "bool" $egressSeed) }}
   {{- fail (printf "bootstrap.networkEgress.enabled must be true or false (unquoted); got %q. It seeds the Global network-egress toggle on first startup (DUPLOAI-5259)." (toString $egressSeed)) }}
 {{- end }}
+
+{{- /* Active/standby pair: one install per cluster, both on one database and one file store. An in-cluster MongoDB
+belongs to one cluster, so each install would get its own database and its own lease, and both backends would serve. */}}
+{{- if .Values.backend.activeStandby.enabled }}
+  {{- if or .Values.mongodb.enabled .Values.mongodb.selfHosted.enabled }}
+    {{- fail "backend.activeStandby.enabled needs a MongoDB that every install of the pair can reach. An in-cluster MongoDB belongs to one cluster only: set mongodb.enabled=false and mongodb.selfHosted.enabled=false, and give the shared database in secrets.mongoDbConnectionString (or in the MongoDB__ConnectionString key of secrets.existingSecret)." }}
+  {{- end }}
+{{- end }}

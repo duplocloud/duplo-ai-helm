@@ -479,6 +479,50 @@ revision hash, and a label value stops at 63. The Service keeps the full [releas
 {{- end -}}
 
 {{/*
+The data claim the Bitnami ClickHouse sub-chart of chart 0.2.x left behind: data-<sub-chart fullname>-shard0-0. The
+sub-chart's fullname was the release name when that already held "clickhouse", else [release]-clickhouse, cut to 63.
+clickhouse.bitnamiClaim names the claim instead, when it has another name or the chart renders without the cluster.
+*/}}
+{{- define "duplo-ai-helpdesk.clickhouse.bitnamiClaim" -}}
+{{- $fullname := ternary .Release.Name (printf "%s-clickhouse" .Release.Name) (contains "clickhouse" .Release.Name) -}}
+{{- .Values.clickhouse.bitnamiClaim | default (printf "data-%s-shard0-0" ($fullname | trunc 63 | trimSuffix "-")) -}}
+{{- end -}}
+
+{{/*
+"true" when this release should copy the Bitnami ClickHouse history into the chart's ClickHouse: the bundled server
+keeps its data on a claim of its own, clickhouse.migrateFromBitnami is on, and the old claim is named in
+clickhouse.bitnamiClaim or found by lookup. Renders the import ConfigMap and Job (templates/clickhouse/import-bitnami-*).
+Empty again once the import Job of an earlier upgrade has succeeded with the same inputs: Helm keeps that Job, and
+lookup finds it, so later upgrades start no pod on the old claim. Deleting the Job makes the next upgrade run it again.
+*/}}
+{{- define "duplo-ai-helpdesk.clickhouse.importFromBitnami" -}}
+{{- $ch := .Values.clickhouse -}}
+{{- if and $ch.enabled $ch.migrateFromBitnami $ch.persistence.enabled (not $ch.persistence.existingClaim) -}}
+{{- if or $ch.bitnamiClaim (lookup "v1" "PersistentVolumeClaim" .Release.Namespace (include "duplo-ai-helpdesk.clickhouse.bitnamiClaim" .)) -}}
+{{- $job := lookup "batch/v1" "Job" .Release.Namespace (include "duplo-ai-helpdesk.clickhouse.importName" .) -}}
+{{- $succeeded := ge (int (dig "status" "succeeded" 0 $job)) 1 -}}
+{{- $sameInputs := eq (dig "metadata" "annotations" "duplocloud.net/clickhouse-import-inputs" "" $job) (include "duplo-ai-helpdesk.clickhouse.importInputs" .) -}}
+{{- if not (and $succeeded $sameInputs) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Name of the import Job and its ConfigMap. */}}
+{{- define "duplo-ai-helpdesk.clickhouse.importName" -}}
+{{- printf "%s-clickhouse-import" (include "duplo-ai-helpdesk.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+What a finished import depended on: the old claim, and whether Langfuse was on (with Langfuse off the langfuse database
+is not copied). The import Job carries it as an annotation; a change here runs the import again.
+*/}}
+{{- define "duplo-ai-helpdesk.clickhouse.importInputs" -}}
+{{- printf "%s langfuse=%v" (include "duplo-ai-helpdesk.clickhouse.bitnamiClaim" .) (index .Values "langfuse-stack" "enabled") -}}
+{{- end -}}
+
+{{/*
 Governing Service for the StatefulSet. The Bitnami chart published this name, with the same 63-character truncation, so
 an upgrade updates that Service instead of creating a second one.
 */}}
@@ -1401,7 +1445,13 @@ ReadWriteOnce storage class hard-deadlocks the rollout until the progress deadli
 strategy:
   type: RollingUpdate
   rollingUpdate:
+    {{- if .allUnavailable }}
+    # Only the pod that holds the lease is ever Ready, so the new pods stay unready until the old
+    # active one is gone. Anything less than "all may be unavailable" would stall the rollout.
+    maxUnavailable: 100%
+    {{- else }}
     maxUnavailable: 0
+    {{- end }}
     maxSurge: 1
 {{- if .root.Values.gracefulDrain.enabled }}
 progressDeadlineSeconds: {{ add (int .component.terminationGracePeriodSeconds) 600 }}
@@ -1857,4 +1907,45 @@ Role or ClusterRole (and so its binding) renders. A collector with no rules may 
 {{- if and (eq (include "duplo-ai-helpdesk.collector.serviceAccountName" .) "default") (or $rbac.namespaced.rules (and $rbac.cluster.enabled $rbac.cluster.rules)) -}}
 {{- fail "collector.serviceAccount.name is required when collector.serviceAccount.create=false and collector.rbac rules are set, so the collector's grant never reaches pods running as the namespace's default ServiceAccount" -}}
 {{- end -}}
+{{- end }}
+
+{{/*
+"true" when this install can run more than one backend pod: a fixed replica count above one, or the HPA.
+*/}}
+{{- define "duplo-ai-helpdesk.backend.multiReplica" -}}
+{{- if or .Values.backend.hpa.enabled (gt (int .Values.backend.replicaCount) 1) -}}true{{- end -}}
+{{- end }}
+
+{{/*
+"true" when the backend must run lease-gated (HighAvailability__Enabled): exactly one backend serves and the
+others stand by. That is the case for an active/standby pair across clusters (backend.activeStandby.enabled), and
+whenever one install runs more than one backend pod, since two serving backends would share one database and
+one file store.
+*/}}
+{{- define "duplo-ai-helpdesk.backend.leaseGated" -}}
+{{- if or .Values.backend.activeStandby.enabled (include "duplo-ai-helpdesk.backend.multiReplica" .) -}}true{{- end -}}
+{{- end }}
+
+{{/*
+Path an external load balancer checks to decide whether to send users to a backend pod.
+A lease-gated backend answers 200 on /readyz only while it is the active one; a standby answers 503 there
+and 200 on /healthz, so /healthz would keep the standby in rotation.
+*/}}
+{{- define "duplo-ai-helpdesk.backend.loadBalancerHealthPath" -}}
+{{- if include "duplo-ai-helpdesk.backend.leaseGated" . -}}/readyz{{- else -}}/healthz{{- end -}}
+{{- end }}
+
+{{/*
+The backend pod's readiness probe. With one pod per install it is the configured probe (/healthz), so a standby in
+the second cluster is Ready and rollouts and `helm --wait` complete there. With several pods in one install the
+Service has to send in-cluster calls to the active pod only, so readiness moves to /readyz. Its timeout is raised
+above the 3 s the backend allows its own database check.
+*/}}
+{{- define "duplo-ai-helpdesk.backend.readinessProbe" -}}
+{{- $probe := deepCopy .Values.backend.readinessProbe -}}
+{{- if and (include "duplo-ai-helpdesk.backend.multiReplica" .) $probe.httpGet -}}
+{{- $_ := set $probe.httpGet "path" "/readyz" -}}
+{{- if not $probe.timeoutSeconds }}{{- $_ := set $probe "timeoutSeconds" 4 -}}{{- end -}}
+{{- end -}}
+{{- toYaml $probe -}}
 {{- end }}

@@ -55,7 +55,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: 1.0.0
+    tag: 1.0.1
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -67,6 +67,8 @@ backend:
     retryDelaySeconds: 10
     resources: {}
   replicaCount: 1
+  activeStandby:
+    enabled: false
   terminationGracePeriodSeconds: 1800
   preStopSleepSeconds: 30
   podDisruptionBudget:
@@ -160,7 +162,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 1.0.0
+    tag: 1.0.1
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -397,9 +399,12 @@ clickhouse:
     enabled: true
     size: 20Gi
     storageClass: ''
+    useMongoStorageClass: true
     accessModes:
     - ReadWriteOnce
     existingClaim: ''
+  migrateFromBitnami: true
+  bitnamiClaim: ''
 externalClickhouse:
   connectionUrl: ''
   existingSecret: ''
@@ -414,7 +419,7 @@ xterm:
     targetPort: 8080
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: 1.0.0
+    tag: 1.0.1
     pullPolicy: IfNotPresent
   privileged: false
   resources: {}
@@ -465,6 +470,9 @@ langfuse-stack:
           key: nextauthSecret
     features:
       signUpDisabled: true
+    pod:
+      annotations:
+        duplocloud.net/clickhouse-server: chart-owned
     additionalEnv:
     - name: LANGFUSE_INIT_ORG_ID
       value: duplo
@@ -713,7 +721,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: 1.0.0
+    tag: 1.0.1
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 7200
@@ -852,7 +860,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: 1.0.0
+    tag: 1.0.1
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -903,7 +911,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: 1.0.0
+    tag: 1.0.1
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -965,7 +973,7 @@ helpdeskMcp:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: 1.0.0
+    tag: 1.0.1
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1059,7 +1067,7 @@ collector:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: 1.0.0
+    tag: 1.0.1
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true

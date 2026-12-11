@@ -1713,6 +1713,45 @@ assert_has "ClickHouse without persistence mounts an emptyDir at the data path" 
 assert_has "ClickHouse without persistence still mounts the data directory" ch-ephemeral \
   'mountPath: /var/lib/clickhouse'
 assert_lacks "ClickHouse without persistence creates no volume claim" ch-ephemeral 'volumeClaimTemplates:'
+# DUPLOAI-6172: a 0.2.x install upgraded to 1.0 gets ClickHouse for the first time, and its saved values name no
+# ClickHouse class. On a cluster with no default StorageClass the claim stayed Pending. The new claim takes
+# MongoDB's class when ClickHouse has none. helm template has no cluster, so lookup is empty and these are the
+# new-install claims; .github/scripts/clickhouse-claim-upgrade.sh covers an installed StatefulSet on kind.
+render ch-class-none "$CLICKHOUSE_STATEFULSET"
+assert_has "ClickHouse claims 20Gi by default" ch-class-none 'storage: 20Gi'
+assert_lacks "no ClickHouse or MongoDB class: the claim leaves the class to the cluster default" ch-class-none \
+  'storageClassName:'
+render ch-class-mongo "$CLICKHOUSE_STATEFULSET" --set mongodb.persistence.storageClass=gp3
+assert_has "no ClickHouse class: the claim takes MongoDB's class" ch-class-mongo 'storageClassName: "gp3"'
+render ch-class-own "$CLICKHOUSE_STATEFULSET" \
+  --set clickhouse.persistence.storageClass=fast --set mongodb.persistence.storageClass=gp3
+assert_has "clickhouse.persistence.storageClass wins over MongoDB's class" ch-class-own 'storageClassName: "fast"'
+assert_lacks "clickhouse.persistence.storageClass: MongoDB's class is not used" ch-class-own 'storageClassName: "gp3"'
+render ch-class-existing "$CLICKHOUSE_STATEFULSET" \
+  --set clickhouse.persistence.existingClaim=my-claim --set mongodb.persistence.storageClass=gp3
+assert_lacks "existingClaim: no claim template, so MongoDB's class is not used" ch-class-existing \
+  'volumeClaimTemplates:'
+# The fallback follows the MongoDB this chart runs. An external MongoDB leaves mongodb.persistence.storageClass
+# unused, and a leftover value there could name a class this cluster lacks.
+render ch-class-mongo-external "$CLICKHOUSE_STATEFULSET" --set mongodb.selfHosted.enabled=false \
+  --set secrets.mongoDbConnectionString=mongodb://external.invalid:27017 --set mongodb.persistence.storageClass=gp3
+assert_lacks "external MongoDB: the claim does not take mongodb.persistence.storageClass" ch-class-mongo-external \
+  'storageClassName:'
+render ch-class-mongo-bitnami "$CLICKHOUSE_STATEFULSET" --set mongodb.enabled=true \
+  --set mongodb.selfHosted.enabled=false --set mongodb.persistence.storageClass=gp3
+assert_has "Bitnami MongoDB: the claim takes MongoDB's class" ch-class-mongo-bitnami 'storageClassName: "gp3"'
+render ch-class-mongo-off "$CLICKHOUSE_STATEFULSET" --set mongodb.persistence.storageClass=gp3 \
+  --set clickhouse.persistence.useMongoStorageClass=false
+assert_lacks "useMongoStorageClass=false: the claim does not take MongoDB's class" ch-class-mongo-off \
+  'storageClassName'
+render ch-class-mongo-off-own "$CLICKHOUSE_STATEFULSET" --set mongodb.persistence.storageClass=gp3 \
+  --set clickhouse.persistence.useMongoStorageClass=false --set clickhouse.persistence.storageClass=fast
+assert_has "useMongoStorageClass=false: clickhouse.persistence.storageClass still applies" ch-class-mongo-off-own \
+  'storageClassName: "fast"'
+render ch-class-mongo-null "$CLICKHOUSE_STATEFULSET" --set mongodb.persistence.storageClass=gp3 \
+  --set clickhouse.persistence.useMongoStorageClass=null
+assert_has "useMongoStorageClass missing (reused values): the claim takes MongoDB's class" ch-class-mongo-null \
+  'storageClassName: "gp3"'
 cat > "$RENDER_DIR/ch-sched-values.yaml" <<'EOF'
 clickhouse:
   podAnnotations:
@@ -1829,6 +1868,74 @@ render audit-backend-only-explicit "$CLICKHOUSE_STATEFULSET" --set backend.nodeS
   --set clickhouse.nodeSelector.tenantname=audit
 assert_has "with a backend-only pin, an explicit ClickHouse selector is applied as written" \
   audit-backend-only-explicit $'nodeSelector:\n        tenantname: audit'
+
+echo
+echo "ClickHouse Bitnami import (DUPLOAI-6148)"
+# An upgrade from the Bitnami ClickHouse sub-chart (0.2.x) copies the history left on data-<release>-clickhouse-shard0-0
+# into the chart's own ClickHouse (files/clickhouse-import/import.sh, tested against real servers by
+# scripts/test-clickhouse-import.sh). helm template has no cluster, so the claim lookup finds nothing.
+# clickhouse.bitnamiClaim names the claim instead and renders the Job.
+CH_IMPORT_JOB=templates/clickhouse/import-bitnami-job.yaml
+CH_IMPORT_CM=templates/clickhouse/import-bitnami-configmap.yaml
+CH_IMPORT_CLAIM=(--set clickhouse.bitnamiClaim=data-test-clickhouse-shard0-0)
+CH_IMPORT_SOURCES='^# Source: helpdesk/templates/clickhouse/import-bitnami'
+render_all ch-import-none
+assert_lacks "no import objects when no Bitnami claim is found" ch-import-none "$CH_IMPORT_SOURCES"
+if grep -q '^  migrateFromBitnami: true$' "$CHART_DIR/values.yaml"; then
+  pass "clickhouse.migrateFromBitnami defaults to true"
+else
+  fail "clickhouse.migrateFromBitnami defaults to true" "not found in values.yaml"
+fi
+render ch-import-job "$CH_IMPORT_JOB" "${CH_IMPORT_CLAIM[@]}"
+assert_has "the import runs after install and upgrade" ch-import-job 'helm.sh/hook: post-install,post-upgrade'
+assert_has "the import runs after the chart's other post-upgrade hooks (weight 10)" ch-import-job \
+  'helm.sh/hook-weight: "15"'
+assert_has "Helm keeps a succeeded import Job, which later upgrades look up to skip the import" ch-import-job \
+  $'helm.sh/hook-delete-policy: before-hook-creation\n'
+assert_has "the import Job records the claim and Langfuse state it ran with" ch-import-job \
+  'duplocloud.net/clickhouse-import-inputs: "data-test-clickhouse-shard0-0 langfuse=false"'
+assert_has "a refusal (exit 3) fails the import Job without a retry" ch-import-job 'values: [3]'
+assert_has "the import Job mounts the named Bitnami claim" ch-import-job 'claimName: data-test-clickhouse-shard0-0'
+assert_has "the import Job leaves an already-grouped volume alone" ch-import-job 'fsGroupChangePolicy: OnRootMismatch'
+assert_has "the import Job runs the pinned ClickHouse image" ch-import-job "$CLICKHOUSE_IMAGE"
+assert_has "the import Job writes to the chart's ClickHouse Service" ch-import-job \
+  $'- name: NEW_HOST\n              value: "test-clickhouse"'
+assert_has "the import Job reads the password from the ClickHouse auth Secret" ch-import-job \
+  $'name: test-clickhouse-auth\n                  key: admin-password'
+assert_has "the import Job knows Langfuse is off" ch-import-job $'- name: LANGFUSE_ENABLED\n              value: "false"'
+# A StatefulSet's claim template cannot change size, so a short volume is grown on the claim itself, named here.
+assert_has "the import Job names the chart's ClickHouse claim for a short-of-room refusal" ch-import-job \
+  $'- name: NEW_CLAIM\n              value: "data-test-clickhouse-0"'
+assert_has "the import Job runs the chart's script" ch-import-job '/opt/clickhouse-import/import.sh'
+# Helm and Flux wait 5 minutes for a hook by default. The Langfuse wait ends well inside that, so its refusal message,
+# not a bare timeout, reaches the person upgrading.
+assert_has "the import Job waits at most 180s for Langfuse's tables" ch-import-job \
+  $'- name: LANGFUSE_SCHEMA_WAIT_SECONDS\n              value: "180"'
+render ch-import-cm "$CH_IMPORT_CM" "${CH_IMPORT_CLAIM[@]}"
+assert_has "the import ConfigMap carries the script" ch-import-cm 'already imported from'
+assert_has "the import ConfigMap carries the localhost-only server config" ch-import-cm '<listen_host>127.0.0.1</listen_host>'
+render_all ch-import-optout "${CH_IMPORT_CLAIM[@]}" --set clickhouse.migrateFromBitnami=false
+assert_lacks "migrateFromBitnami=false renders no import" ch-import-optout "$CH_IMPORT_SOURCES"
+render_all ch-import-existing "${CH_IMPORT_CLAIM[@]}" --set clickhouse.persistence.existingClaim=mine
+assert_lacks "a release on its own existingClaim renders no import" ch-import-existing "$CH_IMPORT_SOURCES"
+render_all ch-import-ephemeral "${CH_IMPORT_CLAIM[@]}" --set clickhouse.persistence.enabled=false
+assert_lacks "ClickHouse without persistence renders no import" ch-import-ephemeral "$CH_IMPORT_SOURCES"
+render_all ch-import-off "${CH_IMPORT_CLAIM[@]}" --set clickhouse.enabled=false
+assert_lacks "external ClickHouse renders no import" ch-import-off "$CH_IMPORT_SOURCES"
+render_notes notes-ch-import "${CH_IMPORT_CLAIM[@]}"
+assert_contains "NOTES point at the import Job's log" \
+  "kubectl logs -n default job/test-helpdesk-clickhouse-import" notes-ch-import
+assert_count "NOTES say nothing of an import that does not run" "clickhouse-import" 0 notes-default
+# Langfuse builds its ClickHouse tables only when its pods start. Its pod spec does not change when the chart's ClickHouse
+# replaces the Bitnami one, so an annotation that 0.2.x and 1.0.0 lack makes the upgrade roll it.
+LF_ON=(--set langfuse-stack.enabled=true --set langfuseProxy.hostname=langfuse.example.test
+  --set langfuseProxy.portalHost=https://portal.example.test --set langfuse-stack.langfuse.nextauth.url=https://langfuse.example.test)
+for part in web worker; do
+  helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LF_ON[@]}" \
+    --show-only "charts/langfuse-stack/templates/$part/deployment.yaml" > "$RENDER_DIR/lf-$part.yaml"
+  assert_has "Langfuse $part rolls when the chart's ClickHouse replaces the Bitnami one" "lf-$part" \
+    'duplocloud.net/clickhouse-server: chart-owned'
+done
 
 echo
 echo "tenant nodeSelector inheritance"
@@ -3409,6 +3516,76 @@ assert_lacks "helpdesk-mcp does not fetch its spec through the public URL" mcp '
 render mcp-port templates/helpdesk-mcp/deployment.yaml --set backend.service.port=8080 --set fullnameOverride=hd
 assert_has "the spec URL follows the backend Service's name and port" mcp-port \
   'value: "http://hd-backend:8080/swagger/v1/swagger.json"'
+
+# ── Backend active/standby (backend.activeStandby.enabled) ───────────────────────────────────
+# Uses grep-based checks under its own names: assert_has/assert_lacks are redefined more than once above.
+ha_has() { if grep -Fq -- "$3" "$RENDER_DIR/$2.yaml"; then pass "$1"; else fail "$1" "missing: $3"; fi; }
+ha_lacks() { if grep -Fq -- "$3" "$RENDER_DIR/$2.yaml"; then fail "$1" "unexpected: $3"; else pass "$1"; fi; }
+ha_render_fails() {
+  local label="$1" fragment="$2" output
+  shift 2
+  if output="$(helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "$@" 2>&1)"; then
+    fail "$label" "render succeeded, expected a failure"
+  elif printf '%s' "$output" | grep -Fq -- "$fragment"; then
+    pass "$label"
+  else
+    fail "$label" "expected: $fragment" "actual:   $output"
+  fi
+}
+HA=(
+  --set backend.activeStandby.enabled=true
+  --set mongodb.enabled=false
+  --set mongodb.selfHosted.enabled=false
+)
+HA_GATEWAY=(
+  --set gateway.enabled=true
+  --set gateway.tls.secretName=hd-tls
+  --set config.authFrontendBaseUrl=https://hd.example.test
+)
+
+echo
+echo "backend active/standby"
+helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "${HA_GATEWAY[@]}" > "$RENDER_DIR/ha-off.yaml"
+ha_lacks "off by default: backend is not told to run active/standby" ha-off 'HighAvailability__Enabled'
+ha_has "off by default: ALB checks /healthz" ha-off 'alb.ingress.kubernetes.io/healthcheck-path: /healthz'
+ha_lacks "off by default: no load balancer check on /readyz" ha-off '/readyz'
+
+helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "${HA_GATEWAY[@]}" "${HA[@]}" > "$RENDER_DIR/ha-on.yaml"
+ha_has "on: backend is told to run active/standby" ha-on '- name: HighAvailability__Enabled'
+ha_has "on: ALB sends users only to the active backend" ha-on 'alb.ingress.kubernetes.io/healthcheck-path: /readyz'
+ha_has "on: GKE health check follows the active backend" ha-on 'requestPath: /readyz'
+
+# The pod's own probes stay on /healthz: a standby must be Ready, or rollouts and `helm --wait` never finish.
+render ha-backend "$BACKEND_DEPLOYMENT" "${HA[@]}"
+ha_lacks "on: no pod probe moves to /readyz" ha-backend 'path: /readyz'
+ha_has "on: rollout still surges one pod, which stands by until the old one stops" ha-backend 'maxSurge: 1'
+
+ha_render_fails "on: an in-cluster MongoDB is refused" "needs a MongoDB that every install of the pair can reach" \
+  --set backend.activeStandby.enabled=true
+ha_render_fails "on: the Bitnami MongoDB is refused" "needs a MongoDB that every install of the pair can reach" \
+  "${HA[@]}" --set mongodb.enabled=true --set mongodb.auth.rootPassword=x
+# More than one backend pod in one install: the chart turns the lease gate on by itself, and the Service and the
+# rollout have to follow the one active pod.
+render ha-multi "$BACKEND_DEPLOYMENT" --set backend.replicaCount=2
+ha_has "two replicas: backend is told to run lease-gated without the flag" ha-multi '- name: HighAvailability__Enabled'
+ha_has "two replicas: readiness follows the active pod" ha-multi 'path: /readyz'
+ha_has "two replicas: readiness outlasts the backend's own database check" ha-multi 'timeoutSeconds: 4'
+ha_has "two replicas: liveness and startup stay on /healthz" ha-multi 'path: /healthz'
+ha_has "two replicas: the rollout may take every pod down, or it would stall on unready standbys" ha-multi 'maxUnavailable: 100%'
+render ha-multi-svc templates/backend/service.yaml --set backend.replicaCount=2
+ha_has "two replicas: ALB sends users only to the active pod" ha-multi-svc 'healthcheck-path: /readyz'
+
+render ha-hpa "$BACKEND_DEPLOYMENT" --set backend.hpa.enabled=true
+ha_has "HPA: backend is told to run lease-gated" ha-hpa '- name: HighAvailability__Enabled'
+ha_has "HPA: readiness follows the active pod" ha-hpa 'path: /readyz'
+
+render ha-single "$BACKEND_DEPLOYMENT"
+ha_lacks "one replica, flag off: backend is not lease-gated" ha-single 'HighAvailability__Enabled'
+ha_lacks "one replica, flag off: readiness stays on /healthz" ha-single 'path: /readyz'
+ha_has "one replica, flag off: rollout never drops the running pod" ha-single 'maxUnavailable: 0'
+
+render ha-pair-multi "$BACKEND_DEPLOYMENT" "${HA[@]}" --set backend.replicaCount=2
+ha_has "pair with two replicas each: allowed, readiness follows the active pod" ha-pair-multi 'path: /readyz'
 
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
