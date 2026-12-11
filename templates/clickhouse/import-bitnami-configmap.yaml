@@ -1,0 +1,22 @@
+{{- if include "duplo-ai-helpdesk.clickhouse.importFromBitnami" . }}
+{{- /*
+The import script and the config of the temporary server it starts on the Bitnami volume, for the import Job
+(clickhouse/import-bitnami-job.yaml). A release object, not a hook, so it exists before the post-upgrade Job starts and
+goes away on the first upgrade after the old claim is deleted.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-clickhouse-import" (include "duplo-ai-helpdesk.fullname" .) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "duplo-ai-helpdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clickhouse-import
+data:
+  import.sh: |
+    {{- .Files.Get "files/clickhouse-import/import.sh" | nindent 4 }}
+  temp-server.xml: |
+    {{- .Files.Get "files/clickhouse-import/temp-server.xml" | nindent 4 }}
+  temp-users.xml: |
+    {{- .Files.Get "files/clickhouse-import/temp-users.xml" | nindent 4 }}
+{{- end }}

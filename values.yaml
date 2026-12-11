@@ -400,9 +400,12 @@ clickhouse:
     enabled: true
     size: 20Gi
     storageClass: ''
+    useMongoStorageClass: true
     accessModes:
     - ReadWriteOnce
     existingClaim: ''
+  migrateFromBitnami: true
+  bitnamiClaim: ''
 externalClickhouse:
   connectionUrl: ''
   existingSecret: ''
@@ -468,6 +471,9 @@ langfuse-stack:
           key: nextauthSecret
     features:
       signUpDisabled: true
+    pod:
+      annotations:
+        duplocloud.net/clickhouse-server: chart-owned
     additionalEnv:
     - name: LANGFUSE_INIT_ORG_ID
       value: duplo

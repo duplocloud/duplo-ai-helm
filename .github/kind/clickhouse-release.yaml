@@ -1,0 +1,39 @@
+# Release values for the ClickHouse import test on kind (.github/workflows/clickhouse-migrate.yml). The same file serves
+# chart 0.2.25, chart 1.0.0 and this chart: ClickHouse on, Langfuse and MongoDB off, and the workloads that cannot start
+# without a real environment switched off. The backend's claim is ReadWriteMany, which kind's local-path refuses, so it
+# runs no pods. The ClickHouse password comes from the workflow (--set clickhouse.auth.password).
+secrets:
+  existingSecret: ci-placeholder-secret
+backend:
+  replicaCount: 0
+  persistence:
+    storageClass: standard
+mongodb:
+  enabled: false
+  selfHosted:
+    enabled: false
+clickhouse:
+  enabled: true
+langfuse-stack:
+  enabled: false
+xterm:
+  enabled: false
+duploAgent:
+  enabled: false
+slackBackend:
+  enabled: false
+helpdeskMcp:
+  enabled: false
+ingress:
+  enabled: false
+internalIngress:
+  enabled: false
+bedrockSubscription:
+  enabled: false
+installer:
+  enabled: false
+qdrant:
+  enabled: false
+upgrader:
+  bootstrap:
+    enabled: false

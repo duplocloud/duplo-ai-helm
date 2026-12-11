@@ -1,0 +1,40 @@
+# The installed ClickHouse claim on kind. helm template has no cluster, so lookup is empty and only the
+# new-install claim renders. This job applies a ClickHouse StatefulSet and renders with --dry-run=server.
+name: ClickHouse claim (kind)
+
+on:
+  pull_request:
+    paths:
+      - 'templates/clickhouse/**'
+      - 'templates/_helpers.tpl'
+      - 'values.yaml'
+      - '.github/workflows/clickhouse-claim.yml'
+      - '.github/scripts/clickhouse-claim-upgrade.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    name: Installed ClickHouse claim
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - uses: helm/kind-action@v1.15.2
+        with:
+          version: v0.31.0
+          kubectl_version: v1.35.0
+          cluster_name: clickhouse-claim
+
+      - name: Chart dependencies
+        run: helm dependency build
+
+      - name: Installed claim
+        run: bash .github/scripts/clickhouse-claim-upgrade.sh
