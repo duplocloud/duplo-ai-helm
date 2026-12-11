@@ -283,6 +283,10 @@ spec:
               value: {{ ternary "1" "0" .Values.duploAgent.networkEgress.allowDefaults | quote }}
             - name: CCA_SANDBOX_DERIVE_HOSTS
               value: {{ ternary "1" "0" .Values.duploAgent.networkEgress.deriveHosts | quote }}
+            {{- if and .Values.duploAgent.persistence.enabled .Values.duploAgent.persistence.extensionData.enabled }}
+            - name: CCA_EXTENSION_DATA_DIR
+              value: {{ .Values.duploAgent.persistence.extensionData.mountPath | quote }}
+            {{- end }}
             {{- if .Values.duploAgent.dind.enabled }}
             {{- if .Values.duploAgent.dind.egress.enabled }}
             {{- /* No container-wide DOCKER_HOST: each turn gets its own ticket's checked socket
@@ -334,6 +338,14 @@ spec:
               {{- if .Values.duploAgent.persistence.subPath }}
               subPath: {{ .Values.duploAgent.persistence.subPath }}
               {{- end }}
+            {{- end }}
+            {{- /* Rendered as its own block, NOT via persistence.volumeMounts: the dind sidecar
+                   below reuses that list, and this mount must stay agent-only and read-only. */}}
+            {{- if .Values.duploAgent.persistence.extensionData.enabled }}
+            - name: efs
+              mountPath: {{ .Values.duploAgent.persistence.extensionData.mountPath }}
+              subPath: {{ .Values.duploAgent.persistence.extensionData.subPath }}
+              readOnly: true
             {{- end }}
             {{- end }}
             {{- if $customCA }}
