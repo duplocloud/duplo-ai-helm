@@ -4,8 +4,8 @@ description: >-
   DuploCloud AI: the AI agent, backend, frontend and MCP servers, with MongoDB, ClickHouse and optional
   Langfuse observability.
 type: application
-version: 1.0.0
-appVersion: "0.2.24.1"
+version: 1.0.1
+appVersion: "1.0.1"
 home: https://duplocloud.com
 sources:
   - https://github.com/duplocloud/duplo-ai-helm
