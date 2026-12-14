@@ -323,6 +323,43 @@ When it runs:
   that never starts within `activeDeadlineSeconds` (an image pull or scheduling stall) still fails the Job, and with it
   the post-install hook and the release.
 
+## User provisioning from Okta or Microsoft Entra ID
+
+The backend can create and update users from groups in Okta or Microsoft Entra ID (user provisioning, also called IdP
+sync). Every few minutes it reads:
+
+- the admin group, whose members become Administrators;
+- every group whose name starts with the user group prefix. A group named `<prefix>DevOps` gives its members the
+  permission set `DevOps`.
+
+At each sync, users synced earlier who are no longer in any of these groups lose access, and admins who are no longer
+in the admin group become regular users.
+
+Set it up in the portal, under **Admin > Access Control > Identity Providers**: open Okta or Microsoft, turn on
+**User provisioning** and enter the group names. No Helm change or restart is needed, and a change applies from the
+next sync. Okta sync needs an API token and the Okta org's address, and works without Okta sign-in. Microsoft sync uses
+the sign-in app (client ID and secret) and reads the directory of the tenant set for sign-in, so enter the
+organization's tenant ID there.
+
+The values below are first-install defaults. Once a provider is saved in the portal, the backend uses what was saved
+there and ignores later changes to these values for that provider. **Use deployment settings** in the provider's editor
+returns it to them.
+
+| Value | Default | Meaning |
+|---|---|---|
+| `config.authIdpSyncIntervalMinutes` | `'5'` | Minutes between syncs, for both providers. Set only here. |
+| `config.authIdpSyncOktaEnabled` / `config.authIdpSyncAzureAdEnabled` | `'false'` | Turns sync on for that provider. |
+| `config.authIdpSyncOktaAdminGroupName` / `config.authIdpSyncAzureAdAdminGroupName` | `HelpDesk-Admin` | Admin group. |
+| `config.authIdpSyncOktaUserGroupPrefix` / `config.authIdpSyncAzureAdUserGroupPrefix` | `HelpDesk-UG-` | User group prefix. |
+| `config.authIdpSyncOktaDomain` | `''` | The Okta org that groups are read from, for example `https://<org>.okta.com`. |
+| `secrets.idpSyncOktaApiToken` | `''` | Okta API token for sync. |
+
+Apart from its switch and group names, Microsoft sync uses the sign-in values `secrets.microsoftClientId`,
+`secrets.microsoftClientSecret` and `secrets.microsoftTenantId`.
+
+An install that already syncs through these values keeps syncing after an upgrade, and the portal shows them. The
+first save of the provider in the portal stores them there.
+
 ## Argo CD and other GitOps tools
 
 Argo CD renders charts with `helm template` and applies the result itself. That works for this chart, with one

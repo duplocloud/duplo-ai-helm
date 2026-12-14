@@ -214,6 +214,11 @@ config:
   googleCloudProject: ''
   agentBaseUrl: ''
   azureBaseUrl: ''
+  # IdP user sync (Okta, Azure AD). The interval is set only here and is shared by all providers.
+  # The other authIdpSync* values, and secrets.idpSyncOktaApiToken, are first-install defaults: once an
+  # administrator saves a provider under Admin > Access Control > Identity Providers, the values saved there
+  # are used and later changes here are ignored for that provider. "Use deployment settings" in that editor
+  # returns the provider to these values.
   authIdpSyncIntervalMinutes: '5'
   authIdpSyncAzureAdEnabled: 'false'
   authIdpSyncAzureAdAdminGroupName: HelpDesk-Admin
@@ -247,6 +252,7 @@ secrets:
   oktaClientId: ''
   oktaClientSecret: ''
   oktaDomain: ''
+  # First-install default; see the note at config.authIdpSyncIntervalMinutes.
   idpSyncOktaApiToken: ''
   authProvisioningToken: ''
   licensingToken: ''
