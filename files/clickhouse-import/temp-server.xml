@@ -1,0 +1,47 @@
+<!--
+The whole config of the temporary ClickHouse server the import Job starts on the old Bitnami volume
+(templates/clickhouse/import-bitnami-job.yaml, files/clickhouse-import/import.sh). It is a complete config on purpose:
+the image's /etc/clickhouse-server/config.d/docker_related_config.xml opens the listener on every address, and a
+fragment beside it cannot take that back. This server listens on 127.0.0.1 only, has no HTTP port, writes no system
+log tables, and keeps its temporary files off the old volume, whose `tmp` entry is a link into the Bitnami image.
+import.sh sets `path` to the volume's data folder on the command line.
+-->
+<clickhouse>
+    <logger>
+        <level>warning</level>
+        <log>/tmp/clickhouse-import/server.log</log>
+        <errorlog>/tmp/clickhouse-import/server.err.log</errorlog>
+        <size>10M</size>
+        <count>1</count>
+    </logger>
+
+    <path>/bitnami-claim/data/</path>
+    <tmp_path>/tmp/clickhouse-import/tmp/</tmp_path>
+    <user_files_path>/tmp/clickhouse-import/user_files/</user_files_path>
+    <format_schema_path>/tmp/clickhouse-import/format_schemas/</format_schema_path>
+
+    <listen_host>127.0.0.1</listen_host>
+    <tcp_port>19000</tcp_port>
+
+    <user_directories>
+        <users_xml>
+            <path>temp-users.xml</path>
+        </users_xml>
+    </user_directories>
+
+    <!-- The same low-memory settings as the chart's ClickHouse (templates/clickhouse/configmap.yaml). -->
+    <mark_cache_size>67108864</mark_cache_size>
+    <uncompressed_cache_size>0</uncompressed_cache_size>
+    <background_pool_size>2</background_pool_size>
+    <merge_tree>
+        <!-- No merges on the old volume. It is the rollback copy, which a merge would rewrite in this server's format, and
+             a TTL merge would drop rows past their TTL before they are counted. import.sh also runs SYSTEM STOP MERGES
+             once this server answers, for mutations and any table that overrides these. -->
+        <max_bytes_to_merge_at_max_space_in_pool>1</max_bytes_to_merge_at_max_space_in_pool>
+        <max_bytes_to_merge_at_min_space_in_pool>1</max_bytes_to_merge_at_min_space_in_pool>
+        <max_number_of_merges_with_ttl_in_pool>0</max_number_of_merges_with_ttl_in_pool>
+        <number_of_free_entries_in_pool_to_execute_mutation>2</number_of_free_entries_in_pool_to_execute_mutation>
+        <number_of_free_entries_in_pool_to_lower_max_size_of_merge>2</number_of_free_entries_in_pool_to_lower_max_size_of_merge>
+        <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>2</number_of_free_entries_in_pool_to_execute_optimize_entire_partition>
+    </merge_tree>
+</clickhouse>
