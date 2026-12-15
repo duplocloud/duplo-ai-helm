@@ -580,14 +580,20 @@ langfuse-stack:
 langfuseProxy:
   hostname: ''
   replicaCount: 1
+  # Auth app + render_nginx init image. Same shape as xterm.proxy.
   image:
     repository: quay.io/duplocloud/duplo-ai-sso-proxy
-    tag: v1.0.3
+    tag: v1.0.4
+    pullPolicy: IfNotPresent
+  nginxImage:
+    repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
+    tag: v1.0.4
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
     port: 80
-    targetPort: 80
+    # nginx listens on 8080 (nonroot DHI). Keep Service port 80 and target 8080.
+    targetPort: 8080
   portalHost: ''
   loginRedirectUrl: ''
   workspaceId: ''
@@ -604,17 +610,19 @@ langfuseProxy:
     enabled: true
     frameAncestors: ''
   resources: {}
+  appResources: {}
+  initResources: {}
   livenessProbe:
     httpGet:
       path: /health
-      port: 80
+      port: http
     initialDelaySeconds: 10
     periodSeconds: 10
     failureThreshold: 3
   readinessProbe:
     httpGet:
       path: /health
-      port: 80
+      port: http
     initialDelaySeconds: 5
     periodSeconds: 10
     failureThreshold: 3
@@ -623,7 +631,17 @@ langfuseProxy:
     value: Administrator
   podAnnotations: {}
   podSecurityContext: {}
-  securityContext: {}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+      - ALL
+    seccompProfile:
+      type: RuntimeDefault
   nodeSelector: {}
   tolerations: []
   affinity: {}

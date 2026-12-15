@@ -457,6 +457,12 @@ jobs:
             | grep -q 'value: "https://helpdesk.ci.example.com/app/external-url-auth?redirectUrl="'
           grep -A1 'name: BACKEND_CSP' /tmp/langfuse-render.yaml | grep -v 'frame-ancestors' | grep -q "default-src 'self'"
           grep -A1 'name: CORS_ENABLED' /tmp/langfuse-render.yaml | grep -q 'value: "false"'
+          # DHI three-container shape: render init, nginx on 8080, auth app with the hook.
+          grep -q 'name: proxy-render' /tmp/langfuse-render.yaml
+          grep -q 'name: proxy-app' /tmp/langfuse-render.yaml
+          grep -q 'containerPort: 8080' /tmp/langfuse-render.yaml
+          grep -q 'image: "quay.io/duplocloud/duplo-ai-sso-proxy-nginx:v1.0.4"' /tmp/langfuse-render.yaml
+          grep -q 'image: "quay.io/duplocloud/duplo-ai-sso-proxy:v1.0.4"' /tmp/langfuse-render.yaml
 
       # Audit Logs alone -- ClickHouse on, langfuse-stack.enabled=false -- is the SHIPPED default path, so this
       # render leaves clickhouse.enabled unset and exercises the chart default itself. The default render above
