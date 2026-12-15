@@ -6,6 +6,7 @@ and is published to `oci://quay.io/duplocloud/duplo-ai`.
 - [Overview](#overview)
 - [Install](#deploy)
 - [First-run setup](#first-run-setup)
+- [User provisioning from Okta or Microsoft Entra ID](#user-provisioning-from-okta-or-microsoft-entra-id)
 - [Argo CD and other GitOps tools](#argo-cd-and-other-gitops-tools)
 - [Versioning and Releases](#versioning-and-releases)
 - [Cloud-Specific Configuration](#cloud-specific-configuration)
@@ -412,6 +413,64 @@ When it runs:
   the Job's log for what it created or skipped: `kubectl logs -n <namespace> job/<release>-first-run-setup`. A pod
   that never starts within `activeDeadlineSeconds` (an image pull or scheduling stall) still fails the Job, and with it
   the post-install hook and the release.
+
+## User provisioning from Okta or Microsoft Entra ID
+
+The backend can create and update users from groups in Okta or Microsoft Entra ID (user provisioning, also called IdP
+sync). Every few minutes it reads:
+
+- the admin group, whose members become Administrators;
+- every group whose name starts with the user group prefix. A group named `<prefix>DevOps` gives its members the
+  permission set `DevOps`.
+
+At each sync, users synced earlier who are no longer in any of these groups lose access, and admins who are no longer
+in the admin group become regular users.
+
+On a standalone install (`config.aiStudioIsMasterDisabled=true`), set it up in the portal: on the **Access Control**
+page open the **Identity Providers** tab, choose **Set up** or **Edit** on Okta or Microsoft, turn on **User
+provisioning**, enter the group names and choose **Save credentials**. No Helm change or restart is needed, and a change
+applies from the next sync. Other installs have no such screen and use the values below.
+
+- A permission set must already exist with the name a group maps to. Members of a group that maps to none are still
+  created as users, but get no permission set from it.
+- Check the group names before saving. A wrong value in either box removes access, at the next sync, from the users it
+  no longer matches. If neither the admin group nor any group with the prefix is found, that is every user synced from
+  that provider.
+- Okta sync needs an API token and the Okta org's address, and works without Okta sign-in.
+- Microsoft sync uses the sign-in app (client ID and secret) and reads the directory of the tenant set for sign-in, so
+  enter the organization's tenant ID there. That also limits Microsoft sign-in to that organization.
+
+### Helm values and the portal
+
+| Value | Default | Meaning |
+|---|---|---|
+| `config.authIdpSyncOktaEnabled` / `config.authIdpSyncAzureAdEnabled` | `'false'` | Turns sync on. |
+| `config.authIdpSyncOktaAdminGroupName` / `config.authIdpSyncAzureAdAdminGroupName` | `HelpDesk-Admin` | Admin group name. |
+| `config.authIdpSyncOktaUserGroupPrefix` / `config.authIdpSyncAzureAdUserGroupPrefix` | `HelpDesk-UG-` | User group prefix. |
+| `config.authIdpSyncOktaDomain` | `''` | The Okta org that groups are read from, for example `https://<org>.okta.com`. While Okta has not been saved in the portal, a blank value here means Okta sync does nothing; blank in the portal means "same as the sign-in domain". |
+| `secrets.idpSyncOktaApiToken` | `''` | Okta API token for sync. With `secrets.existingSecret`, put it in that Secret as `Authentication__IdpSync__Okta__ApiToken`. |
+
+Microsoft sync also uses the sign-in values `secrets.microsoftClientId`, `secrets.microsoftClientSecret` and
+`secrets.microsoftTenantId`.
+
+`config.authIdpSyncIntervalMinutes` (default `'5'`) is the time between syncs for both providers. It is set only in
+Helm; the portal does not change it.
+
+The backend reads the values in the table, and a provider's sign-in values, from Helm for as long as that provider has
+not been saved in the portal. So an install that syncs through them keeps syncing after an upgrade, and the portal shows
+them. Once a provider is saved in the portal, the backend uses what was saved there for sign-in and for sync, and later
+Helm changes to that provider are ignored, a rotated `secrets.microsoftClientSecret` or a changed `secrets.oktaDomain`
+included.
+
+One exception: a provider that was saved in the portal **before** upgrading to a version with these settings has no
+group names saved. It keeps following the two Helm group values until it is next saved in the portal, and the editor
+shows those values. Until then, removing them from Helm applies the chart defaults and changing them applies the new
+names, with the effect on access described above. To end the exception, open the provider after the upgrade and choose
+**Save credentials** once.
+
+**Use deployment settings** in the provider's editor forgets the credentials and the user provisioning settings saved
+in the portal for that provider and returns them to the Helm values. The provider's sign-in on/off switch stays as it
+is.
 
 ## Argo CD and other GitOps tools
 
@@ -1035,6 +1094,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `secrets.duploCloudPairingAudience` | `""` | Pairing audience shared by the backend (`DuploCloud__PairingAudience`) and the collector. Auto-generated once as `duplo-helpdesk-pairing:<namespace>:<32 random chars>` and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. An existing value is reused from `<fullname>-secrets` or from a `DuploCloud__PairingAudience` key already in `secrets.existingSecret` (checked first). Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new random value on every render, which restarts the backend and collector each time: set this value to pin it |
 | `secrets.hashingSalt` | `""` | General-purpose, deployment-scoped salt (HMAC key) the backend uses to hash data so it can be correlated without being readable (`Hashing__Salt`). Its first use is pseudonymizing user emails in the audit analytics stream. Auto-generated once as 48 random alphanumeric characters and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. Only the backend reads it. Losing or changing it changes every hash derived from it, so identities hashed before and after no longer match. Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new salt on every render and restart the backend each time: set this value to pin it |
 | `secrets.authProvisioningToken` | `""` | Deploy-time Administrator API token (`dahp_…`, valid 24 h) used only by [first-run setup](#first-run-setup). Generated on a fresh install when `firstRunSetup.enabled`, and dropped on the first upgrade. Set it only to run setup under `helm template` / Argo CD, and unset it after the first sync |
+| `config.authIdpSync*`, `secrets.idpSyncOktaApiToken` | see [User provisioning](#user-provisioning-from-okta-or-microsoft-entra-id) | User sync from Okta or Microsoft Entra ID groups. On a standalone install these are normally set in the portal instead, except `config.authIdpSyncIntervalMinutes`. |
 | `firstRunSetup.*` | see [First-run setup](#first-run-setup) | Seeds the agent, Bedrock LLM provider, models, persona, a starter `devops` workspace and (with `qdrant.enabled`) the Qdrant Knowledge Base provider and, on Bedrock, a default embedding model on a fresh install |
 | `qdrant.enabled` | `false` | Bundled Qdrant vector database for the Knowledge Base. When on, first-run setup registers it with its API key |
 | `qdrant.auth.existingSecret` / `.existingSecretKey` | `""` / `api-key` | Your own Secret holding the Qdrant API key. Required under Argo CD, where the chart-generated key changes on every render |

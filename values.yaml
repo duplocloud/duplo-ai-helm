@@ -214,6 +214,9 @@ config:
   googleCloudProject: ''
   agentBaseUrl: ''
   azureBaseUrl: ''
+  # IdP user sync (Okta, Azure AD). The interval is set only here. The other authIdpSync* values apply to a
+  # provider until it is saved in the portal (Access Control > Identity Providers); README, "User provisioning
+  # from Okta or Microsoft Entra ID", has the rules and the one exception for group names after an upgrade.
   authIdpSyncIntervalMinutes: '5'
   authIdpSyncAzureAdEnabled: 'false'
   authIdpSyncAzureAdAdminGroupName: HelpDesk-Admin
@@ -247,6 +250,7 @@ secrets:
   oktaClientId: ''
   oktaClientSecret: ''
   oktaDomain: ''
+  # Applies until Okta is saved in the portal; see the note at config.authIdpSyncIntervalMinutes.
   idpSyncOktaApiToken: ''
   authProvisioningToken: ''
   licensingToken: ''
