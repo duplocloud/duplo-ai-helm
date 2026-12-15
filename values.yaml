@@ -55,7 +55,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.3.0-a13e105e4
+    tag: dev-1.2.2-f089a7405
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -162,7 +162,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: b18be0a9332407722d72323d9166164acd471bb4-linux-amd64
+    tag: 5770dd1a73cc0eb0977ce363368d32faf6f11d16-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -420,7 +420,7 @@ xterm:
     targetPort: 8080
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: dev-0.1.2-ec1fe3c
+    tag: dev-0.1.2-d4e0347
     pullPolicy: IfNotPresent
   privileged: false
   resources: {}
@@ -441,7 +441,8 @@ xterm:
     resources: {}
     appResources: {}
     initResources: {}
-    securityContext:
+    # Shared with langfuseProxy.securityContext (DHI nonroot SSO containers).
+    securityContext: &dhiSsoProxySecurityContext
       runAsNonRoot: true
       runAsUser: 65532
       runAsGroup: 65532
@@ -631,17 +632,7 @@ langfuseProxy:
     value: Administrator
   podAnnotations: {}
   podSecurityContext: {}
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 65532
-    runAsGroup: 65532
-    allowPrivilegeEscalation: false
-    readOnlyRootFilesystem: true
-    capabilities:
-      drop:
-      - ALL
-    seccompProfile:
-      type: RuntimeDefault
+  securityContext: *dhiSsoProxySecurityContext
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -740,7 +731,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-2a1e4fe
+    tag: dev-0.1.2-a1771e2
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 7200

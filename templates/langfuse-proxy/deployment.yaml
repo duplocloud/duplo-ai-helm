@@ -3,16 +3,7 @@
 {{- $proxy := .Values.langfuseProxy }}
 {{- $portal := include "duplo-ai-helpdesk.langfuseProxy.portalHost" . }}
 {{- $backend := $proxy.backendUrl | default (printf "http://%s-langfuse-stack-web:3000" .Release.Name) }}
-{{- /* Same URL rules as xterm.proxy: the init renderer accepts URL characters only. PORTAL_HOST is an
-       Origin (no path or trailing slash). BACKEND_URL may carry a path. */}}
-{{- $urlRe := "^https?://[A-Za-z0-9._~:/?@%+=&,-]+$" }}
-{{- $originRe := "^https?://[^/?#]+$" }}
-{{- if and $portal (not (regexMatch $originRe $portal)) }}
-{{- fail (printf "langfuseProxy.portalHost (or config.authFrontendBaseUrl) must be a plain http(s) origin, got %q" $portal) }}
-{{- end }}
-{{- if not (regexMatch $urlRe $backend) }}
-{{- fail (printf "langfuseProxy.backendUrl must be a plain http(s) URL, got %q" $backend) }}
-{{- end }}
+{{- include "duplo-ai-helpdesk.ssoProxy.validateUrls" (dict "key" "langfuseProxy" "portal" $portal "backend" $backend) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -94,15 +85,7 @@ spec:
           securityContext:
             {{- toYaml $proxy.securityContext | nindent 12 }}
           volumeMounts:
-            - name: proxy-rendered
-              mountPath: /etc/nginx/rendered
-              readOnly: true
-            - name: proxy-nginx-cache
-              mountPath: /var/cache/nginx
-            - name: proxy-nginx-run
-              mountPath: /run/nginx
-            - name: proxy-nginx-tmp
-              mountPath: /tmp
+            {{- include "duplo-ai-helpdesk.ssoProxy.nginxVolumeMounts" . | nindent 12 }}
           resources:
             {{- toYaml $proxy.resources | nindent 12 }}
         # The auth app on the pod's loopback only (127.0.0.1:5000). Runs the optional post_login hook
@@ -137,15 +120,9 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           livenessProbe:
-            exec:
-              command: ["/opt/venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/duplo_auth', timeout=3)"]
-            initialDelaySeconds: 10
-            periodSeconds: 15
+            {{- include "duplo-ai-helpdesk.ssoProxy.appProbe" (dict "initialDelaySeconds" 10 "periodSeconds" 15) | nindent 12 }}
           readinessProbe:
-            exec:
-              command: ["/opt/venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/duplo_auth', timeout=3)"]
-            initialDelaySeconds: 3
-            periodSeconds: 10
+            {{- include "duplo-ai-helpdesk.ssoProxy.appProbe" (dict "initialDelaySeconds" 3 "periodSeconds" 10) | nindent 12 }}
           securityContext:
             {{- toYaml $proxy.securityContext | nindent 12 }}
           volumeMounts:
@@ -161,16 +138,7 @@ spec:
           resources:
             {{- toYaml $proxy.appResources | nindent 12 }}
       volumes:
-        - name: proxy-rendered
-          emptyDir: {}
-        - name: proxy-nginx-cache
-          emptyDir: {}
-        - name: proxy-nginx-run
-          emptyDir: {}
-        - name: proxy-nginx-tmp
-          emptyDir: {}
-        - name: proxy-app-tmp
-          emptyDir: {}
+        {{- include "duplo-ai-helpdesk.ssoProxy.volumes" . | nindent 8 }}
         - name: post-login
           configMap:
             name: {{ include "duplo-ai-helpdesk.fullname" . }}-langfuse-proxy
