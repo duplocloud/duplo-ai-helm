@@ -1815,62 +1815,6 @@ rotate the credential the backend's provider record still holds.
 {{- end }}
 
 {{/*
-"true" when the chart adds Kubernetes collection itself: collector.kubernetes.enabled and the sources model on.
-*/}}
-{{- define "duplo-ai-helpdesk.collector.kubernetesActive" -}}
-{{- if and .Values.collector.kubernetes.enabled .Values.collector.product.sources.enabled -}}true{{- end -}}
-{{- end }}
-
-{{/*
-Bootstrap features: collector.product.features plus collector.kubernetes.features while Kubernetes collection is active,
-without duplicates. YAML list.
-*/}}
-{{- define "duplo-ai-helpdesk.collector.features" -}}
-{{- $f := default (list) .Values.collector.product.features -}}
-{{- if include "duplo-ai-helpdesk.collector.kubernetesActive" . -}}
-{{- range $x := (default (list) .Values.collector.kubernetes.features) -}}
-{{- $f = append $f $x -}}
-{{- end -}}
-{{- end -}}
-{{- toYaml (uniq $f) -}}
-{{- end }}
-
-{{/*
-Bootstrap sources: collector.product.sources.definitions plus the kubernetes source named collector.kubernetes.sourceName
-while Kubernetes collection is active. A definition the user already gave that name wins and nothing is added. YAML list.
-*/}}
-{{- define "duplo-ai-helpdesk.collector.sourceDefinitions" -}}
-{{- $defs := default (list) .Values.collector.product.sources.definitions -}}
-{{- if include "duplo-ai-helpdesk.collector.kubernetesActive" . -}}
-{{- $name := .Values.collector.kubernetes.sourceName -}}
-{{- $has := false -}}
-{{- range $d := $defs -}}
-{{- if eq (toString (get $d "name")) $name -}}{{- $has = true -}}{{- end -}}
-{{- end -}}
-{{- if not $has -}}
-{{- $defs = append $defs (dict "name" $name "kind" "kubernetes" "params" (dict "access" "in_cluster" "namespaces" (list "{{env.POD_NAMESPACE}}"))) -}}
-{{- end -}}
-{{- end -}}
-{{- toYaml $defs -}}
-{{- end }}
-
-{{/*
-Collector read rules for one block. Input: (list $root "namespaced"|"cluster"). collector.rbac.<block>.rules plus
-collector.kubernetes.rbac.<block> while Kubernetes collection is active. YAML list.
-*/}}
-{{- define "duplo-ai-helpdesk.collector.rules" -}}
-{{- $root := index . 0 -}}
-{{- $block := index . 1 -}}
-{{- $r := default (list) (get (get $root.Values.collector.rbac $block) "rules") -}}
-{{- if include "duplo-ai-helpdesk.collector.kubernetesActive" $root -}}
-{{- range $x := (default (list) (get $root.Values.collector.kubernetes.rbac $block)) -}}
-{{- $r = append $r $x -}}
-{{- end -}}
-{{- end -}}
-{{- toYaml $r -}}
-{{- end }}
-
-{{/*
 Collector RBAC rules. Input: (list $rules $block). $block names the values block in errors. Every emitted rule is rebuilt from apiGroups,
 resources and optional resourceNames with the fixed read-only verbs; verbs are never taken from values.
 */}}
@@ -1935,7 +1879,7 @@ in_cluster access that namespace must be the one the collector runs in.
 {{- define "duplo-ai-helpdesk.collector.validateKubernetesSources" -}}
 {{- if .Values.collector.product.sources.enabled -}}
 {{- $podNs := "{{env.POD_NAMESPACE}}" -}}
-{{- range $src := (include "duplo-ai-helpdesk.collector.sourceDefinitions" . | fromYamlArray) -}}
+{{- range $src := (default (list) .Values.collector.product.sources.definitions) -}}
 {{- if eq (toString (get $src "kind")) "kubernetes" -}}
 {{- $params := default (dict) (get $src "params") -}}
 {{- $nss := get $params "namespaces" -}}
@@ -1960,9 +1904,7 @@ Role or ClusterRole (and so its binding) renders. A collector with no rules may 
 */}}
 {{- define "duplo-ai-helpdesk.collector.validateRbacSubject" -}}
 {{- $rbac := .Values.collector.rbac -}}
-{{- $ns := include "duplo-ai-helpdesk.collector.rules" (list . "namespaced") | fromYamlArray -}}
-{{- $cl := include "duplo-ai-helpdesk.collector.rules" (list . "cluster") | fromYamlArray -}}
-{{- if and (eq (include "duplo-ai-helpdesk.collector.serviceAccountName" .) "default") (or $ns (and $rbac.cluster.enabled $cl)) -}}
+{{- if and (eq (include "duplo-ai-helpdesk.collector.serviceAccountName" .) "default") (or $rbac.namespaced.rules (and $rbac.cluster.enabled $rbac.cluster.rules)) -}}
 {{- fail "collector.serviceAccount.name is required when collector.serviceAccount.create=false and collector.rbac rules are set, so the collector's grant never reaches pods running as the namespace's default ServiceAccount" -}}
 {{- end -}}
 {{- end }}
