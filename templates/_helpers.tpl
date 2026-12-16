@@ -1246,6 +1246,66 @@ app.kubernetes.io/component: core-mcp
 {{- end }}
 
 {{/*
+Shared DHI SSO proxy bits (xterm.proxy and langfuseProxy). The init renderer
+accepts URL characters only. PORTAL_HOST is an Origin (no path or trailing
+slash). BACKEND_URL is a proxy_pass target and may carry a path. Empty portal
+passes the template (CI renders defaults) and stops the pod at the init
+container with the value named.
+
+Call with dict key, portal, backend. key is the values path for fail messages
+(e.g. "xterm.proxy" or "langfuseProxy").
+*/}}
+{{- define "duplo-ai-helpdesk.ssoProxy.validateUrls" -}}
+{{- $urlRe := "^https?://[A-Za-z0-9._~:/?@%+=&,-]+$" -}}
+{{- $originRe := "^https?://[^/?#]+$" -}}
+{{- $portalMsg := "%s.portalHost (or config.authFrontendBaseUrl) must be a plain http(s) origin with no path or trailing slash, got %q" -}}
+{{- if and .portal (not (regexMatch $originRe .portal)) -}}
+{{- fail (printf $portalMsg .key .portal) -}}
+{{- end -}}
+{{- if not (regexMatch $urlRe .backend) -}}
+{{- fail (printf "%s.backendUrl must be a plain http(s) URL, got %q" .key .backend) -}}
+{{- end -}}
+{{- end }}
+
+{{/* emptyDirs for render output, nginx writable paths, and the auth app /tmp */}}
+{{- define "duplo-ai-helpdesk.ssoProxy.volumes" -}}
+- name: proxy-rendered
+  emptyDir: {}
+- name: proxy-nginx-cache
+  emptyDir: {}
+- name: proxy-nginx-run
+  emptyDir: {}
+- name: proxy-nginx-tmp
+  emptyDir: {}
+- name: proxy-app-tmp
+  emptyDir: {}
+{{- end }}
+
+{{/* nginx container mounts of the shared SSO emptyDirs */}}
+{{- define "duplo-ai-helpdesk.ssoProxy.nginxVolumeMounts" -}}
+- name: proxy-rendered
+  mountPath: /etc/nginx/rendered
+  readOnly: true
+- name: proxy-nginx-cache
+  mountPath: /var/cache/nginx
+- name: proxy-nginx-run
+  mountPath: /run/nginx
+- name: proxy-nginx-tmp
+  mountPath: /tmp
+{{- end }}
+
+{{/*
+proxy-app /duplo_auth exec probe. Auth listens on loopback only, so probes are
+exec with the image's python. Call with dict initialDelaySeconds, periodSeconds.
+*/}}
+{{- define "duplo-ai-helpdesk.ssoProxy.appProbe" -}}
+exec:
+  command: ["/opt/venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/duplo_auth', timeout=3)"]
+initialDelaySeconds: {{ .initialDelaySeconds }}
+periodSeconds: {{ .periodSeconds }}
+{{- end }}
+
+{{/*
 Langfuse SSO proxy selector labels
 */}}
 {{- define "duplo-ai-helpdesk.langfuseProxy.selectorLabels" -}}
