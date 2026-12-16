@@ -26,12 +26,12 @@ data:
           mode: {{ .Values.collector.product.auth.mode | quote }}
           audience: {{ "{{env.HELPDESK_DUPLOCLOUD_PAIRING_AUDIENCE}}" | quote }}
         features:
-          {{- range .Values.collector.product.features }}
+          {{- range (include "duplo-ai-helpdesk.collector.features" . | fromYamlArray) }}
           - {{ . | quote }}
           {{- end }}
         {{- if .Values.collector.product.sources.enabled }}
         sources:
-          {{- toYaml .Values.collector.product.sources.definitions | nindent 10 }}
+          {{- include "duplo-ai-helpdesk.collector.sourceDefinitions" . | nindent 10 }}
         {{- else }}
         hints:
           storage:

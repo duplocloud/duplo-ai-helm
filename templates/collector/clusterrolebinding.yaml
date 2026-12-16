@@ -1,4 +1,4 @@
-{{- if and .Values.collector.enabled .Values.collector.rbac.cluster.enabled .Values.collector.rbac.cluster.rules }}
+{{- if and .Values.collector.enabled .Values.collector.rbac.cluster.enabled (include "duplo-ai-helpdesk.collector.rules" (list . "cluster") | fromYamlArray) }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:

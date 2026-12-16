@@ -2539,7 +2539,10 @@ fi
 # The collector's Kubernetes read access comes only from these values-driven objects. Verbs are
 # fixed by the chart. Empty rules render nothing, so an upgrade alone changes nothing.
 RBAC_NS=duploservices-test
-RBAC_ARGS=(--namespace "$RBAC_NS" "${COLLECTOR[@]}")
+# RBAC_ARGS turns the chart's own Kubernetes collection off, so these tests see only the rules they set.
+# RBAC_DEFAULT_ARGS is the out-of-the-box install.
+RBAC_DEFAULT_ARGS=(--namespace "$RBAC_NS" "${COLLECTOR[@]}")
+RBAC_ARGS=("${RBAC_DEFAULT_ARGS[@]}" --set collector.kubernetes.enabled=false)
 
 # rbac_verbs <name> - the items under every `verbs:` key, comma-joined, in render order
 rbac_verbs() {
@@ -2578,16 +2581,16 @@ assert_rbac_has() {
 NORULES=(--set-json 'collector.rbac.namespaced.rules=[]' --set-json 'collector.rbac.cluster.rules=[]')
 assert_not_rendered "collector RBAC: empty rules render no Role" templates/collector/role.yaml "${RBAC_ARGS[@]}" "${NORULES[@]}"
 assert_not_rendered "collector RBAC: empty rules render no RoleBinding" templates/collector/rolebinding.yaml "${RBAC_ARGS[@]}" "${NORULES[@]}"
-render rbac-default-role templates/collector/role.yaml "${RBAC_ARGS[@]}"
+render rbac-default-role templates/collector/role.yaml "${RBAC_DEFAULT_ARGS[@]}"
 assert_rbac_has "collector RBAC: defaults render the namespaced Role for the kubernetes source" rbac-default-role \
   'kind: Role' '- pods' '- events' '- persistentvolumeclaims' '- deployments' '- jobs' '- horizontalpodautoscalers' '- ingresses' '- targetgroupbindings' '- metrics.k8s.io'
-render rbac-default-cr templates/collector/clusterrole.yaml "${RBAC_ARGS[@]}"
+render rbac-default-cr templates/collector/clusterrole.yaml "${RBAC_DEFAULT_ARGS[@]}"
 assert_rbac_has "collector RBAC: defaults render the ClusterRole for nodes and volumes" rbac-default-cr \
   'kind: ClusterRole' '- nodes' '- persistentvolumes' '- metrics.k8s.io'
-render rbac-default-crb templates/collector/clusterrolebinding.yaml "${RBAC_ARGS[@]}"
+render rbac-default-crb templates/collector/clusterrolebinding.yaml "${RBAC_DEFAULT_ARGS[@]}"
 assert_rbac_has "collector RBAC: defaults render the ClusterRoleBinding" rbac-default-crb 'kind: ClusterRoleBinding'
 assert_not_rendered "collector RBAC: cluster.enabled=false opts out of the default ClusterRole" templates/collector/clusterrole.yaml \
-  "${RBAC_ARGS[@]}" --set collector.rbac.cluster.enabled=false
+  "${RBAC_DEFAULT_ARGS[@]}" --set collector.rbac.cluster.enabled=false
 
 RBAC_NS_RULES=(--set 'collector.rbac.namespaced.rules[0].apiGroups[0]=' --set 'collector.rbac.namespaced.rules[0].resources[0]=pods')
 assert_not_rendered "collector RBAC: rules with collector disabled render no Role" templates/collector/role.yaml \
@@ -2768,7 +2771,31 @@ fi
 
 KSRC=(--set collector.product.sources.enabled=true)
 # Defaults: Mongo and Kubernetes sources preconfigured, with the features the control plane's k8s_* workloads require.
-render ksrc-default templates/collector/configmap.yaml "${RBAC_ARGS[@]}"
+render ksrc-default templates/collector/configmap.yaml "${RBAC_DEFAULT_ARGS[@]}"
+# The chart ADDS Kubernetes collection, so overriding the lists never drops it, and a user's own `cluster` source wins.
+render ksrc-override templates/collector/configmap.yaml "${RBAC_DEFAULT_ARGS[@]}" \
+  --set-json 'collector.product.features=["reporting"]' \
+  --set-json 'collector.product.sources.definitions=[{"name":"portal","kind":"mongo","params":{}}]'
+assert_rbac_has "collector sources: overriding features and definitions still gets the Kubernetes source and features" ksrc-override \
+  'name: portal' 'name: cluster' 'kind: kubernetes' 'k8s_state' 'k8s_usage' 'k8s_events' 'reporting'
+render ksrc-user-cluster templates/collector/configmap.yaml "${RBAC_DEFAULT_ARGS[@]}" \
+  --set-json 'collector.product.sources.definitions=[{"name":"cluster","kind":"kubernetes","params":{"access":"kubeconfig","namespaces":["mine"]}}]'
+if [ "$(grep -c 'name: cluster' "$RENDER_DIR/ksrc-user-cluster.yaml")" = 1 ] && grep -Fq mine "$RENDER_DIR/ksrc-user-cluster.yaml"; then
+  pass "collector sources: a user-defined cluster source replaces the chart's"
+else
+  fail "collector sources: a user-defined cluster source replaces the chart's"
+fi
+render ksrc-off templates/collector/configmap.yaml "${RBAC_DEFAULT_ARGS[@]}" --set collector.kubernetes.enabled=false
+if grep -Fq 'kind: kubernetes' "$RENDER_DIR/ksrc-off.yaml" || grep -Fq k8s_state "$RENDER_DIR/ksrc-off.yaml"; then
+  fail "collector sources: kubernetes.enabled=false adds no Kubernetes source or features"
+else
+  pass "collector sources: kubernetes.enabled=false adds no Kubernetes source or features"
+fi
+render ksrc-legacy templates/collector/configmap.yaml "${RBAC_DEFAULT_ARGS[@]}" --set collector.product.sources.enabled=false
+assert_rbac_has "collector sources: sources.enabled=false falls back to hints.storage" ksrc-legacy 'hints:' 'mode: mongo'
+assert_not_rendered "collector RBAC: sources.enabled=false adds no Role" templates/collector/role.yaml "${RBAC_DEFAULT_ARGS[@]}" --set collector.product.sources.enabled=false
+render rbac-user-plus-default templates/collector/role.yaml "${RBAC_DEFAULT_ARGS[@]}" --set-json 'collector.rbac.namespaced.rules=[{"apiGroups":[""],"resources":["configmaps"]}]'
+assert_rbac_has "collector RBAC: user rules are added to the chart's, not replacing them" rbac-user-plus-default '- configmaps' '- pods' '- jobs'
 assert_rbac_has "collector sources: defaults render the portal Mongo and cluster Kubernetes sources" ksrc-default \
   'sources:' 'name: portal' 'kind: mongo' 'name: cluster' 'kind: kubernetes' '{{env.POD_NAMESPACE}}' 'k8s_state' 'k8s_usage' 'k8s_events' 'reporting' 'billing'
 k8s_defs() { # k8s_defs <access> <namespaces json>

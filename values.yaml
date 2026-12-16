@@ -1095,9 +1095,6 @@ collector:
     features:
     - reporting
     - billing
-    - k8s_state
-    - k8s_usage
-    - k8s_events
     sources:
       enabled: true
       definitions:
@@ -1106,21 +1103,20 @@ collector:
         params:
           connectionString: '{{env.HELPDESK_MONGO_CONNECTION_STRING}}'
           database: '{{env.HELPDESK_TARGET_MONGO_DATABASE}}'
-      # The name `cluster` is what the control plane's k8s_* workloads require (requiredSources).
-      - name: cluster
-        kind: kubernetes
-        params:
-          access: in_cluster
-          namespaces:
-          - '{{env.POD_NAMESPACE}}'
-  serviceAccount:
-    create: true
-    name: ''
-    irsaRoleArn: ''
-    annotations: {}
-  rbac:
-    namespaced:
-      rules:
+  # Kubernetes collection (the k8s_state, k8s_usage and k8s_events workloads). While enabled, and while
+  # product.sources.enabled, the chart ADDS the pieces below on top of whatever product.features,
+  # product.sources.definitions and rbac.*.rules you set, so overriding those lists never switches Kubernetes
+  # collection off. Set enabled=false to opt out.
+  kubernetes:
+    enabled: true
+    # The control plane's k8s_* workloads require a kubernetes source with exactly this name.
+    sourceName: cluster
+    features:
+    - k8s_state
+    - k8s_usage
+    - k8s_events
+    rbac:
+      namespaced:
       - apiGroups: [""]
         resources: [pods, events, persistentvolumeclaims, services]
       - apiGroups: [apps]
@@ -1135,13 +1131,22 @@ collector:
         resources: [targetgroupbindings]
       - apiGroups: [metrics.k8s.io]
         resources: [pods]
-    cluster:
-      enabled: true
-      rules:
+      cluster:
       - apiGroups: [""]
         resources: [nodes, persistentvolumes]
       - apiGroups: [metrics.k8s.io]
         resources: [nodes]
+  serviceAccount:
+    create: true
+    name: ''
+    irsaRoleArn: ''
+    annotations: {}
+  rbac:
+    namespaced:
+      rules: []
+    cluster:
+      enabled: true
+      rules: []
   resources:
     requests:
       cpu: 10m
