@@ -2770,7 +2770,7 @@ KSRC=(--set collector.product.sources.enabled=true)
 # Defaults: Mongo and Kubernetes sources preconfigured, with the features the control plane's k8s_* workloads require.
 render ksrc-default templates/collector/configmap.yaml "${RBAC_ARGS[@]}"
 assert_rbac_has "collector sources: defaults render the portal Mongo and cluster Kubernetes sources" ksrc-default \
-  'sources:' 'name: portal' 'kind: mongo' 'name: cluster' 'kind: kubernetes' '{{env.POD_NAMESPACE}}' 'k8s_state' 'k8s_usage' 'k8s_events' 'reporting' 'billing'
+  'sources:' 'name: portal' 'kind: mongo' 'name: cluster' 'kind: kubernetes' '{{env.POD_NAMESPACE}}' 'k8s_state' 'k8s_usage' 'k8s_events' 'reporting' 'billing' 'extension_engagement' 'entity_graph' 'audit_api_usage'
 k8s_defs() { # k8s_defs <access> <namespaces json>
   printf '[{"name":"cluster","kind":"kubernetes","params":{"access":"%s","namespaces":%s}}]' "$1" "$2"
 }
