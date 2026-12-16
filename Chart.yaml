@@ -4,7 +4,7 @@ description: >-
   DuploCloud AI: the AI agent, backend, frontend and MCP servers, with MongoDB, ClickHouse and optional
   Langfuse observability.
 type: application
-version: 1.0.0
+version: 1.0.2
 appVersion: "0.2.24.1"
 home: https://duplocloud.com
 sources:
@@ -17,6 +17,9 @@ keywords:
 maintainers:
   - name: DuploCloud
     url: https://duplocloud.com
+# Oldest integrated portal this chart runs against. The upgrader holds a move when the install's portal is older.
+annotations:
+  duplocloud.com/min-portal-version: "2025.11@2026-12-15T18:29:44Z"
 
 dependencies:
   # DuploCloud's quay.io fork of Bitnami mongodb 15.6.26, not the Bitnami repo. Two
