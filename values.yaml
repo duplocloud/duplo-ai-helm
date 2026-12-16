@@ -1095,6 +1095,9 @@ collector:
     features:
     - reporting
     - billing
+    - extension_engagement
+    - entity_graph
+    - audit_api_usage
     - k8s_state
     - k8s_usage
     - k8s_events
