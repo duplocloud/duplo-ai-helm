@@ -836,7 +836,7 @@ duploAgent:
     enabled: true
     image:
       repository: quay.io/duplocloud/docker
-      tag: 29.9.3-dind-p3
+      tag: 29.9.3-dind-p4
       pullPolicy: IfNotPresent
     resources:
       requests:
