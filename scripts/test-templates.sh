@@ -2896,8 +2896,8 @@ echo
 echo "Upgrader bootstrap hook"
 
 # helm template cannot see lookup, so the managed-image skip is asserted on the template itself.
-if grep -q 'duplo-helpdesk-upgrader' "$CHART_DIR/templates/upgrader-bootstrap/_helpers.tpl" \
-  && grep -q 'duplo-ai-upgrader' "$CHART_DIR/templates/upgrader-bootstrap/_helpers.tpl"; then
+if grep -qF 'contains "duplo-helpdesk-upgrader" $cimage' "$CHART_DIR/templates/upgrader-bootstrap/_helpers.tpl" \
+  && grep -qF 'contains "duplo-ai-upgrader" $cimage' "$CHART_DIR/templates/upgrader-bootstrap/_helpers.tpl"; then
   pass "bootstrap: either upgrader image name counts as already managed"
 else
   fail "bootstrap: either upgrader image name counts as already managed"
