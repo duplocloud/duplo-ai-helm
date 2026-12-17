@@ -24,7 +24,7 @@ permissions:
 
 env:
   REPO: quay.io/duplocloud/docker
-  TAG: 29.9.3-dind-p3
+  TAG: 29.9.3-dind-p4
   GRYPE: anchore/grype:v0.121.3@sha256:13113eeceab017260370cf540e1d25442c59665fd07d1b09b66d63bb0c282887
   TRIVY: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
 
@@ -77,6 +77,14 @@ jobs:
         run: |
           set -euo pipefail
           zlib=$(docker run --rm --entrypoint apk "$REF" list -I zlib)
+          busybox=$(docker run --rm --entrypoint apk "$REF" list -I busybox)
+          busybox_ver=${busybox%% *}
+          busybox_ver=${busybox_ver#busybox-}
+          busybox_cmp=$(docker run --rm --entrypoint apk "$REF" version -t "$busybox_ver" 1.37.0-r32)
+          [ "$busybox_cmp" != '<' ] || {
+            echo "::error::busybox $busybox_ver is below 1.37.0-r32 (CVE-2026-140044 floor)"
+            exit 1
+          }
           docker run --rm --network host -e GRYPE_REGISTRY_INSECURE_USE_HTTP=true -v "$RUNNER_TEMP/grype:/root/.cache/grype" \
             "$GRYPE" "registry:$REF" -o json >"$RUNNER_TEMP/grype.json"
           docker run --rm --network host -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
@@ -85,8 +93,9 @@ jobs:
             | "\(.vulnerability.id) \(.artifact.name) \(.artifact.version) \(.artifact.locations[0].path)"' "$RUNNER_TEMP/grype.json")
           trivy=$(jq -r '.Results[]? | .Target as $t | .Vulnerabilities[]? | select(.Severity == "CRITICAL")
             | "\(.VulnerabilityID) \(.PkgName) \(.InstalledVersion) \($t)"' "$RUNNER_TEMP/trivy.json")
-          printf '| Platform | zlib | Grype Critical | Trivy Critical |\n| --- | --- | --- | --- |\n| linux/%s | %s | %s | %s |\n' \
-            "$ARCH" "$zlib" "$(grep -c . <<<"$grype" || true)" "$(grep -c . <<<"$trivy" || true)" >>"$GITHUB_STEP_SUMMARY"
+          printf '| Platform | zlib | busybox | Grype Critical | Trivy Critical |\n' >>"$GITHUB_STEP_SUMMARY"
+          printf '| --- | --- | --- | --- | --- |\n| linux/%s | %s | %s | %s | %s |\n' \
+            "$ARCH" "$zlib" "$busybox" "$(grep -c . <<<"$grype" || true)" "$(grep -c . <<<"$trivy" || true)" >>"$GITHUB_STEP_SUMMARY"
           [ -z "$grype$trivy" ] || { printf '%s\n' "$grype" "$trivy" | sed '/^$/d; s/^/::error::Critical: /'; exit 1; }
 
       - name: Smoke
