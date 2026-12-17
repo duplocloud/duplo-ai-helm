@@ -3042,9 +3042,13 @@ ub_has "bootstrap: the Job runs the upgrader image at bootstrapVersion" ub-defau
   "image: \"quay.io/duplocloud/duplo-helpdesk-upgrader:$ub_ver\""
 ub_has "bootstrap: the Job runs the binary's -bootstrap entrypoint" ub-default '- -bootstrap'
 for pair in RELEASE_NAME=helpdesk UPGRADER_RELEASE_NAME=helpdesk-upgrader "BOOTSTRAP_VERSION=$ub_ver" \
-  CHART_RELEASE_OCI_URL=oci://quay.io/duplocloud/helpdesk-upgrader BOOTSTRAP_VALUES_FILE=/etc/upgrader-bootstrap/values.yaml HOME=/tmp; do
+  BOOTSTRAP_CHART_DIGEST= CHART_RELEASE_OCI_URL=oci://quay.io/duplocloud/helpdesk-upgrader \
+  BOOTSTRAP_VALUES_FILE=/etc/upgrader-bootstrap/values.yaml HOME=/tmp; do
   ub_env_is "bootstrap: the Job sets $pair" ub-default "$pair"
 done
+ub_render ub-chart-digest --set upgrader.bootstrap.chartDigest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+ub_env_is "bootstrap: a chartDigest sets BOOTSTRAP_CHART_DIGEST" ub-chart-digest \
+  BOOTSTRAP_CHART_DIGEST=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 for pair in NAMESPACE:metadata.namespace POD_NAME:metadata.name; do
   if grep -A3 -x "            - name: ${pair%%:*}" "$RENDER_DIR/ub-default.yaml" | grep -qF "fieldPath: ${pair#*:}"; then
     pass "bootstrap: ${pair%%:*} comes from the downward API"

@@ -1319,6 +1319,7 @@ upgrader:
     releaseName: helpdesk-upgrader
     chartRef: oci://quay.io/duplocloud/helpdesk-upgrader
     bootstrapVersion: 0.6.28
+    chartDigest: ''
     image:
       repository: quay.io/duplocloud/duplo-helpdesk-upgrader
       digest: ''
