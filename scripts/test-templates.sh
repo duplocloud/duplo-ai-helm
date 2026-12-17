@@ -3513,6 +3513,116 @@ render mcp-port templates/helpdesk-mcp/deployment.yaml --set backend.service.por
 assert_has "the spec URL follows the backend Service's name and port" mcp-port \
   'value: "http://hd-backend:8080/swagger/v1/swagger.json"'
 
+echo
+echo "customer pod hooks: priorityClassName and extraVolumes / extraVolumeMounts / extraInitContainers (DUPLOAI-6282)"
+# Every workload takes the same four customer-owned values, so a customer can mount a CA, add an init container or set a
+# priority class without a patch. They are purely additive: the chart's own entries render first and are untouched, and
+# with none of them set the pod spec carries no trace of them.
+HOOK_ENABLE=(
+  --set coreMcp.enabled=true
+  --set config.duploMasterUrl=https://example.test
+  --set duploAgent.enabled=true
+  --set helpdeskMcp.enabled=true
+  --set installer.enabled=true
+  --set slackBackend.enabled=true
+  --set teamsBackend.enabled=true
+  --set xterm.enabled=true
+  --set qdrant.enabled=true
+  --set collector.enabled=true
+  --set bedrockSubscription.enabled=true
+  --set mongodbBackup.enabled=true
+  --set secrets.authProvisioningToken=dahp_x
+  --set firstRunSetup.llm.bedrock.iamRoleArn=arn:aws:iam::1:role/r
+  --set config.infraRegion=eu-west-1
+)
+# <values path>|<template>. Pods that run as more than one workload share a template, never a values path.
+HOOK_PODS=(
+  "backend|templates/backend/deployment.yaml"
+  "duploAgent|templates/duplo-agent/deployment.yaml"
+  "helpdeskMcp|templates/helpdesk-mcp/deployment.yaml"
+  "coreMcp|templates/core-mcp/deployment.yaml"
+  "collector|templates/collector/deployment.yaml"
+  "frontend|templates/frontend/deployment.yaml"
+  "xterm|templates/xterm/deployment.yaml"
+  "slackBackend|templates/slack-backend/deployment.yaml"
+  "teamsBackend|templates/teams-backend/deployment.yaml"
+  "qdrant|templates/qdrant/statefulset.yaml"
+  "installer|templates/installer/statefulset.yaml"
+  "clickhouse|templates/clickhouse/statefulset.yaml"
+  "mongodb.selfHosted|templates/mongodb/statefulset.yaml"
+)
+HOOK_JOBS=(
+  "firstRunSetup|templates/first-run-setup/job.yaml"
+  "bedrockSubscription|templates/bedrock-subscription/job.yaml"
+  "mongodbBackup|templates/mongodb-backup/cronjob.yaml"
+)
+
+for entry in "${HOOK_PODS[@]}" "${HOOK_JOBS[@]}"; do
+  path="${entry%%|*}"
+  template="${entry#*|}"
+  name="hook-$(basename "$(dirname "$template")")"
+  render "$name-off" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}"
+  assert_lacks "$path: no priorityClassName unless set" "$name-off" 'priorityClassName'
+  assert_lacks "$path: no extra hooks unless set" "$name-off" 'extra-(init|vol)'
+done
+for entry in "${HOOK_PODS[@]}"; do
+  path="${entry%%|*}"
+  template="${entry#*|}"
+  name="hook-$(basename "$(dirname "$template")")"
+  render "$name-on" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" \
+    --set "$path.priorityClassName=hook-pc" \
+    --set "$path.extraInitContainers[0].name=extra-init" \
+    --set "$path.extraInitContainers[0].image=busybox" \
+    --set "$path.extraVolumes[0].name=extra-vol" \
+    --set "$path.extraVolumes[0].emptyDir.sizeLimit=1Mi" \
+    --set "$path.extraVolumeMounts[0].name=extra-vol" \
+    --set "$path.extraVolumeMounts[0].mountPath=/extra"
+  assert_has "$path: priorityClassName renders" "$name-on" 'priorityClassName: "hook-pc"'
+  assert_has "$path: extraInitContainers render" "$name-on" 'name: extra-init'
+  assert_has "$path: extraVolumes render" "$name-on" 'name: extra-vol'
+  assert_has "$path: extraVolumeMounts render" "$name-on" 'mountPath: /extra'
+done
+for entry in "${HOOK_JOBS[@]}"; do
+  path="${entry%%|*}"
+  template="${entry#*|}"
+  name="hook-$(basename "$(dirname "$template")")"
+  render "$name-on" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" --set "$path.priorityClassName=hook-pc"
+  assert_has "$path: Job priorityClassName renders" "$name-on" 'priorityClassName: "hook-pc"'
+done
+
+# langfuse-stack pins its sub-chart fullnameOverrides to release "helpdesk", so this one can't go through render().
+helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" \
+  --show-only templates/langfuse-proxy/deployment.yaml \
+  --set langfuse-stack.enabled=true \
+  --set langfuse-stack.langfuse.nextauth.url=https://langfuse.example.test \
+  --set langfuseProxy.hostname=langfuse.example.test \
+  --set langfuseProxy.portalHost=https://example.test \
+  --set clickhouse.enabled=true --set clickhouse.auth.password=ci-placeholder \
+  --set langfuseProxy.priorityClassName=hook-pc \
+  --set 'langfuseProxy.extraInitContainers[0].name=extra-init' --set 'langfuseProxy.extraInitContainers[0].image=busybox' \
+  --set 'langfuseProxy.extraVolumes[0].name=extra-vol' --set 'langfuseProxy.extraVolumes[0].emptyDir.sizeLimit=1Mi' \
+  --set 'langfuseProxy.extraVolumeMounts[0].name=extra-vol' --set 'langfuseProxy.extraVolumeMounts[0].mountPath=/extra' \
+  > "$RENDER_DIR/hook-langfuse-proxy.yaml"
+assert_has "langfuseProxy: priorityClassName renders" hook-langfuse-proxy 'priorityClassName: "hook-pc"'
+assert_has "langfuseProxy: extraInitContainers render" hook-langfuse-proxy 'name: extra-init'
+assert_has "langfuseProxy: extraVolumes render" hook-langfuse-proxy 'name: extra-vol'
+assert_has "langfuseProxy: extraVolumeMounts render" hook-langfuse-proxy 'mountPath: /extra'
+
+# The extras come after the chart's own entries and never displace them, with the custom CA wired in as well.
+render hook-order templates/helpdesk-mcp/deployment.yaml "${CA_INLINE[@]}" \
+  --set 'helpdeskMcp.extraInitContainers[0].name=extra-init' --set 'helpdeskMcp.extraInitContainers[0].image=busybox' \
+  --set 'helpdeskMcp.extraVolumes[0].name=extra-vol' --set 'helpdeskMcp.extraVolumes[0].emptyDir.sizeLimit=1Mi' \
+  --set 'helpdeskMcp.extraVolumeMounts[0].name=extra-vol' --set 'helpdeskMcp.extraVolumeMounts[0].mountPath=/extra'
+hook_order() { # <label> <first> <second>: <first> appears before <second> in the render
+  local first second
+  first="$(grep -n -m1 -- "$2" "$RENDER_DIR/hook-order.yaml" | cut -d: -f1)"
+  second="$(grep -n -m1 -- "$3" "$RENDER_DIR/hook-order.yaml" | cut -d: -f1)"
+  if [ -n "$first" ] && [ -n "$second" ] && [ "$first" -lt "$second" ]; then pass "$1"; else fail "$1" "$2 line ${first:-none}, $3 line ${second:-none}"; fi
+}
+hook_order "the chart's CA init container renders before extraInitContainers" 'name: custom-ca-bundle' 'name: extra-init'
+hook_order "the chart's CA volume renders before extraVolumes" 'name: custom-ca-source' 'name: extra-vol'
+hook_order "the chart's CA mount renders before extraVolumeMounts" 'mountPath: /etc/ssl/custom-ca' 'mountPath: /extra'
+
 if [ "$failures" -ne 0 ]; then
   printf '\n%d assertion(s) failed\n' "$failures"
   exit 1

@@ -26,6 +26,9 @@ spec:
         app.kubernetes.io/component: bedrock-subscription
     spec:
       restartPolicy: OnFailure
+      {{- with .Values.bedrockSubscription.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       serviceAccountName: {{ include "duplo-ai-helpdesk.bedrockSubscription.serviceAccountName" . }}
       {{- with include "duplo-ai-helpdesk.nodeSelector" (list . .Values.bedrockSubscription.nodeSelector) | fromYaml }}
       nodeSelector:

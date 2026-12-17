@@ -50,10 +50,13 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "duplo-ai-helpdesk.serviceAccountName" . }}
+      {{- with .Values.backend.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       securityContext:
         {{- include "duplo-ai-helpdesk.podSecurityContext" (dict "ctx" . "podSecurityContext" .Values.backend.podSecurityContext) | nindent 8 }}
       {{- $mongoInCluster := include "duplo-ai-helpdesk.mongoInCluster" . }}
-      {{- if or $mongoInCluster .Values.backend.initContainer.enabled $customCA }}
+      {{- if or $mongoInCluster .Values.backend.initContainer.enabled $customCA .Values.backend.extraInitContainers }}
       initContainers:
       {{- end }}
       {{- if $mongoInCluster }}
@@ -114,6 +117,9 @@ spec:
       {{- end }}
       {{- if $customCA }}
         {{- include "duplo-ai-helpdesk.customCA.initContainer" (dict "root" $ "component" "backend") | nindent 8 }}
+      {{- end }}
+      {{- with .Values.backend.extraInitContainers }}
+        {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
         - name: backend
@@ -245,7 +251,7 @@ spec:
           {{- if .Values.gracefulDrain.enabled }}
           {{- include "duplo-ai-helpdesk.drainPreStop" .Values.backend | nindent 10 }}
           {{- end }}
-          {{- if or .Values.backend.persistence.enabled $customCA }}
+          {{- if or .Values.backend.persistence.enabled $customCA .Values.backend.extraVolumeMounts }}
           volumeMounts:
           {{- end }}
           {{- if .Values.backend.persistence.enabled }}
@@ -271,7 +277,10 @@ spec:
           {{- if $customCA }}
             {{- include "duplo-ai-helpdesk.customCA.volumeMount" (dict "root" $ "component" "backend") | nindent 12 }}
           {{- end }}
-      {{- if or .Values.backend.persistence.enabled $customCA }}
+          {{- with .Values.backend.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- if or .Values.backend.persistence.enabled $customCA .Values.backend.extraVolumes }}
       volumes:
       {{- end }}
       {{- if .Values.backend.persistence.enabled }}
@@ -281,6 +290,9 @@ spec:
       {{- end }}
       {{- if $customCA }}
         {{- include "duplo-ai-helpdesk.customCA.volumes" (dict "root" $ "component" "backend") | nindent 8 }}
+      {{- end }}
+      {{- with .Values.backend.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.backend.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}

@@ -37,8 +37,15 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with .Values.qdrant.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.qdrant.podSecurityContext | nindent 8 }}
+      {{- with .Values.qdrant.extraInitContainers }}
+      initContainers:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: qdrant
           securityContext:
@@ -99,11 +106,20 @@ spec:
             failureThreshold: 6
           resources:
             {{- toYaml .Values.qdrant.resources | nindent 12 }}
-          {{- if .Values.qdrant.persistence.enabled }}
+          {{- if or .Values.qdrant.persistence.enabled .Values.qdrant.extraVolumeMounts }}
           volumeMounts:
+            {{- if .Values.qdrant.persistence.enabled }}
             - name: qdrant-storage
               mountPath: /qdrant/storage
+            {{- end }}
+            {{- with .Values.qdrant.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
+      {{- with .Values.qdrant.extraVolumes }}
+      volumes:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.qdrant.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:

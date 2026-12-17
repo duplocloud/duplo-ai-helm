@@ -1173,6 +1173,56 @@ Not covered: frontend, xterm, langfuse-proxy, Langfuse itself, the `bedrockSubsc
 `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`, not these variables; set it in `duploAgent.extraEnv` to the bundle path
 if the agent runs gcloud through the proxy.
 
+### Customizing pods: `extra*` values and customer-owned fields
+
+Every workload this chart renders can be customized from your own values file, with no post-render patching.
+Two kinds of value are involved, and the name tells you which.
+
+**`extra*` values add to what the chart already renders.** The chart's own entries (its init containers,
+volumes, mounts and environment) always render first and are never altered. Yours are appended after them,
+so a chart upgrade can change the chart's entries without touching yours.
+
+| Value | Appended to | Components |
+|---|---|---|
+| `extraInitContainers` | the pod's init containers | every Deployment and StatefulSet |
+| `extraVolumes` | the pod's volumes | every Deployment and StatefulSet |
+| `extraVolumeMounts` | the main application container's mounts | every Deployment and StatefulSet |
+| `extraEnv` | the main container's environment | backend, duploAgent, helpdeskMcp, coreMcp, collector, langfuseProxy, qdrant, installer |
+
+**Plain names are yours to set and replace the chart's default.** These are `priorityClassName`, `nodeSelector`,
+`tolerations`, `affinity`, `podSecurityContext`, `securityContext` and `resources`.
+xterm and ClickHouse set their security contexts in the chart and expose no `podSecurityContext` or `securityContext` value. `priorityClassName` is empty by default (the pod gets the cluster's default priority) and is also available on the
+`firstRunSetup`, `bedrockSubscription` and `mongodbBackup` Jobs. For self-hosted MongoDB the extra values and
+`priorityClassName` live under `mongodb.selfHosted`, and `priorityClassName` there also covers the Bitnami
+migration Job.
+
+Everything is off by default: with none of these values set, the rendered manifests are identical to a chart
+without them.
+
+Where a component has its own values key, set the value there. For example, to trust an internal CA on the
+frontend, which `global.customCA` does not cover, and run it at a mandatory priority class:
+
+```yaml
+frontend:
+  priorityClassName: best-effort-tier
+  extraVolumes:
+    - name: corp-ca
+      configMap:
+        name: corp-ca
+  extraVolumeMounts:
+    - name: corp-ca
+      mountPath: /etc/ssl/corp
+      readOnly: true
+```
+
+`global.customCA` stays the supported way to trust an extra CA. It builds one combined bundle and sets the
+right variable for each runtime. The `extra*` values are for anything it doesn't cover, such as another
+component or another layout, and you take on the runtime-specific details there.
+
+The init containers, volumes and mounts you add are not validated by the chart. Names must not collide with
+the chart's own (for example `custom-ca-bundle`, `custom-ca-source`), and extras on a component are not applied to
+its sidecars, only to the main container.
+
 ### Langfuse login on an INTEGRATED install
 
 On an INTEGRATED install where users sign in through the DuploCloud portal

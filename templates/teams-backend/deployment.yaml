@@ -38,11 +38,19 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with .Values.teamsBackend.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.teamsBackend.podSecurityContext | nindent 8 }}
-      {{- if $customCA }}
+      {{- if or $customCA .Values.teamsBackend.extraInitContainers }}
       initContainers:
+        {{- if $customCA }}
         {{- include "duplo-ai-helpdesk.customCA.initContainer" (dict "root" $ "component" "teamsBackend") | nindent 8 }}
+        {{- end }}
+        {{- with .Values.teamsBackend.extraInitContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
       containers:
         - name: teams-backend
@@ -85,13 +93,23 @@ spec:
             {{- toYaml .Values.teamsBackend.startupProbe | nindent 12 }}
           resources:
             {{- toYaml .Values.teamsBackend.resources | nindent 12 }}
-          {{- if $customCA }}
+          {{- if or $customCA .Values.teamsBackend.extraVolumeMounts }}
           volumeMounts:
+            {{- if $customCA }}
             {{- include "duplo-ai-helpdesk.customCA.volumeMount" (dict "root" $ "component" "teamsBackend") | nindent 12 }}
+            {{- end }}
+            {{- with .Values.teamsBackend.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
-      {{- if $customCA }}
+      {{- if or $customCA .Values.teamsBackend.extraVolumes }}
       volumes:
+        {{- if $customCA }}
         {{- include "duplo-ai-helpdesk.customCA.volumes" (dict "root" $ "component" "teamsBackend") | nindent 8 }}
+        {{- end }}
+        {{- with .Values.teamsBackend.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.teamsBackend.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}

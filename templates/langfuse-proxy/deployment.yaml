@@ -29,8 +29,15 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with .Values.langfuseProxy.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.langfuseProxy.podSecurityContext | nindent 8 }}
+      {{- with .Values.langfuseProxy.extraInitContainers }}
+      initContainers:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: proxy
           securityContext:
@@ -115,6 +122,9 @@ spec:
             - name: proxy-creds
               mountPath: /hooks/creds.json
               subPath: creds.json
+            {{- with .Values.langfuseProxy.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: post-login
           configMap:
@@ -122,6 +132,9 @@ spec:
         - name: proxy-creds
           secret:
             secretName: langfuse-secrets
+        {{- with .Values.langfuseProxy.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.langfuseProxy.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
