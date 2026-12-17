@@ -2895,6 +2895,14 @@ esac
 echo
 echo "Upgrader bootstrap hook"
 
+# helm template cannot see lookup, so the managed-image skip is asserted on the template itself.
+if grep -qF 'contains "duplo-helpdesk-upgrader" $cimage' "$CHART_DIR/templates/upgrader-bootstrap/_helpers.tpl" \
+  && grep -qF 'contains "duplo-ai-upgrader" $cimage' "$CHART_DIR/templates/upgrader-bootstrap/_helpers.tpl"; then
+  pass "bootstrap: either upgrader image name counts as already managed"
+else
+  fail "bootstrap: either upgrader image name counts as already managed"
+fi
+
 UB_SRC="# Source: helpdesk/templates/upgrader-bootstrap/"
 # The Role-sync cases render the upgrader chart the hook installs, pulled from chartRef at bootstrapVersion, or an
 # unreleased one at UPGRADER_CHART_DIR.
