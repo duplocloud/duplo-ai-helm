@@ -50,7 +50,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "duplo-ai-helpdesk.serviceAccountName" . }}
-      {{- with .Values.backend.priorityClassName }}
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ .Values.backend.priorityClassName) }}
       priorityClassName: {{ . | quote }}
       {{- end }}
       securityContext:

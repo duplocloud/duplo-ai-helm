@@ -491,6 +491,9 @@ jobs:
       - name: Template assertions
         run: ./scripts/test-templates.sh
 
+      - name: Chart copy script test
+        run: ./scripts/test-publish-chart-copy.sh
+
       # The first-run setup Job's script (DUPLOAI-5822), against an in-process fake of the backend's admin API.
       # Stdlib only, so the runner's python3 is enough.
       - name: First-run setup script tests

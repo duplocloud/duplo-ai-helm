@@ -32,7 +32,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.coreMcp.priorityClassName }}
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ .Values.coreMcp.priorityClassName) }}
       priorityClassName: {{ . | quote }}
       {{- end }}
       securityContext:

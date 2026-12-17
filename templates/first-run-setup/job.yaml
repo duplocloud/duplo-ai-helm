@@ -42,7 +42,7 @@ spec:
         {{- end }}
     spec:
       restartPolicy: Never
-      {{- with $f.priorityClassName }}
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ $f.priorityClassName) }}
       priorityClassName: {{ . | quote }}
       {{- end }}
       {{- if or (eq $provider "azurefoundry") (eq $provider "gcpvertex") (eq $provider "bedrock") }}

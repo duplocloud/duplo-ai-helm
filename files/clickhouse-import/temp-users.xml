@@ -1,0 +1,34 @@
+<!--
+Users of the temporary ClickHouse server in temp-server.xml. One user, reachable only from inside the import Job's
+pod, which is also the only place the server listens. The profile matches the chart's low-memory profile.
+-->
+<clickhouse>
+    <profiles>
+        <default>
+            <max_threads>2</max_threads>
+            <max_memory_usage>536870912</max_memory_usage>
+            <max_bytes_before_external_sort>268435456</max_bytes_before_external_sort>
+            <max_bytes_before_external_group_by>268435456</max_bytes_before_external_group_by>
+            <!-- The copy gathers rows into blocks of up to this size, and the new server, which receives this setting
+                 with the query, does the same. Each side holds a few copies of a block (gathered, split by partition,
+                 sorted). A few copies of a 256 MiB block, the default, exceed the 512 MiB above. With 16 MiB the new
+                 server peaks near 280 MiB, measured with the large_table_copies_within_memory case of
+                 scripts/test-clickhouse-import.sh on 312 MiB and 1 GiB of rows. -->
+            <min_insert_block_size_bytes>16777216</min_insert_block_size_bytes>
+        </default>
+    </profiles>
+    <users>
+        <default>
+            <password></password>
+            <networks>
+                <ip>127.0.0.1</ip>
+                <ip>::1</ip>
+            </networks>
+            <profile>default</profile>
+            <quota>default</quota>
+        </default>
+    </users>
+    <quotas>
+        <default></default>
+    </quotas>
+</clickhouse>

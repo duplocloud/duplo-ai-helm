@@ -39,7 +39,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.collector.priorityClassName }}
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ .Values.collector.priorityClassName) }}
       priorityClassName: {{ . | quote }}
       {{- end }}
       securityContext:

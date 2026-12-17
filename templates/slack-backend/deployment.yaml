@@ -38,7 +38,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.slackBackend.priorityClassName }}
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ .Values.slackBackend.priorityClassName) }}
       priorityClassName: {{ . | quote }}
       {{- end }}
       securityContext:

@@ -479,6 +479,50 @@ revision hash, and a label value stops at 63. The Service keeps the full [releas
 {{- end -}}
 
 {{/*
+The data claim the Bitnami ClickHouse sub-chart of chart 0.2.x left behind: data-<sub-chart fullname>-shard0-0. The
+sub-chart's fullname was the release name when that already held "clickhouse", else [release]-clickhouse, cut to 63.
+clickhouse.bitnamiClaim names the claim instead, when it has another name or the chart renders without the cluster.
+*/}}
+{{- define "duplo-ai-helpdesk.clickhouse.bitnamiClaim" -}}
+{{- $fullname := ternary .Release.Name (printf "%s-clickhouse" .Release.Name) (contains "clickhouse" .Release.Name) -}}
+{{- .Values.clickhouse.bitnamiClaim | default (printf "data-%s-shard0-0" ($fullname | trunc 63 | trimSuffix "-")) -}}
+{{- end -}}
+
+{{/*
+"true" when this release should copy the Bitnami ClickHouse history into the chart's ClickHouse: the bundled server
+keeps its data on a claim of its own, clickhouse.migrateFromBitnami is on, and the old claim is named in
+clickhouse.bitnamiClaim or found by lookup. Renders the import ConfigMap and Job (templates/clickhouse/import-bitnami-*).
+Empty again once the import Job of an earlier upgrade has succeeded with the same inputs: Helm keeps that Job, and
+lookup finds it, so later upgrades start no pod on the old claim. Deleting the Job makes the next upgrade run it again.
+*/}}
+{{- define "duplo-ai-helpdesk.clickhouse.importFromBitnami" -}}
+{{- $ch := .Values.clickhouse -}}
+{{- if and $ch.enabled $ch.migrateFromBitnami $ch.persistence.enabled (not $ch.persistence.existingClaim) -}}
+{{- if or $ch.bitnamiClaim (lookup "v1" "PersistentVolumeClaim" .Release.Namespace (include "duplo-ai-helpdesk.clickhouse.bitnamiClaim" .)) -}}
+{{- $job := lookup "batch/v1" "Job" .Release.Namespace (include "duplo-ai-helpdesk.clickhouse.importName" .) -}}
+{{- $succeeded := ge (int (dig "status" "succeeded" 0 $job)) 1 -}}
+{{- $sameInputs := eq (dig "metadata" "annotations" "duplocloud.net/clickhouse-import-inputs" "" $job) (include "duplo-ai-helpdesk.clickhouse.importInputs" .) -}}
+{{- if not (and $succeeded $sameInputs) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Name of the import Job and its ConfigMap. */}}
+{{- define "duplo-ai-helpdesk.clickhouse.importName" -}}
+{{- printf "%s-clickhouse-import" (include "duplo-ai-helpdesk.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+What a finished import depended on: the old claim, and whether Langfuse was on (with Langfuse off the langfuse database
+is not copied). The import Job carries it as an annotation; a change here runs the import again.
+*/}}
+{{- define "duplo-ai-helpdesk.clickhouse.importInputs" -}}
+{{- printf "%s langfuse=%v" (include "duplo-ai-helpdesk.clickhouse.bitnamiClaim" .) (index .Values "langfuse-stack" "enabled") -}}
+{{- end -}}
+
+{{/*
 Governing Service for the StatefulSet. The Bitnami chart published this name, with the same 63-character truncation, so
 an upgrade updates that Service instead of creating a second one.
 */}}
@@ -1202,6 +1246,66 @@ app.kubernetes.io/component: core-mcp
 {{- end }}
 
 {{/*
+Shared DHI SSO proxy bits (xterm.proxy and langfuseProxy). The init renderer
+accepts URL characters only. PORTAL_HOST is an Origin (no path or trailing
+slash). BACKEND_URL is a proxy_pass target and may carry a path. Empty portal
+passes the template (CI renders defaults) and stops the pod at the init
+container with the value named.
+
+Call with dict key, portal, backend. key is the values path for fail messages
+(e.g. "xterm.proxy" or "langfuseProxy").
+*/}}
+{{- define "duplo-ai-helpdesk.ssoProxy.validateUrls" -}}
+{{- $urlRe := "^https?://[A-Za-z0-9._~:/?@%+=&,-]+$" -}}
+{{- $originRe := "^https?://[^/?#]+$" -}}
+{{- $portalMsg := "%s.portalHost (or config.authFrontendBaseUrl) must be a plain http(s) origin with no path or trailing slash, got %q" -}}
+{{- if and .portal (not (regexMatch $originRe .portal)) -}}
+{{- fail (printf $portalMsg .key .portal) -}}
+{{- end -}}
+{{- if not (regexMatch $urlRe .backend) -}}
+{{- fail (printf "%s.backendUrl must be a plain http(s) URL, got %q" .key .backend) -}}
+{{- end -}}
+{{- end }}
+
+{{/* emptyDirs for render output, nginx writable paths, and the auth app /tmp */}}
+{{- define "duplo-ai-helpdesk.ssoProxy.volumes" -}}
+- name: proxy-rendered
+  emptyDir: {}
+- name: proxy-nginx-cache
+  emptyDir: {}
+- name: proxy-nginx-run
+  emptyDir: {}
+- name: proxy-nginx-tmp
+  emptyDir: {}
+- name: proxy-app-tmp
+  emptyDir: {}
+{{- end }}
+
+{{/* nginx container mounts of the shared SSO emptyDirs */}}
+{{- define "duplo-ai-helpdesk.ssoProxy.nginxVolumeMounts" -}}
+- name: proxy-rendered
+  mountPath: /etc/nginx/rendered
+  readOnly: true
+- name: proxy-nginx-cache
+  mountPath: /var/cache/nginx
+- name: proxy-nginx-run
+  mountPath: /run/nginx
+- name: proxy-nginx-tmp
+  mountPath: /tmp
+{{- end }}
+
+{{/*
+proxy-app /duplo_auth exec probe. Auth listens on loopback only, so probes are
+exec with the image's python. Call with dict initialDelaySeconds, periodSeconds.
+*/}}
+{{- define "duplo-ai-helpdesk.ssoProxy.appProbe" -}}
+exec:
+  command: ["/opt/venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/duplo_auth', timeout=3)"]
+initialDelaySeconds: {{ .initialDelaySeconds }}
+periodSeconds: {{ .periodSeconds }}
+{{- end }}
+
+{{/*
 Langfuse SSO proxy selector labels
 */}}
 {{- define "duplo-ai-helpdesk.langfuseProxy.selectorLabels" -}}
@@ -1904,4 +2008,14 @@ above the 3 s the backend allows its own database check.
 {{- if not $probe.timeoutSeconds }}{{- $_ := set $probe "timeoutSeconds" 4 -}}{{- end -}}
 {{- end -}}
 {{- toYaml $probe -}}
+{{- end }}
+
+{{/*
+priorityClassName for a pod: the component's own value, else global.priorityClassName, else none.
+A component's value wins, so one component can run at a different priority from the rest.
+Usage: include "duplo-ai-helpdesk.priorityClassName" (list $ .Values.backend.priorityClassName)
+*/}}
+{{- define "duplo-ai-helpdesk.priorityClassName" -}}
+{{- $root := index . 0 -}}
+{{- index . 1 | default (($root.Values.global).priorityClassName) | default "" -}}
 {{- end }}

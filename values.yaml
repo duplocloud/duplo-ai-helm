@@ -12,6 +12,8 @@ busyboxImage:
   pullPolicy: IfNotPresent
 global:
   nodeSelector: {}
+  # Default priorityClassName for every pod and Job this chart renders. A component's own priorityClassName wins.
+  priorityClassName: ''
   customCA:
     enabled: false
     existingConfigMap: ''
@@ -59,7 +61,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.2.2-68e34ef69
+    tag: dev-1.3.0-23eb1aae2
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -170,7 +172,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 2463607d50a310443fab20ceaec90ec77d5f614f-linux-amd64
+    tag: eaf2ca0c37a0a349f3b0d98ace5d7f4b968e147c-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -422,9 +424,12 @@ clickhouse:
     enabled: true
     size: 20Gi
     storageClass: ''
+    useMongoStorageClass: true
     accessModes:
     - ReadWriteOnce
     existingClaim: ''
+  migrateFromBitnami: true
+  bitnamiClaim: ''
 externalClickhouse:
   connectionUrl: ''
   existingSecret: ''
@@ -443,7 +448,7 @@ xterm:
     targetPort: 8080
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: dev-0.1.2-bbce8b0
+    tag: dev-0.1.2-ec1fe3c
     pullPolicy: IfNotPresent
   privileged: false
   resources: {}
@@ -464,7 +469,7 @@ xterm:
     resources: {}
     appResources: {}
     initResources: {}
-    securityContext:
+    securityContext: &id002
       runAsNonRoot: true
       runAsUser: 65532
       runAsGroup: 65532
@@ -494,6 +499,9 @@ langfuse-stack:
           key: nextauthSecret
     features:
       signUpDisabled: true
+    pod:
+      annotations:
+        duplocloud.net/clickhouse-server: chart-owned
     additionalEnv:
     - name: LANGFUSE_INIT_ORG_ID
       value: duplo
@@ -602,12 +610,16 @@ langfuseProxy:
   replicaCount: 1
   image:
     repository: quay.io/duplocloud/duplo-ai-sso-proxy
-    tag: v1.0.3
+    tag: v1.0.4
+    pullPolicy: IfNotPresent
+  nginxImage:
+    repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
+    tag: v1.0.4
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
     port: 80
-    targetPort: 80
+    targetPort: 8080
   portalHost: ''
   loginRedirectUrl: ''
   workspaceId: ''
@@ -624,30 +636,32 @@ langfuseProxy:
     enabled: true
     frameAncestors: ''
   resources: {}
+  appResources: {}
+  initResources: {}
   livenessProbe:
     httpGet:
       path: /health
-      port: 80
+      port: http
     initialDelaySeconds: 10
     periodSeconds: 10
     failureThreshold: 3
   readinessProbe:
     httpGet:
       path: /health
-      port: 80
+      port: http
     initialDelaySeconds: 5
     periodSeconds: 10
     failureThreshold: 3
-  extraEnv:
-  - name: ALLOWED_ROLES
-    value: Administrator
+  # Roles the post-login hook lets in. Rendered as ALLOWED_ROLES ahead of extraEnv, which stays empty and yours.
+  allowedRoles: Administrator
+  extraEnv: []
   extraVolumes: []
   extraVolumeMounts: []
   extraInitContainers: []
   priorityClassName: ""
   podAnnotations: {}
   podSecurityContext: {}
-  securityContext: {}
+  securityContext: *id002
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -746,7 +760,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-ff70b50
+    tag: dev-0.1.2-2a1e4fe
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 7200
@@ -891,7 +905,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: dev-0.1.5-475f3e2
+    tag: dev-0.1.5-b3d30b2
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -946,7 +960,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: dev-0.1.5-475f3e2
+    tag: dev-0.1.5-b3d30b2
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1012,7 +1026,7 @@ helpdeskMcp:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: dev-0.1.0-2bd6314
+    tag: dev-0.1.0-12ff3d3
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1114,7 +1128,7 @@ collector:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: dev-1eab994af8ecf6315952bfd260565334c27237c0
+    tag: dev-400ad2990441c3b1fd7913a31c571bec20601925
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -1369,6 +1383,8 @@ upgrader:
     releaseName: helpdesk-upgrader
     chartRef: oci://quay.io/duplocloud/helpdesk-upgrader
     bootstrapVersion: 0.6.28
+    priorityClassName: ''
+    chartDigest: ''
     image:
       repository: quay.io/duplocloud/duplo-helpdesk-upgrader
       digest: ''

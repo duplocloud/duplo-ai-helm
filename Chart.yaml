@@ -17,6 +17,8 @@ keywords:
 maintainers:
   - name: DuploCloud
     url: https://duplocloud.com
+annotations:
+  duplocloud.com/min-portal-version: "2025.11@2026-12-15T18:29:44Z"
 
 dependencies:
   # DuploCloud's quay.io fork of Bitnami mongodb 15.6.26, not the Bitnami repo. Two
