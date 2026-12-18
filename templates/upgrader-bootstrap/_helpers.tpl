@@ -29,7 +29,11 @@ lookup is empty under helm template, so a render there always carries them.
 {{- $repo := default "duplo-helpdesk-upgrader" (get $image "repository") }}
 {{- range $cj := (lookup "batch/v1" "CronJob" .Release.Namespace "").items }}
 {{- range $c := dig "spec" "jobTemplate" "spec" "template" "spec" "containers" list $cj }}
-{{- if or (contains "duplo-helpdesk-upgrader" (toString $c.image)) (contains $repo (toString $c.image)) }}{{ $managed = true }}{{ end }}
+{{- /* Either image name counts as managed, so a release on the other name does not get a second hook. */}}
+{{- $cimage := toString $c.image }}
+{{- if or (contains "duplo-helpdesk-upgrader" $cimage) (contains "duplo-ai-upgrader" $cimage) (contains $repo $cimage) }}
+{{- $managed = true }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if not $managed }}true{{ end }}
