@@ -1101,6 +1101,8 @@ collector:
     features:
     - reporting
     - billing
+    - extension_engagement
+    - entity_graph
     sources:
       enabled: false
       definitions:
