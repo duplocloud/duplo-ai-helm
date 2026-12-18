@@ -1,3 +1,7 @@
+# Customer-owned pod fields. extraEnv, extraVolumes, extraVolumeMounts and extraInitContainers are appended after
+# everything the chart renders itself; priorityClassName, nodeSelector, tolerations, affinity, podSecurityContext and
+# securityContext replace the chart's default. The chart never sets any of them on a customer's behalf: see
+# "Customizing pods" in the README and "Chart conventions" in CONTRIBUTING.md before adding to one.
 nameOverride: ''
 fullnameOverride: ''
 imagePullSecrets: []
@@ -8,6 +12,8 @@ busyboxImage:
   pullPolicy: IfNotPresent
 global:
   nodeSelector: {}
+  # Default priorityClassName for every pod and Job this chart renders. A component's own priorityClassName wins.
+  priorityClassName: ''
   customCA:
     enabled: false
     existingConfigMap: ''
@@ -118,6 +124,10 @@ backend:
     name: ''
     irsaRoleArn: ''
     annotations: {}
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ""
   podAnnotations: {}
   podLabels: {}
   podSecurityContext:
@@ -191,6 +201,10 @@ frontend:
     initialDelaySeconds: 5
     periodSeconds: 10
     failureThreshold: 3
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ""
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
@@ -329,6 +343,11 @@ mongodb:
       digest: sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9
       toolsDigest: sha256:a51179ea35275ef04c3ad956b6a04c51e0673d759287d0225d65bb09828e5e9a
     extraArgs: []
+    extraVolumes: []
+    extraVolumeMounts: []
+    extraInitContainers: []
+    # Also applied to the Bitnami-migration dump Job.
+    priorityClassName: ""
     resources:
       requests:
         cpu: 500m
@@ -343,6 +362,7 @@ mongodb:
     enabled: false
 mongodbBackup:
   enabled: true
+  priorityClassName: ""
   image:
     registry: ''
     repository: ''
@@ -375,6 +395,10 @@ mongodbBackup:
     resourcePolicy: keep
 clickhouse:
   enabled: true
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ""
   image:
     repository: quay.io/duplocloud/dhi-clickhouse-server
     tag: 25.8.33-debian13-5e67aabd16d6
@@ -412,6 +436,10 @@ externalClickhouse:
   existingSecretKey: Audit__ClickHouse__ConnectionString
 xterm:
   enabled: true
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ""
   hostname: ''
   replicaCount: 1
   service:
@@ -624,9 +652,13 @@ langfuseProxy:
     initialDelaySeconds: 5
     periodSeconds: 10
     failureThreshold: 3
-  extraEnv:
-  - name: ALLOWED_ROLES
-    value: Administrator
+  # Roles the post-login hook lets in. Rendered as ALLOWED_ROLES ahead of extraEnv, which stays empty and yours.
+  allowedRoles: Administrator
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ""
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: *id002
@@ -816,6 +848,10 @@ duploAgent:
     annotations: {}
   rbac:
     create: false
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ""
   podAnnotations: {}
   podSecurityContext: {}
   securityContext:
@@ -910,6 +946,10 @@ slackBackend:
       SLACK_APP_TOKEN: ''
       SLACK_BOT_TOKEN: ''
       DUPLO_SLACK_APP_PORTALS: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ""
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
@@ -971,6 +1011,10 @@ teamsBackend:
       MS_APP_TENANT_ID: ''
       TEAMS_MODAL_SECRET: ''
       DUPLO_SLACK_APP_PORTALS: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ""
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
@@ -1019,6 +1063,10 @@ helpdeskMcp:
     initialDelaySeconds: 30
     periodSeconds: 10
   extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ""
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
@@ -1066,6 +1114,10 @@ coreMcp:
     initialDelaySeconds: 30
     periodSeconds: 10
   extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ""
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
@@ -1133,6 +1185,8 @@ collector:
   extraEnv: []
   extraVolumes: []
   extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ""
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
@@ -1142,6 +1196,7 @@ collector:
   terminationGracePeriodSeconds: 30
 bedrockSubscription:
   enabled: true
+  priorityClassName: ""
   models:
   - anthropic.claude-sonnet-5-5
   - anthropic.claude-opus-5-5
@@ -1177,6 +1232,7 @@ bedrockSubscription:
   tolerations: []
 firstRunSetup:
   enabled: true
+  priorityClassName: ""
   workspaceName: devops
   embedding:
     enabled: true
@@ -1257,6 +1313,10 @@ installer:
     timeoutSeconds: 5
     failureThreshold: 3
   extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ""
   podAnnotations: {}
   podSecurityContext:
     runAsNonRoot: true
@@ -1304,6 +1364,10 @@ qdrant:
       cpu: 1000m
       memory: 2Gi
   extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ""
   podAnnotations: {}
   podSecurityContext:
     runAsNonRoot: true
@@ -1322,6 +1386,7 @@ upgrader:
     releaseName: helpdesk-upgrader
     chartRef: oci://quay.io/duplocloud/helpdesk-upgrader
     bootstrapVersion: 0.6.28
+    priorityClassName: ''
     chartDigest: ''
     image:
       repository: quay.io/duplocloud/duplo-helpdesk-upgrader

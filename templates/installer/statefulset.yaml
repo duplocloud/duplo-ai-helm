@@ -38,8 +38,15 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ .Values.installer.priorityClassName) }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.installer.podSecurityContext | nindent 8 }}
+      {{- with .Values.installer.extraInitContainers }}
+      initContainers:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: installer
           securityContext:
@@ -90,6 +97,9 @@ spec:
             - name: secrets
               mountPath: {{ $secretsDir }}
               readOnly: true
+            {{- with .Values.installer.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
@@ -105,6 +115,9 @@ spec:
                 path: Authentication__JwtSharedSecret
               - key: Licensing__Token
                 path: Licensing__Token
+        {{- with .Values.installer.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.installer.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:

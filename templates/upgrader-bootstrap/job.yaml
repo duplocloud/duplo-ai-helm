@@ -36,6 +36,9 @@ spec:
         app.kubernetes.io/component: upgrader-bootstrap
     spec:
       restartPolicy: Never
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ $b.priorityClassName) }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: true
       {{- /* A hook pod that never schedules fails the release, so it goes wherever the release's pods go. */}}

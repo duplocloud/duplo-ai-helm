@@ -32,11 +32,19 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ .Values.coreMcp.priorityClassName) }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.coreMcp.podSecurityContext | nindent 8 }}
-      {{- if $customCA }}
+      {{- if or $customCA .Values.coreMcp.extraInitContainers }}
       initContainers:
+        {{- if $customCA }}
         {{- include "duplo-ai-helpdesk.customCA.initContainer" (dict "root" $ "component" "coreMcp") | nindent 8 }}
+        {{- end }}
+        {{- with .Values.coreMcp.extraInitContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
       containers:
         - name: core-mcp
@@ -70,13 +78,23 @@ spec:
             {{- with .Values.coreMcp.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- if $customCA }}
+          {{- if or $customCA .Values.coreMcp.extraVolumeMounts }}
           volumeMounts:
+            {{- if $customCA }}
             {{- include "duplo-ai-helpdesk.customCA.volumeMount" (dict "root" $ "component" "coreMcp") | nindent 12 }}
+            {{- end }}
+            {{- with .Values.coreMcp.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
-      {{- if $customCA }}
+      {{- if or $customCA .Values.coreMcp.extraVolumes }}
       volumes:
+        {{- if $customCA }}
         {{- include "duplo-ai-helpdesk.customCA.volumes" (dict "root" $ "component" "coreMcp") | nindent 8 }}
+        {{- end }}
+        {{- with .Values.coreMcp.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.coreMcp.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
