@@ -2766,8 +2766,8 @@ fi
 
 # The BI collections do not touch Kubernetes, so they ship in the default features with the sources left disabled.
 render features-default templates/collector/configmap.yaml "${RBAC_ARGS[@]}"
-assert_rbac_has "collector features: defaults include reporting, billing, extension_engagement and entity_graph without sources" features-default \
-  '- "reporting"' '- "billing"' '- "extension_engagement"' '- "entity_graph"'
+assert_rbac_has "collector features: defaults include reporting, billing, extension_engagement, entity_graph and audit_api_usage without sources" features-default \
+  '- "reporting"' '- "billing"' '- "extension_engagement"' '- "entity_graph"' '- "audit_api_usage"'
 KSRC=(--set collector.product.sources.enabled=true)
 k8s_defs() { # k8s_defs <access> <namespaces json>
   printf '[{"name":"cluster","kind":"kubernetes","params":{"access":"%s","namespaces":%s}}]' "$1" "$2"
