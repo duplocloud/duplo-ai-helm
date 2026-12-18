@@ -1104,14 +1104,24 @@ collector:
     - extension_engagement
     - entity_graph
     - audit_api_usage
+    - k8s_state
+    - k8s_usage
+    - k8s_events
     sources:
-      enabled: false
+      enabled: true
       definitions:
       - name: portal
         kind: mongo
         params:
           connectionString: '{{env.HELPDESK_MONGO_CONNECTION_STRING}}'
           database: '{{env.HELPDESK_TARGET_MONGO_DATABASE}}'
+      # The name `cluster` is what the control plane's k8s_* workloads require (requiredSources).
+      - name: cluster
+        kind: kubernetes
+        params:
+          access: in_cluster
+          namespaces:
+          - '{{env.POD_NAMESPACE}}'
   serviceAccount:
     create: true
     name: ''
@@ -1119,10 +1129,28 @@ collector:
     annotations: {}
   rbac:
     namespaced:
-      rules: []
+      rules:
+      - apiGroups: [""]
+        resources: [pods, events, persistentvolumeclaims, services]
+      - apiGroups: [apps]
+        resources: [deployments, statefulsets, daemonsets]
+      - apiGroups: [batch]
+        resources: [jobs, cronjobs]
+      - apiGroups: [autoscaling]
+        resources: [horizontalpodautoscalers]
+      - apiGroups: [networking.k8s.io]
+        resources: [ingresses]
+      - apiGroups: [elbv2.k8s.aws]
+        resources: [targetgroupbindings]
+      - apiGroups: [metrics.k8s.io]
+        resources: [pods]
     cluster:
-      enabled: false
-      rules: []
+      enabled: true
+      rules:
+      - apiGroups: [""]
+        resources: [nodes, persistentvolumes]
+      - apiGroups: [metrics.k8s.io]
+        resources: [nodes]
   resources:
     requests:
       cpu: 10m

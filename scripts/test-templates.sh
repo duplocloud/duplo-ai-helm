@@ -2584,8 +2584,21 @@ assert_rbac_has() {
   pass "$label"
 }
 
-assert_not_rendered "collector RBAC: defaults render no Role" templates/collector/role.yaml "${RBAC_ARGS[@]}"
-assert_not_rendered "collector RBAC: defaults render no RoleBinding" templates/collector/rolebinding.yaml "${RBAC_ARGS[@]}"
+# Defaults ship the read grants the kubernetes source and the k8s_* workloads need, so a collector starts with no extra values.
+# NORULES is the opt-out: empty rule lists render nothing.
+NORULES=(--set-json 'collector.rbac.namespaced.rules=[]' --set-json 'collector.rbac.cluster.rules=[]')
+assert_not_rendered "collector RBAC: empty rules render no Role" templates/collector/role.yaml "${RBAC_ARGS[@]}" "${NORULES[@]}"
+assert_not_rendered "collector RBAC: empty rules render no RoleBinding" templates/collector/rolebinding.yaml "${RBAC_ARGS[@]}" "${NORULES[@]}"
+render rbac-default-role templates/collector/role.yaml "${RBAC_ARGS[@]}"
+assert_rbac_has "collector RBAC: defaults render the namespaced Role for the kubernetes source" rbac-default-role \
+  'kind: Role' '- pods' '- events' '- persistentvolumeclaims' '- deployments' '- jobs' '- horizontalpodautoscalers' '- ingresses' '- targetgroupbindings' '- metrics.k8s.io'
+render rbac-default-cr templates/collector/clusterrole.yaml "${RBAC_ARGS[@]}"
+assert_rbac_has "collector RBAC: defaults render the ClusterRole for nodes and volumes" rbac-default-cr \
+  'kind: ClusterRole' '- nodes' '- persistentvolumes' '- metrics.k8s.io'
+render rbac-default-crb templates/collector/clusterrolebinding.yaml "${RBAC_ARGS[@]}"
+assert_rbac_has "collector RBAC: defaults render the ClusterRoleBinding" rbac-default-crb 'kind: ClusterRoleBinding'
+assert_not_rendered "collector RBAC: cluster.enabled=false opts out of the default ClusterRole" templates/collector/clusterrole.yaml \
+  "${RBAC_ARGS[@]}" --set collector.rbac.cluster.enabled=false
 
 RBAC_NS_RULES=(--set 'collector.rbac.namespaced.rules[0].apiGroups[0]=' --set 'collector.rbac.namespaced.rules[0].resources[0]=pods')
 assert_not_rendered "collector RBAC: rules with collector disabled render no Role" templates/collector/role.yaml \
@@ -2620,11 +2633,11 @@ fi
 # cluster-scoped objects
 RBAC_CL_RULES=(--set 'collector.rbac.cluster.rules[0].apiGroups[0]=' --set 'collector.rbac.cluster.rules[0].resources[0]=nodes')
 assert_not_rendered "collector RBAC: cluster rules with cluster.enabled=false render no ClusterRole" templates/collector/clusterrole.yaml \
-  "${RBAC_ARGS[@]}" "${RBAC_CL_RULES[@]}"
+  "${RBAC_ARGS[@]}" "${RBAC_CL_RULES[@]}" --set collector.rbac.cluster.enabled=false
 assert_not_rendered "collector RBAC: cluster rules with cluster.enabled=false render no ClusterRoleBinding" templates/collector/clusterrolebinding.yaml \
-  "${RBAC_ARGS[@]}" "${RBAC_CL_RULES[@]}"
+  "${RBAC_ARGS[@]}" "${RBAC_CL_RULES[@]}" --set collector.rbac.cluster.enabled=false
 assert_not_rendered "collector RBAC: cluster.enabled with empty rules renders no ClusterRole" templates/collector/clusterrole.yaml \
-  "${RBAC_ARGS[@]}" --set collector.rbac.cluster.enabled=true
+  "${RBAC_ARGS[@]}" --set collector.rbac.cluster.enabled=true --set-json 'collector.rbac.cluster.rules=[]'
 
 render rbac-cr templates/collector/clusterrole.yaml "${RBAC_ARGS[@]}" "${RBAC_CL_RULES[@]}" --set collector.rbac.cluster.enabled=true
 assert_rbac_has "collector RBAC: ClusterRole name includes the release namespace" rbac-cr \
@@ -2660,7 +2673,7 @@ if sed -n '/^subjects:/,$p' "$RENDER_DIR/rbac-rb-sa.yaml" | grep -Fq 'name: coll
 else
   fail "collector RBAC: create=false with a named service account binds that account"
 fi
-if helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "${RBAC_ARGS[@]}" "${NOSA[@]}" > /dev/null 2>&1; then
+if helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "${RBAC_ARGS[@]}" "${NOSA[@]}" "${NORULES[@]}" > /dev/null 2>&1; then
   pass "collector RBAC: create=false, blank name, no rules still renders"
 else
   fail "collector RBAC: create=false, blank name, no rules still renders"
@@ -2764,11 +2777,15 @@ else
   fail "collector: POD_NAMESPACE comes from the pod namespace, before COLLECTOR_BOOTSTRAP_CONFIG_PATH"
 fi
 
-# The BI collections do not touch Kubernetes, so they ship in the default features with the sources left disabled.
+# The BI collections do not touch Kubernetes, so they stay in the default features next to the k8s_* workloads.
 render features-default templates/collector/configmap.yaml "${RBAC_ARGS[@]}"
-assert_rbac_has "collector features: defaults include reporting, billing, extension_engagement, entity_graph and audit_api_usage without sources" features-default \
+assert_rbac_has "collector features: defaults include reporting, billing, extension_engagement, entity_graph and audit_api_usage" features-default \
   '- "reporting"' '- "billing"' '- "extension_engagement"' '- "entity_graph"' '- "audit_api_usage"'
 KSRC=(--set collector.product.sources.enabled=true)
+# Defaults: Mongo and Kubernetes sources preconfigured, with the features the control plane's k8s_* workloads require.
+render ksrc-default templates/collector/configmap.yaml "${RBAC_ARGS[@]}"
+assert_rbac_has "collector sources: defaults render the portal Mongo and cluster Kubernetes sources" ksrc-default \
+  'sources:' 'name: portal' 'kind: mongo' 'name: cluster' 'kind: kubernetes' '{{env.POD_NAMESPACE}}' 'k8s_state' 'k8s_usage' 'k8s_events' 'reporting' 'billing' 'extension_engagement' 'entity_graph' 'audit_api_usage'
 k8s_defs() { # k8s_defs <access> <namespaces json>
   printf '[{"name":"cluster","kind":"kubernetes","params":{"access":"%s","namespaces":%s}}]' "$1" "$2"
 }
@@ -2798,7 +2815,7 @@ assert_render_ok "collector kubernetes source: mongo entry with a namespaces par
   "${RBAC_ARGS[@]}" "${KSRC[@]}" \
   --set-json 'collector.product.sources.definitions=[{"name":"m","kind":"mongo","params":{"namespaces":["a","b"]}}]'
 assert_render_ok "collector kubernetes source: not validated when sources.enabled=false" \
-  "${RBAC_ARGS[@]}" \
+  "${RBAC_ARGS[@]}" --set collector.product.sources.enabled=false \
   --set-json "collector.product.sources.definitions=$(k8s_defs in_cluster '["a","b"]')"
 
 echo
