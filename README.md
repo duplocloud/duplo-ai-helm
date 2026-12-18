@@ -6,6 +6,7 @@ and is published to `oci://quay.io/duplocloud/duplo-ai`.
 - [Overview](#overview)
 - [Install](#deploy)
 - [First-run setup](#first-run-setup)
+- [User provisioning from Okta or Microsoft Entra ID](#user-provisioning-from-okta-or-microsoft-entra-id)
 - [Argo CD and other GitOps tools](#argo-cd-and-other-gitops-tools)
 - [Versioning and Releases](#versioning-and-releases)
 - [Cloud-Specific Configuration](#cloud-specific-configuration)
@@ -412,6 +413,64 @@ When it runs:
   the Job's log for what it created or skipped: `kubectl logs -n <namespace> job/<release>-first-run-setup`. A pod
   that never starts within `activeDeadlineSeconds` (an image pull or scheduling stall) still fails the Job, and with it
   the post-install hook and the release.
+
+## User provisioning from Okta or Microsoft Entra ID
+
+The backend can create and update users from groups in Okta or Microsoft Entra ID (user provisioning, also called IdP
+sync). Every few minutes it reads:
+
+- the admin group, whose members become Administrators;
+- every group whose name starts with the user group prefix. A group named `<prefix>DevOps` gives its members the
+  permission set `DevOps`.
+
+At each sync, users synced earlier who are no longer in any of these groups lose access, and admins who are no longer
+in the admin group become regular users.
+
+On a standalone install (`config.aiStudioIsMasterDisabled=true`), set it up in the portal: on the **Access Control**
+page open the **Identity Providers** tab, choose **Set up** or **Edit** on Okta or Microsoft, turn on **User
+provisioning**, enter the group names and choose **Save credentials**. No Helm change or restart is needed, and a change
+applies from the next sync. Other installs have no such screen and use the values below.
+
+- A permission set must already exist with the name a group maps to. Members of a group that maps to none are still
+  created as users, but get no permission set from it.
+- Check the group names before saving. A wrong value in either box removes access, at the next sync, from the users it
+  no longer matches. If neither the admin group nor any group with the prefix is found, that is every user synced from
+  that provider.
+- Okta sync needs an API token and the Okta org's address, and works without Okta sign-in.
+- Microsoft sync uses the sign-in app (client ID and secret) and reads the directory of the tenant set for sign-in, so
+  enter the organization's tenant ID there. That also limits Microsoft sign-in to that organization.
+
+### Helm values and the portal
+
+| Value | Default | Meaning |
+|---|---|---|
+| `config.authIdpSyncOktaEnabled` / `config.authIdpSyncAzureAdEnabled` | `'false'` | Turns sync on. |
+| `config.authIdpSyncOktaAdminGroupName` / `config.authIdpSyncAzureAdAdminGroupName` | `HelpDesk-Admin` | Admin group name. |
+| `config.authIdpSyncOktaUserGroupPrefix` / `config.authIdpSyncAzureAdUserGroupPrefix` | `HelpDesk-UG-` | User group prefix. |
+| `config.authIdpSyncOktaDomain` | `''` | The Okta org that groups are read from, for example `https://<org>.okta.com`. While Okta has not been saved in the portal, a blank value here means Okta sync does nothing; blank in the portal means "same as the sign-in domain". |
+| `secrets.idpSyncOktaApiToken` | `''` | Okta API token for sync. With `secrets.existingSecret`, put it in that Secret as `Authentication__IdpSync__Okta__ApiToken`. |
+
+Microsoft sync also uses the sign-in values `secrets.microsoftClientId`, `secrets.microsoftClientSecret` and
+`secrets.microsoftTenantId`.
+
+`config.authIdpSyncIntervalMinutes` (default `'5'`) is the time between syncs for both providers. It is set only in
+Helm; the portal does not change it.
+
+The backend reads the values in the table, and a provider's sign-in values, from Helm for as long as that provider has
+not been saved in the portal. So an install that syncs through them keeps syncing after an upgrade, and the portal shows
+them. Once a provider is saved in the portal, the backend uses what was saved there for sign-in and for sync, and later
+Helm changes to that provider are ignored, a rotated `secrets.microsoftClientSecret` or a changed `secrets.oktaDomain`
+included.
+
+One exception: a provider that was saved in the portal **before** upgrading to a version with these settings has no
+group names saved. It keeps following the two Helm group values until it is next saved in the portal, and the editor
+shows those values. Until then, removing them from Helm applies the chart defaults and changing them applies the new
+names, with the effect on access described above. To end the exception, open the provider after the upgrade and choose
+**Save credentials** once.
+
+**Use deployment settings** in the provider's editor forgets the credentials and the user provisioning settings saved
+in the portal for that provider and returns them to the Helm values. The provider's sign-in on/off switch stays as it
+is.
 
 ## Argo CD and other GitOps tools
 
@@ -1035,6 +1094,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `secrets.duploCloudPairingAudience` | `""` | Pairing audience shared by the backend (`DuploCloud__PairingAudience`) and the collector. Auto-generated once as `duplo-helpdesk-pairing:<namespace>:<32 random chars>` and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. An existing value is reused from `<fullname>-secrets` or from a `DuploCloud__PairingAudience` key already in `secrets.existingSecret` (checked first). Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new random value on every render, which restarts the backend and collector each time: set this value to pin it |
 | `secrets.hashingSalt` | `""` | General-purpose, deployment-scoped salt (HMAC key) the backend uses to hash data so it can be correlated without being readable (`Hashing__Salt`). Its first use is pseudonymizing user emails in the audit analytics stream. Auto-generated once as 48 random alphanumeric characters and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. Only the backend reads it. Losing or changing it changes every hash derived from it, so identities hashed before and after no longer match. Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new salt on every render and restart the backend each time: set this value to pin it |
 | `secrets.authProvisioningToken` | `""` | Deploy-time Administrator API token (`dahp_…`, valid 24 h) used only by [first-run setup](#first-run-setup). Generated on a fresh install when `firstRunSetup.enabled`, and dropped on the first upgrade. Set it only to run setup under `helm template` / Argo CD, and unset it after the first sync |
+| `config.authIdpSync*`, `secrets.idpSyncOktaApiToken` | see [User provisioning](#user-provisioning-from-okta-or-microsoft-entra-id) | User sync from Okta or Microsoft Entra ID groups. On a standalone install these are normally set in the portal instead, except `config.authIdpSyncIntervalMinutes`. |
 | `firstRunSetup.*` | see [First-run setup](#first-run-setup) | Seeds the agent, Bedrock LLM provider, models, persona, a starter `devops` workspace and (with `qdrant.enabled`) the Qdrant Knowledge Base provider and, on Bedrock, a default embedding model on a fresh install |
 | `qdrant.enabled` | `false` | Bundled Qdrant vector database for the Knowledge Base. When on, first-run setup registers it with its API key |
 | `qdrant.auth.existingSecret` / `.existingSecretKey` | `""` / `api-key` | Your own Secret holding the Qdrant API key. Required under Argo CD, where the chart-generated key changes on every render |
@@ -1154,7 +1214,12 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `langfuseProxy.hostname` | `""` | Public hostname users reach Langfuse on, via the SSO proxy. Required when `langfuse-stack.enabled=true` |
 | `langfuseProxy.portalHost` | `""` (falls back to `config.authFrontendBaseUrl`) | The site that issues the user's login token. The proxy validates every token against `<portalHost>/admin/GetUserRoleInfo`, and also uses it as the default CSP `frame-ancestors` (who may embed Langfuse in an iframe). **Must be set explicitly on an INTEGRATED install that logs in through the DuploCloud portal** (`config.aiStudioIsMasterDisabled: false`): set it to the portal URL, e.g. `https://portal.example.com`. Left empty there, the proxy checks the token against the DuploCloud AI URL, which did not issue it, and every Langfuse login fails with `403 No Permission to view this page`. Leave it empty for STANDALONE, or INTEGRATED with DuploCloud AI's own login URL (`aiStudioIsMasterDisabled: true`): the fallback is correct there. See [Langfuse login on an INTEGRATED install](#langfuse-login-on-an-integrated-install) |
 | `langfuseProxy.exposePublicApi` | `false` | Expose Langfuse's `/api/public/*` (SDK ingestion **and** the key-authenticated read API) unauthenticated on the public hostname. Off by default: `duplo-agent` reaches langfuse-web's ClusterIP Service directly and needs nothing here. Enable only for a deliberate external integration |
-| `langfuseProxy.image.tag` | `v1.0.3` | SSO proxy image tag. `v0.0.16` fails to embed Langfuse in an iframe (Google's OAuth challenge triggers `NS_ERROR_XFO_VIOLATION` when rendered in a frame) |
+| `langfuseProxy.image.tag` | `v1.0.4` | SSO proxy auth-app image tag (init renderer + `proxy-app`). Same three-container shape as `xterm.proxy`. Keep in lockstep with `langfuseProxy.nginxImage.tag` |
+| `langfuseProxy.nginxImage.tag` | `v1.0.4` | SSO proxy nginx image tag. The Service keeps port 80 and targets 8080 |
+| `langfuseProxy.service.targetPort` | `8080` | Port the nginx container listens on. The DHI image fixes nginx on 8080. An install that still carries `targetPort: 80` or probe `httpGet.port: 80` in stored values will keep failing probes after upgrade. Clear those overrides (or reset-then-reuse) when moving onto this chart |
+| `langfuseProxy.resources` | `{}` | CPU and memory for the nginx container (`proxy`). An install that sized this for the old single Flask container should move those limits to `appResources` |
+| `langfuseProxy.appResources` | `{}` | CPU and memory for the auth app container (`proxy-app`) |
+| `langfuseProxy.initResources` | `{}` | CPU and memory for the `proxy-render` init container |
 | `langfuseProxy.loginRedirectUrl` | `""` | Where unauthenticated browsers are sent for a token, including the trailing return-address parameter. Defaults to `<portalHost or config.authFrontendBaseUrl>/app/external-url-auth?redirectUrl=`: the portal form-POSTs the token it already holds, so there is no Google round-trip. The proxy hostname must be allow-listed there as an AI setting labelled `sso-proxy` |
 | `langfuseProxy.workspaceId` | `""` | Set for a standalone Langfuse that belongs to one workspace: the portal then also checks that workspace's `sso-proxy` settings. Leave empty for the Langfuse bundled with DuploCloud AI (global settings only) |
 | `langfuseProxy.backendUrl` | `""` | Override the upstream Langfuse URL (defaults to the bundled `<release>-langfuse-stack-web:3000`) |
@@ -1209,7 +1274,8 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `upgrader.bootstrap.mode` | `install-if-missing` | The only mode. Any other value fails the render |
 | `upgrader.bootstrap.releaseName` | `helpdesk-upgrader` | Name of the upgrader release the hook installs |
 | `upgrader.bootstrap.chartRef` / `bootstrapVersion` | `oci://quay.io/duplocloud/helpdesk-upgrader` / `0.6.28` | Upgrader chart the hook installs, and the version it installs, which also tags the hook image |
-| `upgrader.bootstrap.image.repository` / `digest` / `pullPolicy` | `quay.io/duplocloud/duplo-helpdesk-upgrader` / `""` / `IfNotPresent` | Hook image, tagged `bootstrapVersion` unless a digest pins it. A digest pins this hook image only. The upgrader chart is installed by `bootstrapVersion`. A mirror also sets `upgrader.bootstrap.values.image.repository`, so the upgrader the hook installs pulls from the mirror too |
+| `upgrader.bootstrap.chartDigest` | `""` | OCI sha256 of that chart. Empty installs by `bootstrapVersion` tag. When set, the hook installs `oci://...@sha256:...` and a mismatch fails with `BootstrapFailed` without an upgrader release. The release pipeline fills this when it cuts a `release/[version]` branch |
+| `upgrader.bootstrap.image.repository` / `digest` / `pullPolicy` | `quay.io/duplocloud/duplo-helpdesk-upgrader` / `""` / `IfNotPresent` | Hook image, tagged `bootstrapVersion` unless a digest pins it. A digest pins this hook image only. The upgrader chart is installed by `bootstrapVersion`, or by `chartDigest` when that is set. A mirror also sets `upgrader.bootstrap.values.image.repository`, so the upgrader the hook installs pulls from the mirror too |
 | `upgrader.bootstrap.values` | `{}` | Upgrader chart values, merged over the ones the hook computes (this release's name, its nodeSelector and tolerations, and the RBAC flags for the Roles this release renders) |
 | `upgrader.bootstrap.activeDeadlineSeconds` / `ttlSecondsAfterFinished` | `270` / `3600` | The hook Job fails at the deadline, under helm's default 5m timeout, so the deadline is the failure the release reports. `null` or `0` omits the bound. Kubernetes deletes the finished Job after the TTL |
 | `upgrader.bootstrap.resources` | requests `50m` CPU, `128Mi`, limits `500m` CPU, `512Mi` | Hook container resources |

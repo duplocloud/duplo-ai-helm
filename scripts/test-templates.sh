@@ -913,11 +913,22 @@ helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" \
   > "$RENDER_DIR/pullsecret-langfuse-proxy.yaml"
 assert_pull_secret templates/langfuse-proxy/deployment.yaml pullsecret-langfuse-proxy
 
-# The proxy follows the SSO proxy release tag, not a branch build.
-if grep -qF 'image: "quay.io/duplocloud/duplo-ai-sso-proxy:v1.0.3"' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml"; then
-  pass "langfuse proxy pins the v1.0.3 release tag"
+# The proxy follows the SSO proxy release tag, not a branch build. Same three-container
+# shape as xterm.proxy: render init, nginx, and the auth app.
+if grep -qF 'image: "quay.io/duplocloud/duplo-ai-sso-proxy:v1.0.4"' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
+  && grep -qF 'image: "quay.io/duplocloud/duplo-ai-sso-proxy-nginx:v1.0.4"' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml"; then
+  pass "langfuse proxy pins the v1.0.4 app and nginx release tags"
 else
-  fail "langfuse proxy pins the v1.0.3 release tag" "$(grep 'image:' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml")"
+  fail "langfuse proxy pins the v1.0.4 app and nginx release tags" "$(grep 'image:' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml")"
+fi
+if grep -q 'name: proxy-render' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
+  && grep -q 'name: proxy-app' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
+  && grep -q 'containerPort: 8080' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
+  && grep -q 'mountPath: /hooks/post_login.py' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml"; then
+  pass "langfuse proxy renders the DHI three-container shape with the post-login hook"
+else
+  fail "langfuse proxy renders the DHI three-container shape with the post-login hook" \
+    "$(grep -E 'name: proxy|containerPort:|mountPath: /hooks' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml")"
 fi
 
 render pullsecret-mongodb-selfhosted templates/mongodb/statefulset.yaml "${SELF_HOSTED[@]}" \
@@ -2766,6 +2777,10 @@ else
   fail "collector: POD_NAMESPACE comes from the pod namespace, before COLLECTOR_BOOTSTRAP_CONFIG_PATH"
 fi
 
+# The BI collections do not touch Kubernetes, so they stay in the default features next to the k8s_* workloads.
+render features-default templates/collector/configmap.yaml "${RBAC_ARGS[@]}"
+assert_rbac_has "collector features: defaults include reporting, billing, extension_engagement, entity_graph and audit_api_usage" features-default \
+  '- "reporting"' '- "billing"' '- "extension_engagement"' '- "entity_graph"' '- "audit_api_usage"'
 KSRC=(--set collector.product.sources.enabled=true)
 # Defaults: Mongo and Kubernetes sources preconfigured, with the features the control plane's k8s_* workloads require.
 render ksrc-default templates/collector/configmap.yaml "${RBAC_ARGS[@]}"
@@ -2900,6 +2915,14 @@ esac
 
 echo
 echo "Upgrader bootstrap hook"
+
+# helm template cannot see lookup, so the managed-image skip is asserted on the template itself.
+if grep -qF 'contains "duplo-helpdesk-upgrader" $cimage' "$CHART_DIR/templates/upgrader-bootstrap/_helpers.tpl" \
+  && grep -qF 'contains "duplo-ai-upgrader" $cimage' "$CHART_DIR/templates/upgrader-bootstrap/_helpers.tpl"; then
+  pass "bootstrap: either upgrader image name counts as already managed"
+else
+  fail "bootstrap: either upgrader image name counts as already managed"
+fi
 
 UB_SRC="# Source: helpdesk/templates/upgrader-bootstrap/"
 # The Role-sync cases render the upgrader chart the hook installs, pulled from chartRef at bootstrapVersion, or an
@@ -3048,9 +3071,13 @@ ub_has "bootstrap: the Job runs the upgrader image at bootstrapVersion" ub-defau
   "image: \"quay.io/duplocloud/duplo-helpdesk-upgrader:$ub_ver\""
 ub_has "bootstrap: the Job runs the binary's -bootstrap entrypoint" ub-default '- -bootstrap'
 for pair in RELEASE_NAME=helpdesk UPGRADER_RELEASE_NAME=helpdesk-upgrader "BOOTSTRAP_VERSION=$ub_ver" \
-  CHART_RELEASE_OCI_URL=oci://quay.io/duplocloud/helpdesk-upgrader BOOTSTRAP_VALUES_FILE=/etc/upgrader-bootstrap/values.yaml HOME=/tmp; do
+  BOOTSTRAP_CHART_DIGEST= CHART_RELEASE_OCI_URL=oci://quay.io/duplocloud/helpdesk-upgrader \
+  BOOTSTRAP_VALUES_FILE=/etc/upgrader-bootstrap/values.yaml HOME=/tmp; do
   ub_env_is "bootstrap: the Job sets $pair" ub-default "$pair"
 done
+ub_render ub-chart-digest --set upgrader.bootstrap.chartDigest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+ub_env_is "bootstrap: a chartDigest sets BOOTSTRAP_CHART_DIGEST" ub-chart-digest \
+  BOOTSTRAP_CHART_DIGEST=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 for pair in NAMESPACE:metadata.namespace POD_NAME:metadata.name; do
   if grep -A3 -x "            - name: ${pair%%:*}" "$RENDER_DIR/ub-default.yaml" | grep -qF "fieldPath: ${pair#*:}"; then
     pass "bootstrap: ${pair%%:*} comes from the downward API"

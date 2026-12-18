@@ -55,7 +55,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.2.2-f089a7405
+    tag: dev-1.3.0-cde8a83e4
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -161,8 +161,8 @@ backend:
     subPath: ''
 frontend:
   image:
-    repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 9e1633269dee31540d50e63a3f6c317970b40284-linux-amd64
+    repository: quay.io/duplocloud/duplo-ai-ui
+    tag: e33318d8ef0d5db640a8cfd7726f6f52c3538570-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -420,7 +420,7 @@ xterm:
     targetPort: 8080
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: dev-0.1.2-d4e0347
+    tag: dev-0.1.2-6500944
     pullPolicy: IfNotPresent
   privileged: false
   resources: {}
@@ -441,7 +441,7 @@ xterm:
     resources: {}
     appResources: {}
     initResources: {}
-    securityContext:
+    securityContext: &id002
       runAsNonRoot: true
       runAsUser: 65532
       runAsGroup: 65532
@@ -582,12 +582,16 @@ langfuseProxy:
   replicaCount: 1
   image:
     repository: quay.io/duplocloud/duplo-ai-sso-proxy
-    tag: v1.0.3
+    tag: v1.0.4
+    pullPolicy: IfNotPresent
+  nginxImage:
+    repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
+    tag: v1.0.4
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
     port: 80
-    targetPort: 80
+    targetPort: 8080
   portalHost: ''
   loginRedirectUrl: ''
   workspaceId: ''
@@ -604,17 +608,19 @@ langfuseProxy:
     enabled: true
     frameAncestors: ''
   resources: {}
+  appResources: {}
+  initResources: {}
   livenessProbe:
     httpGet:
       path: /health
-      port: 80
+      port: http
     initialDelaySeconds: 10
     periodSeconds: 10
     failureThreshold: 3
   readinessProbe:
     httpGet:
       path: /health
-      port: 80
+      port: http
     initialDelaySeconds: 5
     periodSeconds: 10
     failureThreshold: 3
@@ -623,7 +629,7 @@ langfuseProxy:
     value: Administrator
   podAnnotations: {}
   podSecurityContext: {}
-  securityContext: {}
+  securityContext: *id002
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -722,7 +728,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-943190c
+    tag: dev-0.1.2-ffd32b6
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 7200
@@ -862,8 +868,8 @@ duploAgent:
 slackBackend:
   enabled: false
   image:
-    repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: dev-0.1.5-475f3e2
+    repository: quay.io/duplocloud/duplo-ai-slack-backend
+    tag: dev-0.1.5-b3d30b2
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -913,8 +919,8 @@ slackBackend:
 teamsBackend:
   enabled: false
   image:
-    repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: dev-0.1.5-475f3e2
+    repository: quay.io/duplocloud/duplo-ai-teams-backend
+    tag: dev-0.1.5-b3d30b2
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -975,8 +981,8 @@ teamsBackend:
 helpdeskMcp:
   enabled: true
   image:
-    repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: dev-0.1.0-fcfffa8
+    repository: quay.io/duplocloud/duplo-ai-mcp
+    tag: dev-0.1.0-4dccfea
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1070,7 +1076,7 @@ collector:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: dev-1eab994af8ecf6315952bfd260565334c27237c0
+    tag: dev-b4657711eb93808f52c4900f87c67713e03b1def
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -1344,6 +1350,7 @@ upgrader:
     releaseName: helpdesk-upgrader
     chartRef: oci://quay.io/duplocloud/helpdesk-upgrader
     bootstrapVersion: 0.6.28
+    chartDigest: ''
     image:
       repository: quay.io/duplocloud/duplo-helpdesk-upgrader
       digest: ''

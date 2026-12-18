@@ -74,6 +74,8 @@ spec:
               value: {{ $b.chartRef | quote }}
             - name: BOOTSTRAP_VERSION
               value: {{ $ver | quote }}
+            - name: BOOTSTRAP_CHART_DIGEST
+              value: {{ get $b "chartDigest" | default "" | toString | quote }}
             - name: BOOTSTRAP_VALUES_FILE
               value: /etc/upgrader-bootstrap/values.yaml
             - name: NAMESPACE

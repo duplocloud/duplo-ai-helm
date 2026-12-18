@@ -1,19 +1,7 @@
 {{- if .Values.xterm.enabled }}
 {{- $proxy := .Values.xterm.proxy }}
 {{- $portal := $proxy.portalHost | default .Values.config.authFrontendBaseUrl }}
-{{- /* The proxy image's renderer accepts URL characters only, so a value that would carry nginx directives is refused
-       here first. The portal value is compared against an Origin header, which is scheme, host and port, so a path or
-       a trailing slash would render a rule nothing matches and drop the portal's CORS header with nothing logged; the
-       backend value is a proxy_pass target and may carry a path. An empty portal URL passes the template (CI renders
-       the defaults) and stops the pod at the init container with the value named. */}}
-{{- $urlRe := "^https?://[A-Za-z0-9._~:/?@%+=&,-]+$" }}
-{{- $originRe := "^https?://[^/?#]+$" }}
-{{- if and $portal (not (regexMatch $originRe $portal)) }}
-{{- fail (printf "xterm.proxy.portalHost (or config.authFrontendBaseUrl) must be a plain http(s) origin with no path or trailing slash, got %q" $portal) }}
-{{- end }}
-{{- if not (regexMatch $urlRe $proxy.backendUrl) }}
-{{- fail (printf "xterm.proxy.backendUrl must be a plain http(s) URL, got %q" $proxy.backendUrl) }}
-{{- end }}
+{{- include "duplo-ai-helpdesk.ssoProxy.validateUrls" (dict "key" "xterm.proxy" "portal" $portal "backend" $proxy.backendUrl) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -120,15 +108,7 @@ spec:
           securityContext:
             {{- toYaml $proxy.securityContext | nindent 12 }}
           volumeMounts:
-            - name: proxy-rendered
-              mountPath: /etc/nginx/rendered
-              readOnly: true
-            - name: proxy-nginx-cache
-              mountPath: /var/cache/nginx
-            - name: proxy-nginx-run
-              mountPath: /run/nginx
-            - name: proxy-nginx-tmp
-              mountPath: /tmp
+            {{- include "duplo-ai-helpdesk.ssoProxy.nginxVolumeMounts" . | nindent 12 }}
           resources:
             {{- toYaml $proxy.resources | nindent 12 }}
         # The auth app, on the pod's loopback only (127.0.0.1:5000), so the probes are exec with the image's python.
@@ -144,15 +124,9 @@ spec:
                   name: {{ include "duplo-ai-helpdesk.fullname" . }}-xterm-flask-secret
                   key: flask-app-secret
           livenessProbe:
-            exec:
-              command: ["/opt/venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/duplo_auth', timeout=3)"]
-            initialDelaySeconds: 10
-            periodSeconds: 15
+            {{- include "duplo-ai-helpdesk.ssoProxy.appProbe" (dict "initialDelaySeconds" 10 "periodSeconds" 15) | nindent 12 }}
           readinessProbe:
-            exec:
-              command: ["/opt/venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/duplo_auth', timeout=3)"]
-            initialDelaySeconds: 3
-            periodSeconds: 10
+            {{- include "duplo-ai-helpdesk.ssoProxy.appProbe" (dict "initialDelaySeconds" 3 "periodSeconds" 10) | nindent 12 }}
           securityContext:
             {{- toYaml $proxy.securityContext | nindent 12 }}
           volumeMounts:
@@ -161,16 +135,7 @@ spec:
           resources:
             {{- toYaml $proxy.appResources | nindent 12 }}
       volumes:
-        - name: proxy-rendered
-          emptyDir: {}
-        - name: proxy-nginx-cache
-          emptyDir: {}
-        - name: proxy-nginx-run
-          emptyDir: {}
-        - name: proxy-nginx-tmp
-          emptyDir: {}
-        - name: proxy-app-tmp
-          emptyDir: {}
+        {{- include "duplo-ai-helpdesk.ssoProxy.volumes" . | nindent 8 }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.xterm.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
