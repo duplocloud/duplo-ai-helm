@@ -1352,7 +1352,8 @@ so a chart upgrade can change the chart's entries without touching yours.
 **Plain names are yours to set and replace the chart's default.** These are `priorityClassName`, `nodeSelector`,
 `tolerations`, `affinity`, `podSecurityContext`, `securityContext` and `resources`.
 xterm and ClickHouse set their security contexts in the chart and expose no `podSecurityContext` or `securityContext` value. `priorityClassName` is empty by default (the pod gets the cluster's default priority). It is also available on the
-`firstRunSetup`, `bedrockSubscription` and `mongodbBackup` Jobs and the `upgrader.bootstrap` hook Job. Set
+`firstRunSetup`, `bedrockSubscription` and `mongodbBackup` Jobs, the ClickHouse Bitnami import Job (it shares
+`clickhouse.priorityClassName`) and the `upgrader.bootstrap` hook Job. Set
 `global.priorityClassName` to give every pod and Job the same class; a component's own `priorityClassName` wins
 over it. For self-hosted MongoDB the extra values and
 `priorityClassName` live under `mongodb.selfHosted`, and `priorityClassName` there also covers the Bitnami
@@ -1398,7 +1399,7 @@ langfuseProxy:
 ```
 
 The proxy calls `<portalHost>/admin/GetUserRoleInfo` with the user's token to check their role; by default only
-`Administrator` is let in (`langfuseProxy.allowedRoles`). When `portalHost` is empty it falls back to `config.authFrontendBaseUrl`, the DuploCloud AI
+`Administrator` is let in (`langfuseProxy.allowedRoles`; a values file that still sets `ALLOWED_ROLES` under `langfuseProxy.extraEnv` should move it there, or the container gets two `ALLOWED_ROLES` entries). When `portalHost` is empty it falls back to `config.authFrontendBaseUrl`, the DuploCloud AI
 URL. That site never issued the token, so the check fails and every user sees `403 No Permission to view this
 page`. The same value is the default CSP `frame-ancestors`, so it also lets the portal embed Langfuse in its
 iframe.

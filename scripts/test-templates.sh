@@ -3664,6 +3664,7 @@ HOOK_ENABLE=(
   --set secrets.authProvisioningToken=dahp_x
   --set firstRunSetup.llm.bedrock.iamRoleArn=arn:aws:iam::1:role/r
   --set config.infraRegion=eu-west-1
+  "${CH_IMPORT_CLAIM[@]}"
 )
 # <values path>|<template>. Pods that run as more than one workload share a template, never a values path.
 HOOK_PODS=(
@@ -3685,12 +3686,13 @@ HOOK_JOBS=(
   "firstRunSetup|templates/first-run-setup/job.yaml"
   "bedrockSubscription|templates/bedrock-subscription/job.yaml"
   "mongodbBackup|templates/mongodb-backup/cronjob.yaml"
+  "clickhouse|templates/clickhouse/import-bitnami-job.yaml"
 )
 
 for entry in "${HOOK_PODS[@]}" "${HOOK_JOBS[@]}"; do
   path="${entry%%|*}"
   template="${entry#*|}"
-  name="hook-$(basename "$(dirname "$template")")"
+  name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
   render "$name-off" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}"
   assert_lacks "$path: no priorityClassName unless set" "$name-off" 'priorityClassName'
   # assert_lacks here is the fixed-string version, so a regex alternation would be searched for literally.
@@ -3700,7 +3702,7 @@ done
 for entry in "${HOOK_PODS[@]}"; do
   path="${entry%%|*}"
   template="${entry#*|}"
-  name="hook-$(basename "$(dirname "$template")")"
+  name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
   render "$name-on" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" \
     --set "$path.priorityClassName=hook-pc" \
     --set "$path.extraInitContainers[0].name=extra-init" \
@@ -3717,7 +3719,7 @@ done
 for entry in "${HOOK_JOBS[@]}"; do
   path="${entry%%|*}"
   template="${entry#*|}"
-  name="hook-$(basename "$(dirname "$template")")"
+  name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
   render "$name-on" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" --set "$path.priorityClassName=hook-pc"
   assert_has "$path: Job priorityClassName renders" "$name-on" 'priorityClassName: "hook-pc"'
 done
@@ -3744,7 +3746,7 @@ assert_has "langfuseProxy: extraVolumeMounts render" hook-langfuse-proxy 'mountP
 for entry in "${HOOK_PODS[@]}" "${HOOK_JOBS[@]}"; do
   path="${entry%%|*}"
   template="${entry#*|}"
-  name="hook-$(basename "$(dirname "$template")")"
+  name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
   render "$name-global" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" --set global.priorityClassName=global-pc
   assert_has "$path: global.priorityClassName is the default" "$name-global" 'priorityClassName: "global-pc"'
   render "$name-own" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" --set global.priorityClassName=global-pc \
