@@ -3694,10 +3694,10 @@ for entry in "${HOOK_PODS[@]}" "${HOOK_JOBS[@]}"; do
   template="${entry#*|}"
   name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
   render "$name-off" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}"
-  assert_lacks "$path: no priorityClassName unless set" "$name-off" 'priorityClassName'
+  assert_lacks "$path ($name): no priorityClassName unless set" "$name-off" 'priorityClassName'
   # assert_lacks here is the fixed-string version, so a regex alternation would be searched for literally.
-  assert_lacks "$path: no extraInitContainers unless set" "$name-off" 'extra-init'
-  assert_lacks "$path: no extraVolumes unless set" "$name-off" 'extra-vol'
+  assert_lacks "$path ($name): no extraInitContainers unless set" "$name-off" 'extra-init'
+  assert_lacks "$path ($name): no extraVolumes unless set" "$name-off" 'extra-vol'
 done
 for entry in "${HOOK_PODS[@]}"; do
   path="${entry%%|*}"
@@ -3711,17 +3711,17 @@ for entry in "${HOOK_PODS[@]}"; do
     --set "$path.extraVolumes[0].emptyDir.sizeLimit=1Mi" \
     --set "$path.extraVolumeMounts[0].name=extra-vol" \
     --set "$path.extraVolumeMounts[0].mountPath=/extra"
-  assert_has "$path: priorityClassName renders" "$name-on" 'priorityClassName: "hook-pc"'
-  assert_has "$path: extraInitContainers render" "$name-on" 'name: extra-init'
-  assert_has "$path: extraVolumes render" "$name-on" 'name: extra-vol'
-  assert_has "$path: extraVolumeMounts render" "$name-on" 'mountPath: /extra'
+  assert_has "$path ($name): priorityClassName renders" "$name-on" 'priorityClassName: "hook-pc"'
+  assert_has "$path ($name): extraInitContainers render" "$name-on" 'name: extra-init'
+  assert_has "$path ($name): extraVolumes render" "$name-on" 'name: extra-vol'
+  assert_has "$path ($name): extraVolumeMounts render" "$name-on" 'mountPath: /extra'
 done
 for entry in "${HOOK_JOBS[@]}"; do
   path="${entry%%|*}"
   template="${entry#*|}"
   name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
   render "$name-on" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" --set "$path.priorityClassName=hook-pc"
-  assert_has "$path: Job priorityClassName renders" "$name-on" 'priorityClassName: "hook-pc"'
+  assert_has "$path ($name): Job priorityClassName renders" "$name-on" 'priorityClassName: "hook-pc"'
 done
 
 # langfuse-stack pins its sub-chart fullnameOverrides to release "helpdesk", so this one can't go through render().
@@ -3748,11 +3748,11 @@ for entry in "${HOOK_PODS[@]}" "${HOOK_JOBS[@]}"; do
   template="${entry#*|}"
   name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
   render "$name-global" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" --set global.priorityClassName=global-pc
-  assert_has "$path: global.priorityClassName is the default" "$name-global" 'priorityClassName: "global-pc"'
+  assert_has "$path ($name): global.priorityClassName is the default" "$name-global" 'priorityClassName: "global-pc"'
   render "$name-own" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" --set global.priorityClassName=global-pc \
     --set "$path.priorityClassName=own-pc"
-  assert_has "$path: its own priorityClassName wins over the global one" "$name-own" 'priorityClassName: "own-pc"'
-  assert_lacks "$path: the global value is not rendered as well" "$name-own" 'global-pc'
+  assert_has "$path ($name): its own priorityClassName wins over the global one" "$name-own" 'priorityClassName: "own-pc"'
+  assert_lacks "$path ($name): the global value is not rendered as well" "$name-own" 'global-pc'
 done
 
 echo "customer pod hooks: upgrader bootstrap Job and langfuse-proxy allowedRoles"
