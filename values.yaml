@@ -728,7 +728,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-ffd32b6
+    tag: dev-0.1.2-7876e47
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 7200
@@ -1115,7 +1115,6 @@ collector:
         params:
           connectionString: '{{env.HELPDESK_MONGO_CONNECTION_STRING}}'
           database: '{{env.HELPDESK_TARGET_MONGO_DATABASE}}'
-      # The name `cluster` is what the control plane's k8s_* workloads require (requiredSources).
       - name: cluster
         kind: kubernetes
         params:
@@ -1130,27 +1129,52 @@ collector:
   rbac:
     namespaced:
       rules:
-      - apiGroups: [""]
-        resources: [pods, events, persistentvolumeclaims, services]
-      - apiGroups: [apps]
-        resources: [deployments, statefulsets, daemonsets]
-      - apiGroups: [batch]
-        resources: [jobs, cronjobs]
-      - apiGroups: [autoscaling]
-        resources: [horizontalpodautoscalers]
-      - apiGroups: [networking.k8s.io]
-        resources: [ingresses]
-      - apiGroups: [elbv2.k8s.aws]
-        resources: [targetgroupbindings]
-      - apiGroups: [metrics.k8s.io]
-        resources: [pods]
+      - apiGroups:
+        - ''
+        resources:
+        - pods
+        - events
+        - persistentvolumeclaims
+        - services
+      - apiGroups:
+        - apps
+        resources:
+        - deployments
+        - statefulsets
+        - daemonsets
+      - apiGroups:
+        - batch
+        resources:
+        - jobs
+        - cronjobs
+      - apiGroups:
+        - autoscaling
+        resources:
+        - horizontalpodautoscalers
+      - apiGroups:
+        - networking.k8s.io
+        resources:
+        - ingresses
+      - apiGroups:
+        - elbv2.k8s.aws
+        resources:
+        - targetgroupbindings
+      - apiGroups:
+        - metrics.k8s.io
+        resources:
+        - pods
     cluster:
       enabled: true
       rules:
-      - apiGroups: [""]
-        resources: [nodes, persistentvolumes]
-      - apiGroups: [metrics.k8s.io]
-        resources: [nodes]
+      - apiGroups:
+        - ''
+        resources:
+        - nodes
+        - persistentvolumes
+      - apiGroups:
+        - metrics.k8s.io
+        resources:
+        - nodes
   resources:
     requests:
       cpu: 10m
