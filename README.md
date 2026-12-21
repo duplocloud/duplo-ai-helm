@@ -1333,6 +1333,59 @@ Not covered: frontend, xterm, langfuse-proxy, Langfuse itself, the `bedrockSubsc
 `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`, not these variables; set it in `duploAgent.extraEnv` to the bundle path
 if the agent runs gcloud through the proxy.
 
+### Customizing pods: `extra*` values and customer-owned fields
+
+Every workload this chart renders can be customized from your own values file, with no post-render patching.
+Two kinds of value are involved, and the name tells you which.
+
+**`extra*` values add to what the chart already renders.** The chart's own entries (its init containers,
+volumes, mounts and environment) always render first and are never altered. Yours are appended after them,
+so a chart upgrade can change the chart's entries without touching yours.
+
+| Value | Appended to | Components |
+|---|---|---|
+| `extraInitContainers` | the pod's init containers | every Deployment and StatefulSet |
+| `extraVolumes` | the pod's volumes | every Deployment and StatefulSet |
+| `extraVolumeMounts` | the main application container's mounts | every Deployment and StatefulSet |
+| `extraEnv` | the main container's environment | backend, duploAgent, helpdeskMcp, coreMcp, collector, langfuseProxy, qdrant, installer |
+
+**Plain names are yours to set and replace the chart's default.** These are `priorityClassName`, `nodeSelector`,
+`tolerations`, `affinity`, `podSecurityContext`, `securityContext` and `resources`.
+xterm and ClickHouse set their security contexts in the chart and expose no `podSecurityContext` or
+`securityContext` value. `priorityClassName` is empty by default (the pod gets the cluster's default priority). It
+is also available on the `firstRunSetup`, `bedrockSubscription` and `mongodbBackup` Jobs, the ClickHouse Bitnami
+import Job (it shares `clickhouse.priorityClassName`) and the `upgrader.bootstrap` hook Job. Set
+`global.priorityClassName` to give every pod and Job the same class; a component's own `priorityClassName` wins
+over it. For self-hosted MongoDB the extra values and `priorityClassName` live under `mongodb.selfHosted`, and
+`priorityClassName` there also covers the Bitnami migration Job.
+
+Everything is off by default: with none of these values set, the rendered manifests are identical to a chart
+without them.
+
+Where a component has its own values key, set the value there. For example, to trust an internal CA on the
+frontend, which `global.customCA` does not cover, and run it at a mandatory priority class:
+
+```yaml
+frontend:
+  priorityClassName: best-effort-tier
+  extraVolumes:
+    - name: corp-ca
+      configMap:
+        name: corp-ca
+  extraVolumeMounts:
+    - name: corp-ca
+      mountPath: /etc/ssl/corp
+      readOnly: true
+```
+
+`global.customCA` stays the supported way to trust an extra CA. It builds one combined bundle and sets the
+right variable for each runtime. The `extra*` values are for anything it doesn't cover, such as another
+component or another layout, and you take on the runtime-specific details there.
+
+The init containers, volumes and mounts you add are not validated by the chart. Names must not collide with
+the chart's own (for example `custom-ca-bundle`, `custom-ca-source`), and extras on a component are not applied to
+its sidecars, only to the main container.
+
 ### Langfuse login on an INTEGRATED install
 
 On an INTEGRATED install where users sign in through the DuploCloud portal
@@ -1346,7 +1399,7 @@ langfuseProxy:
 ```
 
 The proxy calls `<portalHost>/admin/GetUserRoleInfo` with the user's token to check their role; by default only
-`Administrator` is let in (`langfuseProxy.extraEnv` `ALLOWED_ROLES`). When `portalHost` is empty it falls back to `config.authFrontendBaseUrl`, the DuploCloud AI
+`Administrator` is let in (`langfuseProxy.allowedRoles`; a values file that still sets `ALLOWED_ROLES` under `langfuseProxy.extraEnv` should move it there; until it does the container gets two `ALLOWED_ROLES` entries and the `extraEnv` one wins, since it renders last). When `portalHost` is empty it falls back to `config.authFrontendBaseUrl`, the DuploCloud AI
 URL. That site never issued the token, so the check fails and every user sees `403 No Permission to view this
 page`. The same value is the default CSP `frame-ancestors`, so it also lets the portal embed Langfuse in its
 iframe.

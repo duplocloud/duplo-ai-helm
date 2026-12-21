@@ -2009,3 +2009,13 @@ above the 3 s the backend allows its own database check.
 {{- end -}}
 {{- toYaml $probe -}}
 {{- end }}
+
+{{/*
+priorityClassName for a pod: the component's own value, else global.priorityClassName, else none.
+A component's value wins, so one component can run at a different priority from the rest.
+Usage: include "duplo-ai-helpdesk.priorityClassName" (list $ .Values.backend.priorityClassName)
+*/}}
+{{- define "duplo-ai-helpdesk.priorityClassName" -}}
+{{- $root := index . 0 -}}
+{{- index . 1 | default (($root.Values.global).priorityClassName) | default "" -}}
+{{- end }}
