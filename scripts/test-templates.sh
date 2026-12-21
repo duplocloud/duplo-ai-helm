@@ -3640,6 +3640,165 @@ render mcp-port templates/helpdesk-mcp/deployment.yaml --set backend.service.por
 assert_has "the spec URL follows the backend Service's name and port" mcp-port \
   'value: "http://hd-backend:8080/swagger/v1/swagger.json"'
 
+echo
+echo "customer pod hooks: priorityClassName and extraVolumes / extraVolumeMounts / extraInitContainers (DUPLOAI-6282)"
+# Every workload takes the same four customer-owned values, so a customer can mount a CA, add an init container or set a
+# priority class without a patch. They are purely additive: the chart's own entries render first and are untouched, and
+# with none of them set the pod spec carries no trace of them.
+HOOK_ENABLE=(
+  --set coreMcp.enabled=true
+  --set config.duploMasterUrl=https://example.test
+  --set duploAgent.enabled=true
+  --set helpdeskMcp.enabled=true
+  --set installer.enabled=true
+  --set slackBackend.enabled=true
+  --set teamsBackend.enabled=true
+  --set xterm.enabled=true
+  --set qdrant.enabled=true
+  --set collector.enabled=true
+  --set bedrockSubscription.enabled=true
+  --set mongodbBackup.enabled=true
+  --set secrets.authProvisioningToken=dahp_x
+  --set firstRunSetup.llm.bedrock.iamRoleArn=arn:aws:iam::1:role/r
+  --set config.infraRegion=eu-west-1
+  "${CH_IMPORT_CLAIM[@]}"
+)
+# <values path>|<template>. Pods that run as more than one workload share a template, never a values path.
+HOOK_PODS=(
+  "backend|templates/backend/deployment.yaml"
+  "duploAgent|templates/duplo-agent/deployment.yaml"
+  "helpdeskMcp|templates/helpdesk-mcp/deployment.yaml"
+  "coreMcp|templates/core-mcp/deployment.yaml"
+  "collector|templates/collector/deployment.yaml"
+  "frontend|templates/frontend/deployment.yaml"
+  "xterm|templates/xterm/deployment.yaml"
+  "slackBackend|templates/slack-backend/deployment.yaml"
+  "teamsBackend|templates/teams-backend/deployment.yaml"
+  "qdrant|templates/qdrant/statefulset.yaml"
+  "installer|templates/installer/statefulset.yaml"
+  "clickhouse|templates/clickhouse/statefulset.yaml"
+  "mongodb.selfHosted|templates/mongodb/statefulset.yaml"
+)
+HOOK_JOBS=(
+  "firstRunSetup|templates/first-run-setup/job.yaml"
+  "bedrockSubscription|templates/bedrock-subscription/job.yaml"
+  "mongodbBackup|templates/mongodb-backup/cronjob.yaml"
+  "clickhouse|templates/clickhouse/import-bitnami-job.yaml"
+)
+
+for entry in "${HOOK_PODS[@]}" "${HOOK_JOBS[@]}"; do
+  path="${entry%%|*}"
+  template="${entry#*|}"
+  name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
+  render "$name-off" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}"
+  assert_lacks "$path ($name): no priorityClassName unless set" "$name-off" 'priorityClassName'
+  # assert_lacks here is the fixed-string version, so a regex alternation would be searched for literally.
+  assert_lacks "$path ($name): no extraInitContainers unless set" "$name-off" 'extra-init'
+  assert_lacks "$path ($name): no extraVolumes unless set" "$name-off" 'extra-vol'
+done
+for entry in "${HOOK_PODS[@]}"; do
+  path="${entry%%|*}"
+  template="${entry#*|}"
+  name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
+  render "$name-on" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" \
+    --set "$path.priorityClassName=hook-pc" \
+    --set "$path.extraInitContainers[0].name=extra-init" \
+    --set "$path.extraInitContainers[0].image=busybox" \
+    --set "$path.extraVolumes[0].name=extra-vol" \
+    --set "$path.extraVolumes[0].emptyDir.sizeLimit=1Mi" \
+    --set "$path.extraVolumeMounts[0].name=extra-vol" \
+    --set "$path.extraVolumeMounts[0].mountPath=/extra"
+  assert_has "$path ($name): priorityClassName renders" "$name-on" 'priorityClassName: "hook-pc"'
+  assert_has "$path ($name): extraInitContainers render" "$name-on" 'name: extra-init'
+  assert_has "$path ($name): extraVolumes render" "$name-on" 'name: extra-vol'
+  assert_has "$path ($name): extraVolumeMounts render" "$name-on" 'mountPath: /extra'
+done
+for entry in "${HOOK_JOBS[@]}"; do
+  path="${entry%%|*}"
+  template="${entry#*|}"
+  name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
+  render "$name-on" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" --set "$path.priorityClassName=hook-pc"
+  assert_has "$path ($name): Job priorityClassName renders" "$name-on" 'priorityClassName: "hook-pc"'
+done
+
+# langfuse-stack pins its sub-chart fullnameOverrides to release "helpdesk", so this one can't go through render().
+helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" \
+  --show-only templates/langfuse-proxy/deployment.yaml \
+  --set langfuse-stack.enabled=true \
+  --set langfuse-stack.langfuse.nextauth.url=https://langfuse.example.test \
+  --set langfuseProxy.hostname=langfuse.example.test \
+  --set langfuseProxy.portalHost=https://example.test \
+  --set clickhouse.enabled=true --set clickhouse.auth.password=ci-placeholder \
+  --set langfuseProxy.priorityClassName=hook-pc \
+  --set 'langfuseProxy.extraInitContainers[0].name=extra-init' --set 'langfuseProxy.extraInitContainers[0].image=busybox' \
+  --set 'langfuseProxy.extraVolumes[0].name=extra-vol' --set 'langfuseProxy.extraVolumes[0].emptyDir.sizeLimit=1Mi' \
+  --set 'langfuseProxy.extraVolumeMounts[0].name=extra-vol' --set 'langfuseProxy.extraVolumeMounts[0].mountPath=/extra' \
+  > "$RENDER_DIR/hook-langfuse-proxy.yaml"
+assert_has "langfuseProxy: priorityClassName renders" hook-langfuse-proxy 'priorityClassName: "hook-pc"'
+assert_has "langfuseProxy: extraInitContainers render" hook-langfuse-proxy 'name: extra-init'
+assert_has "langfuseProxy: extraVolumes render" hook-langfuse-proxy 'name: extra-vol'
+assert_has "langfuseProxy: extraVolumeMounts render" hook-langfuse-proxy 'mountPath: /extra'
+
+# global.priorityClassName is the default for every pod and Job; a component's own value wins.
+for entry in "${HOOK_PODS[@]}" "${HOOK_JOBS[@]}"; do
+  path="${entry%%|*}"
+  template="${entry#*|}"
+  name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
+  render "$name-global" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" --set global.priorityClassName=global-pc
+  assert_has "$path ($name): global.priorityClassName is the default" "$name-global" 'priorityClassName: "global-pc"'
+  render "$name-own" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" --set global.priorityClassName=global-pc \
+    --set "$path.priorityClassName=own-pc"
+  assert_has "$path ($name): its own priorityClassName wins over the global one" "$name-own" 'priorityClassName: "own-pc"'
+  assert_lacks "$path ($name): the global value is not rendered as well" "$name-own" 'global-pc'
+done
+
+echo "customer pod hooks: upgrader bootstrap Job and langfuse-proxy allowedRoles"
+ub_render ub-pc-off
+ub_lacks "upgrader bootstrap: no priorityClassName unless set" ub-pc-off 'priorityClassName'
+ub_render ub-pc --set upgrader.bootstrap.priorityClassName=ub-pc
+ub_has "upgrader bootstrap: its own priorityClassName renders" ub-pc 'priorityClassName: "ub-pc"'
+ub_render ub-pc-global --set global.priorityClassName=global-pc
+ub_has "upgrader bootstrap: global.priorityClassName is the default" ub-pc-global 'priorityClassName: "global-pc"'
+ub_render ub-pc-own --set global.priorityClassName=global-pc --set upgrader.bootstrap.priorityClassName=ub-pc
+ub_has "upgrader bootstrap: its own priorityClassName wins over the global one" ub-pc-own 'priorityClassName: "ub-pc"'
+ub_lacks "upgrader bootstrap: the global value is not rendered as well" ub-pc-own 'global-pc'
+
+# ALLOWED_ROLES is a chart value that renders ahead of extraEnv, so extraEnv stays empty and the customer's.
+LF_ARGS=(
+  --show-only templates/langfuse-proxy/deployment.yaml
+  --set langfuse-stack.enabled=true
+  --set langfuse-stack.langfuse.nextauth.url=https://langfuse.example.test
+  --set langfuseProxy.hostname=langfuse.example.test
+  --set langfuseProxy.portalHost=https://example.test
+  --set clickhouse.enabled=true --set clickhouse.auth.password=ci-placeholder
+)
+helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LF_ARGS[@]}" > "$RENDER_DIR/lf-roles-default.yaml"
+assert_has "langfuseProxy: ALLOWED_ROLES defaults to Administrator" lf-roles-default 'name: ALLOWED_ROLES'
+helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LF_ARGS[@]}" --set langfuseProxy.allowedRoles=Operator \
+  --set 'langfuseProxy.extraEnv[0].name=CUSTOM_VAR' --set 'langfuseProxy.extraEnv[0].value=1' > "$RENDER_DIR/lf-roles-extra.yaml"
+assert_has "langfuseProxy: allowedRoles sets the roles" lf-roles-extra 'value: "Operator"'
+assert_has "langfuseProxy: a customer extraEnv keeps ALLOWED_ROLES" lf-roles-extra 'name: ALLOWED_ROLES'
+assert_has "langfuseProxy: extraEnv renders" lf-roles-extra 'name: CUSTOM_VAR'
+helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LF_ARGS[@]}" --set langfuseProxy.allowedRoles= > "$RENDER_DIR/lf-roles-none.yaml"
+assert_lacks "langfuseProxy: an empty allowedRoles renders no ALLOWED_ROLES" lf-roles-none 'ALLOWED_ROLES'
+
+# The extras come after the chart's own entries and never displace them, with the custom CA wired in as well.
+render hook-order templates/helpdesk-mcp/deployment.yaml "${CA_INLINE[@]}" \
+  --set 'helpdeskMcp.extraInitContainers[0].name=extra-init' --set 'helpdeskMcp.extraInitContainers[0].image=busybox' \
+  --set 'helpdeskMcp.extraVolumes[0].name=extra-vol' --set 'helpdeskMcp.extraVolumes[0].emptyDir.sizeLimit=1Mi' \
+  --set 'helpdeskMcp.extraVolumeMounts[0].name=extra-vol' --set 'helpdeskMcp.extraVolumeMounts[0].mountPath=/extra'
+hook_order() { # <label> <first> <second>: <first> appears before <second> in the render
+  local first second
+  first="$(grep -n -m1 -- "$2" "$RENDER_DIR/hook-order.yaml" | cut -d: -f1)"
+  second="$(grep -n -m1 -- "$3" "$RENDER_DIR/hook-order.yaml" | cut -d: -f1)"
+  if [ -n "$first" ] && [ -n "$second" ] && [ "$first" -lt "$second" ]; then pass "$1"; else fail "$1" "$2 line ${first:-none}, $3 line ${second:-none}"; fi
+}
+hook_order "the chart's CA init container renders before extraInitContainers" 'name: custom-ca-bundle' 'name: extra-init'
+# Anchored on the volume bodies: the first `name: custom-ca-source` is the init container's mount, which precedes the
+# volumes whichever way they are ordered.
+hook_order "the chart's CA volume renders before extraVolumes" 'sizeLimit: 5Mi' 'sizeLimit: 1Mi'
+hook_order "the chart's CA mount renders before extraVolumeMounts" 'mountPath: /etc/ssl/custom-ca' 'mountPath: /extra'
+
 # ── Backend active/standby (backend.activeStandby.enabled) ───────────────────────────────────
 # Uses grep-based checks under its own names: assert_has/assert_lacks are redefined more than once above.
 ha_has() { if grep -Fq -- "$3" "$RENDER_DIR/$2.yaml"; then pass "$1"; else fail "$1" "missing: $3"; fi; }

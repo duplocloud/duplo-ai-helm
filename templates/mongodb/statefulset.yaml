@@ -48,6 +48,9 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ $sh.priorityClassName) }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       securityContext:
         fsGroup: 999
         fsGroupChangePolicy: Always
@@ -173,6 +176,9 @@ spec:
               subPath: {{ . | quote }}
               {{- end }}
             {{- end }}
+      {{- with $sh.extraInitContainers }}
+      {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: mongodb
           image: {{ include "duplo-ai-helpdesk.mongodb.selfHostedImage" . | quote }}
@@ -230,6 +236,9 @@ spec:
               mountPath: /data/db
             - name: tmp
               mountPath: /tmp
+            {{- with $sh.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         # mongod's unix socket and the bootstrap's fork log; the root filesystem is read-only.
         - name: tmp
@@ -248,6 +257,9 @@ spec:
       {{- else if not .Values.mongodb.persistence.enabled }}
         - name: data
           emptyDir: {}
+      {{- end }}
+      {{- with $sh.extraVolumes }}
+      {{- toYaml . | nindent 8 }}
       {{- end }}
   {{- if and .Values.mongodb.persistence.enabled (not .Values.mongodb.persistence.existingClaim) }}
   volumeClaimTemplates:

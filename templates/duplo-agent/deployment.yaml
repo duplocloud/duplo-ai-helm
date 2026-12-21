@@ -50,9 +50,12 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ .Values.duploAgent.priorityClassName) }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       securityContext:
         {{- include "duplo-ai-helpdesk.podSecurityContext" (dict "ctx" . "podSecurityContext" .Values.duploAgent.podSecurityContext) | nindent 8 }}
-      {{- if or (and .Values.duploAgent.dind.enabled .Values.duploAgent.dind.egress.enabled) $customCA }}
+      {{- if or (and .Values.duploAgent.dind.enabled .Values.duploAgent.dind.egress.enabled) $customCA .Values.duploAgent.extraInitContainers }}
       initContainers:
         {{- if and .Values.duploAgent.dind.enabled .Values.duploAgent.dind.egress.enabled }}
         {{- /* The sealed-dind start script and its static egress-helper ship in the agent image
@@ -84,6 +87,9 @@ spec:
         {{- end }}
         {{- if $customCA }}
         {{- include "duplo-ai-helpdesk.customCA.initContainer" (dict "root" $ "component" "duploAgent") | nindent 8 }}
+        {{- end }}
+        {{- with .Values.duploAgent.extraInitContainers }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       {{- end }}
       containers:
@@ -339,6 +345,9 @@ spec:
             {{- if $customCA }}
             {{- include "duplo-ai-helpdesk.customCA.volumeMount" (dict "root" $ "component" "duploAgent") | nindent 12 }}
             {{- end }}
+            {{- with .Values.duploAgent.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
         {{- if .Values.duploAgent.dind.enabled }}
         # Docker-in-Docker daemon. Mirrors the agent's efs volumeMounts so `docker run -v`
         # bind-mount paths resolve daemon-side; /var/lib/docker stays on a node-local
@@ -471,6 +480,9 @@ spec:
         {{- end }}
         {{- if $customCA }}
         {{- include "duplo-ai-helpdesk.customCA.volumes" (dict "root" $ "component" "duploAgent") | nindent 8 }}
+        {{- end }}
+        {{- with .Values.duploAgent.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.duploAgent.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}

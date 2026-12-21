@@ -43,6 +43,9 @@ spec:
       restartPolicy: Always
       terminationGracePeriodSeconds: 30
       dnsPolicy: ClusterFirst
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ .Values.xterm.priorityClassName) }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       initContainers:
         # Renders nginx's server block from the two URLs into the emptyDir the proxy container includes. Runs once;
         # a value the renderer refuses stops the pod here with the value named.
@@ -62,6 +65,9 @@ spec:
               mountPath: /etc/nginx/rendered
           resources:
             {{- toYaml $proxy.initResources | nindent 12 }}
+        {{- with .Values.xterm.extraInitContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       containers:
         - name: xterm
           image: "{{ .Values.xterm.image.repository }}:{{ .Values.xterm.image.tag }}"
@@ -83,6 +89,10 @@ spec:
             seccompProfile:
               type: Unconfined
             {{- end }}
+          {{- with .Values.xterm.extraVolumeMounts }}
+          volumeMounts:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           resources:
             {{- toYaml .Values.xterm.resources | nindent 12 }}
         # The pod's ingress: auth_request against the app on loopback, then proxy_pass to backendUrl.
@@ -136,6 +146,9 @@ spec:
             {{- toYaml $proxy.appResources | nindent 12 }}
       volumes:
         {{- include "duplo-ai-helpdesk.ssoProxy.volumes" . | nindent 8 }}
+        {{- with .Values.xterm.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.xterm.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:
