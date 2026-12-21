@@ -161,8 +161,8 @@ backend:
     subPath: ''
 frontend:
   image:
-    repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: rc-1.1.0-0b57d34
+    repository: quay.io/duplocloud/duplo-ai-ui
+    tag: rc-1.1.0-33a7541
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -868,7 +868,7 @@ duploAgent:
 slackBackend:
   enabled: false
   image:
-    repository: quay.io/duplocloud/ai-helpdesk-slack-backend
+    repository: quay.io/duplocloud/duplo-ai-slack-backend
     tag: rc-1.1.0-b3d30b2
     pullPolicy: IfNotPresent
   replicaCount: 1
@@ -919,7 +919,7 @@ slackBackend:
 teamsBackend:
   enabled: false
   image:
-    repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
+    repository: quay.io/duplocloud/duplo-ai-teams-backend
     tag: rc-1.1.0-b3d30b2
     pullPolicy: IfNotPresent
   replicaCount: 1
@@ -981,7 +981,7 @@ teamsBackend:
 helpdeskMcp:
   enabled: true
   image:
-    repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
+    repository: quay.io/duplocloud/duplo-ai-mcp
     tag: rc-1.1.0-12ff3d3
     pullPolicy: IfNotPresent
   replicaCount: 1
