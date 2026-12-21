@@ -1215,7 +1215,7 @@ firstRunSetup:
 installer:
   enabled: true
   image:
-    repository: quay.io/duplocloud/helpdesk-installer
+    repository: quay.io/duplocloud/duplo-ai-installer
     tag: main-eb9eb02b
     pullPolicy: IfNotPresent
   port: 8080
@@ -1320,10 +1320,10 @@ upgrader:
     enabled: false
     mode: install-if-missing
     releaseName: helpdesk-upgrader
-    chartRef: oci://quay.io/duplocloud/helpdesk-upgrader
-    bootstrapVersion: 0.6.28
+    chartRef: oci://quay.io/duplocloud/duplo-ai-upgrader-chart
+    bootstrapVersion: 1.0.1
     image:
-      repository: quay.io/duplocloud/duplo-helpdesk-upgrader
+      repository: quay.io/duplocloud/duplo-ai-upgrader
       digest: ''
       pullPolicy: IfNotPresent
     values: {}
