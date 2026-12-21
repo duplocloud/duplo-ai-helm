@@ -3050,7 +3050,8 @@ ub_has "bootstrap: the Job runs the upgrader image at bootstrapVersion" ub-defau
   "image: \"quay.io/duplocloud/duplo-ai-upgrader:$ub_ver\""
 ub_has "bootstrap: the Job runs the binary's -bootstrap entrypoint" ub-default '- -bootstrap'
 for pair in RELEASE_NAME=helpdesk UPGRADER_RELEASE_NAME=helpdesk-upgrader "BOOTSTRAP_VERSION=$ub_ver" \
-  CHART_RELEASE_OCI_URL=oci://quay.io/duplocloud/duplo-ai-upgrader-chart BOOTSTRAP_VALUES_FILE=/etc/upgrader-bootstrap/values.yaml HOME=/tmp; do
+  CHART_RELEASE_OCI_URL=oci://quay.io/duplocloud/duplo-ai-upgrader-chart \
+  BOOTSTRAP_VALUES_FILE=/etc/upgrader-bootstrap/values.yaml HOME=/tmp; do
   ub_env_is "bootstrap: the Job sets $pair" ub-default "$pair"
 done
 for pair in NAMESPACE:metadata.namespace POD_NAME:metadata.name; do
