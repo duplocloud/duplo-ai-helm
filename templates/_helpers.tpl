@@ -591,6 +591,33 @@ and only when secrets.existingSecret is unset). See the backend Deployment's env
 {{- end }}
 
 {{/*
+Whether the audit ClickHouse store is configured: the bundled instance, or any external connection string. The one
+condition behind Audit__ClickHouse__Enabled and the collector's connection string entry. Prints "true" or "false".
+*/}}
+{{- define "duplo-ai-helpdesk.auditClickHouseEnabled" -}}
+{{- or .Values.clickhouse.enabled (ne .Values.externalClickhouse.connectionUrl "") (ne .Values.externalClickhouse.existingSecret "") (ne .Values.secrets.clickHouseConnectionString "") -}}
+{{- end }}
+
+{{/*
+The secretKeyRef (as YAML: name, key and, for the envFrom case, optional) the collector reads the audit ClickHouse
+connection string from. Resolves exactly as the backend does: the Secret and key from clickHouseEnvSecretName and
+clickHouseEnvSecretKey when either applies; otherwise the key the backend's envFrom reads from the Secret named by
+secretName, which the collector has no envFrom for. That key may be missing (the Secret can be the operator's own),
+so the fallback is optional: the pod starts and the collector reports the unset variable.
+*/}}
+{{- define "duplo-ai-helpdesk.clickHouseConnectionStringSecretKeyRef" -}}
+{{- $name := include "duplo-ai-helpdesk.clickHouseEnvSecretName" . }}
+{{- if $name }}
+name: {{ $name }}
+key: {{ include "duplo-ai-helpdesk.clickHouseEnvSecretKey" . }}
+{{- else }}
+name: {{ include "duplo-ai-helpdesk.secretName" . }}
+key: Audit__ClickHouse__ConnectionString
+optional: true
+{{- end }}
+{{- end }}
+
+{{/*
 The Langfuse project id, read from the single place that defines it: LANGFUSE_INIT_PROJECT_ID in
 langfuse-stack.langfuse.additionalEnv, which is what Langfuse seeds itself with on first start
 (it generates a cuid of its own when that is unset).

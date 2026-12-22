@@ -2374,11 +2374,103 @@ ca=$(grep 'checksum/chart-managed-shared-secrets' "$RENDER_DIR/salt-roll-a.yaml"
 cb=$(grep 'checksum/chart-managed-shared-secrets' "$RENDER_DIR/salt-roll-b.yaml" | head -1)
 if [ -n "$ca" ] && [ "$ca" != "$cb" ]; then pass "backend rolls when the salt changes"; else fail "backend rolls when the salt changes"; fi
 
-if grep -q 'Hashing__Salt' "$RENDER_DIR/collector-dep.yaml"; then
-  fail "the collector is not wired to the salt"
+# The collector hashes with the same key as the backend (COLLECTOR_HMAC_KEY), also with secrets.existingSecret set
+# (BASE_ARGS sets it): the key lives in the chart-managed shared Secret, not the operator's.
+if tr -d ' \n' < "$RENDER_DIR/collector-dep.yaml" | grep -Fq 'name:COLLECTOR_HMAC_KEYvalueFrom:secretKeyRef:name:test-helpdesk-chart-managed-shared-secretskey:Hashing__Salt'; then
+  pass "the collector reads COLLECTOR_HMAC_KEY from the chart-managed shared Secret"
 else
-  pass "the collector is not wired to the salt"
+  fail "the collector reads COLLECTOR_HMAC_KEY from the chart-managed shared Secret"
 fi
+
+# A salt change must roll the collector too: env from a secretKeyRef is only read at pod start.
+render salt-roll-a-collector templates/collector/deployment.yaml "${COLLECTOR_ARGS[@]}" --set secrets.hashingSalt=salt-one
+render salt-roll-b-collector templates/collector/deployment.yaml "${COLLECTOR_ARGS[@]}" --set secrets.hashingSalt=salt-two
+ca=$(grep 'checksum/chart-managed-shared-secrets' "$RENDER_DIR/salt-roll-a-collector.yaml" | head -1)
+cb=$(grep 'checksum/chart-managed-shared-secrets' "$RENDER_DIR/salt-roll-b-collector.yaml" | head -1)
+if [ -n "$ca" ] && [ "$ca" != "$cb" ]; then pass "collector rolls when the salt changes"; else fail "collector rolls when the salt changes"; fi
+
+echo "collector ClickHouse connection string"
+
+# env_secret_ref <name> <env var> — "<secret name> <key> <optional or empty>" of the env var's secretKeyRef in a render
+env_secret_ref() {
+  awk -v var="$2" '
+    $0 ~ "- name: " var "$" { found = 1; next }
+    found && /secretKeyRef:/ { inref = 1; next }
+    found && inref && /^ *name:/ { n = $2 }
+    found && inref && /^ *key:/ { k = $2 }
+    found && inref && /^ *optional:/ { o = $2 }
+    found && inref && /^ *- name:/ { exit }
+    END { if (found) print n, k, o }
+  ' "$RENDER_DIR/$1.yaml" | sed 's/ *$//'
+}
+# backend_connection_string_ref <name> — "<secret name> <key>" the backend reads Audit__ClickHouse__ConnectionString
+# from: its explicit env entry, else the Key in the Secret envFrom reads
+backend_connection_string_ref() {
+  local ref
+  ref=$(env_secret_ref "$1" Audit__ClickHouse__ConnectionString | cut -d' ' -f1,2)
+  if [ -z "$ref" ]; then
+    ref="$(awk '/secretRef:/ { getline; n = $2 } END { print n }' "$RENDER_DIR/$1.yaml") Audit__ClickHouse__ConnectionString"
+  fi
+  printf '%s' "$ref"
+}
+# assert_collector_matches_backend <label> <name> [helm args...] — the collector resolves the Secret like the backend
+assert_collector_matches_backend() {
+  local label="$1" name="$2"
+  shift 2
+  render "$name-backend" templates/backend/deployment.yaml "$@"
+  render "$name-collector" templates/collector/deployment.yaml "${COLLECTOR_ARGS[@]}" "$@"
+  assert_eq "$label" "$(backend_connection_string_ref "$name-backend")" \
+    "$(env_secret_ref "$name-collector" HELPDESK_AUDIT_CLICKHOUSE_CONNECTION_STRING | cut -d' ' -f1,2)"
+}
+
+assert_collector_matches_backend "bundled ClickHouse: the collector reads the backend's Secret and key" chcs-bundled
+assert_eq "bundled ClickHouse: that is the dedicated Secret, key required" \
+  "test-clickhouse-auth Audit__ClickHouse__ConnectionString" \
+  "$(env_secret_ref chcs-bundled-collector HELPDESK_AUDIT_CLICKHOUSE_CONNECTION_STRING)"
+
+EXTERNAL_SECRET_ARGS=(--set clickhouse.enabled=false
+  --set externalClickhouse.existingSecret=external-audit --set externalClickhouse.existingSecretKey=connection)
+assert_collector_matches_backend "external existingSecret: the collector reads the backend's Secret and key" chcs-external \
+  "${EXTERNAL_SECRET_ARGS[@]}"
+assert_eq "external existingSecret: that is the named Secret and key, key required" \
+  "external-audit connection" \
+  "$(env_secret_ref chcs-external-collector HELPDESK_AUDIT_CLICKHOUSE_CONNECTION_STRING)"
+
+# envFrom has no Secret to name on the collector, so it names the one the backend's envFrom reads, and tolerates the
+# key being absent (the Secret may be the operator's own and not carry it).
+assert_collector_matches_backend "externalClickhouse.connectionUrl: the collector reads the backend's Secret and key" chcs-url \
+  --set secrets.existingSecret= --set clickhouse.enabled=false --set-string 'externalClickhouse.connectionUrl=Host=audit.example.test'
+assert_eq "externalClickhouse.connectionUrl: the chart-managed application Secret, key optional" \
+  "test-helpdesk-secrets Audit__ClickHouse__ConnectionString true" \
+  "$(env_secret_ref chcs-url-collector HELPDESK_AUDIT_CLICKHOUSE_CONNECTION_STRING)"
+
+assert_collector_matches_backend "secrets.clickHouseConnectionString: the collector reads the backend's Secret and key" chcs-alias \
+  --set secrets.existingSecret= --set clickhouse.enabled=false --set-string 'secrets.clickHouseConnectionString=Host=audit.example.test'
+assert_eq "secrets.clickHouseConnectionString: the chart-managed application Secret, key optional" \
+  "test-helpdesk-secrets Audit__ClickHouse__ConnectionString true" \
+  "$(env_secret_ref chcs-alias-collector HELPDESK_AUDIT_CLICKHOUSE_CONNECTION_STRING)"
+
+render chcs-disabled-collector templates/collector/deployment.yaml "${COLLECTOR_ARGS[@]}" --set clickhouse.enabled=false
+assert_lacks "ClickHouse disabled: no connection string entry" chcs-disabled-collector HELPDESK_AUDIT_CLICKHOUSE_CONNECTION_STRING
+assert_has "ClickHouse disabled: the hashing key is still wired" chcs-disabled-collector 'name: COLLECTOR_HMAC_KEY'
+
+# The collector's own entries are chart-owned `env` items, never written into collector.extraEnv.
+render chcs-extra-env templates/collector/deployment.yaml "${COLLECTOR_ARGS[@]}" \
+  --set 'collector.extraEnv[0].name=CUSTOMER_SAMPLE' --set 'collector.extraEnv[0].value=1'
+for var in CUSTOMER_SAMPLE COLLECTOR_HMAC_KEY HELPDESK_AUDIT_CLICKHOUSE_CONNECTION_STRING; do
+  assert_eq "$var appears once with collector.extraEnv set" "1" "$(grep -c -- "- name: $var\$" "$RENDER_DIR/chcs-extra-env.yaml")"
+done
+# extraEnv stays after the chart's entries, so a customer entry of the same name still overrides the chart's.
+assert_eq "collector.extraEnv follows the chart's entries" "true" \
+  "$([ "$(grep -n -- '- name: CUSTOMER_SAMPLE$' "$RENDER_DIR/chcs-extra-env.yaml" | cut -d: -f1)" -gt \
+       "$(grep -n -- '- name: HELPDESK_AUDIT_CLICKHOUSE_CONNECTION_STRING$' "$RENDER_DIR/chcs-extra-env.yaml" | cut -d: -f1)" ] && echo true)"
+
+# The bundled Secret's password is read only at pod start, so rotating it must roll the collector.
+render chcs-roll-a templates/collector/deployment.yaml "${COLLECTOR_ARGS[@]}" --set clickhouse.auth.password=password-one
+render chcs-roll-b templates/collector/deployment.yaml "${COLLECTOR_ARGS[@]}" --set clickhouse.auth.password=password-two
+ca=$(grep 'checksum/clickhouse-secret' "$RENDER_DIR/chcs-roll-a.yaml" | head -1)
+cb=$(grep 'checksum/clickhouse-secret' "$RENDER_DIR/chcs-roll-b.yaml" | head -1)
+if [ -n "$ca" ] && [ "$ca" != "$cb" ]; then pass "collector rolls when the bundled ClickHouse password changes"; else fail "collector rolls when the bundled ClickHouse password changes"; fi
 
 echo "collector credentials"
 

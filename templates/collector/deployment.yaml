@@ -20,6 +20,8 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
         checksum/chart-managed-shared-secrets: {{ include (print $.Template.BasePath "/chart-managed-shared-secrets.yaml") . | sha256sum }}
+        {{- /* The bundled ClickHouse password is read from this Secret at pod start, so a rotation must roll the collector. Empty (no checksum change) when ClickHouse is not bundled. */}}
+        checksum/clickhouse-secret: {{ include (print $.Template.BasePath "/clickhouse-secret.yaml") . | sha256sum }}
         checksum/collector-bootstrap: {{ include (print $.Template.BasePath "/collector/configmap.yaml") . | sha256sum }}
         {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
         {{- with .Values.collector.podAnnotations }}
@@ -139,6 +141,21 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # Pseudonymization key for $hmacHash. The backend's salt, read from the chart-managed shared Secret so it
+            # works with secrets.existingSecret and both sides hash identically. Changing it changes every hash.
+            - name: COLLECTOR_HMAC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "duplo-ai-helpdesk.managedSecretName" . }}
+                  key: Hashing__Salt
+            {{- if eq (include "duplo-ai-helpdesk.auditClickHouseEnabled" .) "true" }}
+            # The audit ClickHouse the direct audit stream reads, resolved from the same Secret and key as the
+            # backend's Audit__ClickHouse__ConnectionString. A chart-owned entry here, never collector.extraEnv.
+            - name: HELPDESK_AUDIT_CLICKHOUSE_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  {{- include "duplo-ai-helpdesk.clickHouseConnectionStringSecretKeyRef" . | trim | nindent 18 }}
+            {{- end }}
             - name: COLLECTOR_PRODUCT_INSTANCE
               valueFrom:
                 secretKeyRef:
