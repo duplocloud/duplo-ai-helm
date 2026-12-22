@@ -776,13 +776,11 @@ duploAgent:
     initialDelaySeconds: 1
     periodSeconds: 5
     timeoutSeconds: 5
+  # The agent has no PVC of its own: when enabled it mounts the backend claim
+  # (backend.persistence.*) as volume "efs". Size/storageClass/existingClaim
+  # are configured under backend.persistence.
   persistence:
     enabled: true
-    existingClaim: ''
-    storageClass: ''
-    accessModes:
-    - ReadWriteMany
-    size: 10Gi
     volumeMounts:
     - mountPath: /data/tickets
       name: efs
