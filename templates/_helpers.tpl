@@ -1986,6 +1986,20 @@ in_cluster access that namespace must be the one the collector runs in.
 {{- end -}}
 
 {{/*
+Refuses a user-defined source named "audit" while the chart renders its own audit ClickHouse source, so the bootstrap
+never holds two sources of that name. A chart without audit ClickHouse leaves the name free.
+*/}}
+{{- define "duplo-ai-helpdesk.collector.validateAuditSource" -}}
+{{- if and .Values.collector.product.sources.enabled (eq (include "duplo-ai-helpdesk.auditClickHouseEnabled" .) "true") -}}
+{{- range $src := (default (list) .Values.collector.product.sources.definitions) -}}
+{{- if eq (toString (get $src "name")) "audit" -}}
+{{- fail "collector.product.sources.definitions: the source name 'audit' is reserved for the chart's audit ClickHouse source; rename yours, or remove it to use the chart's" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Refuses a collector RBAC grant that would bind to the namespace's default ServiceAccount. Included wherever a
 Role or ClusterRole (and so its binding) renders. A collector with no rules may keep running as default.
 */}}

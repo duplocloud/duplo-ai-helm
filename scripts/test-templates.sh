@@ -2910,6 +2910,47 @@ assert_render_ok "collector kubernetes source: not validated when sources.enable
   "${RBAC_ARGS[@]}" --set collector.product.sources.enabled=false \
   --set-json "collector.product.sources.definitions=$(k8s_defs in_cluster '["a","b"]')"
 
+# --- the audit ClickHouse source ------------------------------------------------------------------
+# The template appends it after the values-defined sources whenever the audit ClickHouse is configured.
+# audit_source <render name> -> the bootstrap's `audit` source as compact JSON ("" when there is none)
+audit_source() {
+  yq '.data."bootstrap.yaml"' "$RENDER_DIR/$1.yaml" | yq -o=json -I=0 '.products[0].sources[] | select(.name == "audit") | sort_keys(..)'
+}
+# source_names <render name> -> the bootstrap's source names, comma-joined, in order
+source_names() {
+  yq '.data."bootstrap.yaml"' "$RENDER_DIR/$1.yaml" | yq '.products[0].sources[].name' | paste -sd, -
+}
+AUDIT_SOURCE='{"kind":"clickhouse","name":"audit","params":{"connectionString":"{{env.HELPDESK_AUDIT_CLICKHOUSE_CONNECTION_STRING}}","table":"audit_events"}}'
+
+render audit-src templates/collector/configmap.yaml "${RBAC_ARGS[@]}"
+assert_eq "collector audit source: rendered with the connection string env and the table" "$AUDIT_SOURCE" "$(audit_source audit-src)"
+assert_eq "collector audit source: after the values-defined sources, which still parse" "portal,cluster,audit" "$(source_names audit-src)"
+
+render audit-src-table templates/collector/configmap.yaml "${RBAC_ARGS[@]}" --set config.auditClickHouseTableName=custom_events
+assert_eq "collector audit source: table follows config.auditClickHouseTableName" \
+  'custom_events' "$(audit_source audit-src-table | yq '.params.table')"
+
+render audit-src-off templates/collector/configmap.yaml "${RBAC_ARGS[@]}" --set clickhouse.enabled=false
+assert_eq "collector audit source: absent when ClickHouse is disabled" "portal,cluster" "$(source_names audit-src-off)"
+
+render audit-src-external templates/collector/configmap.yaml "${RBAC_ARGS[@]}" --set clickhouse.enabled=false \
+  --set externalClickhouse.existingSecret=ch-secret
+assert_eq "collector audit source: present for an external ClickHouse" "$AUDIT_SOURCE" "$(audit_source audit-src-external)"
+
+render audit-src-hints templates/collector/configmap.yaml "${RBAC_ARGS[@]}" --set collector.product.sources.enabled=false
+assert_lacks "collector audit source: absent in hints mode, which still renders" audit-src-hints 'name: audit'
+assert_rbac_has "collector audit source: hints mode keeps the legacy storage block" audit-src-hints 'hints:'
+
+render audit-src-empty templates/collector/configmap.yaml "${RBAC_ARGS[@]}" --set-json 'collector.product.sources.definitions=[]'
+assert_eq "collector audit source: renders alone when no sources are defined" "$AUDIT_SOURCE" "$(audit_source audit-src-empty)"
+
+assert_render_fails "collector audit source: a user source named audit is refused" \
+  "source name 'audit' is reserved for the chart's audit ClickHouse source" \
+  "${RBAC_ARGS[@]}" --set-json 'collector.product.sources.definitions=[{"name":"audit","kind":"mongo","params":{}}]'
+assert_render_ok "collector audit source: a user source named audit is allowed when ClickHouse is disabled" \
+  "${RBAC_ARGS[@]}" --set clickhouse.enabled=false \
+  --set-json 'collector.product.sources.definitions=[{"name":"audit","kind":"mongo","params":{}}]'
+
 echo
 echo "GCP Filestore backend storage"
 
