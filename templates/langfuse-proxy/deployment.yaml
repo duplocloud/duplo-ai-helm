@@ -33,6 +33,9 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ $proxy.priorityClassName) }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       securityContext:
         {{- toYaml $proxy.podSecurityContext | nindent 8 }}
       initContainers:
@@ -69,6 +72,9 @@ spec:
               mountPath: /etc/nginx/rendered
           resources:
             {{- toYaml $proxy.initResources | nindent 12 }}
+        {{- with $proxy.extraInitContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       containers:
         # The pod's ingress: auth_request against the app on loopback, then proxy_pass to Langfuse.
         - name: proxy
@@ -116,6 +122,11 @@ spec:
             - name: WORKSPACE_ID
               value: {{ . | quote }}
             {{- end }}
+            {{- with $proxy.allowedRoles }}
+            {{- /* A chart value rather than an extraEnv default, so extraEnv stays the customer's. */}}
+            - name: ALLOWED_ROLES
+              value: {{ . | quote }}
+            {{- end }}
             {{- with $proxy.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -135,6 +146,9 @@ spec:
               subPath: creds.json
             - name: proxy-app-tmp
               mountPath: /tmp
+            {{- with $proxy.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           resources:
             {{- toYaml $proxy.appResources | nindent 12 }}
       volumes:
@@ -145,6 +159,9 @@ spec:
         - name: proxy-creds
           secret:
             secretName: langfuse-secrets
+        {{- with $proxy.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.nodeSelector" (list . .Values.langfuseProxy.nodeSelector) | fromYaml }}
       {{- with $nodeSelector }}
       nodeSelector:

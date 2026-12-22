@@ -72,6 +72,9 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           restartPolicy: OnFailure
+          {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ .Values.mongodbBackup.priorityClassName) }}
+          priorityClassName: {{ . | quote }}
+          {{- end }}
           securityContext:
             fsGroup: {{ $backup.runAsUser }}
             runAsNonRoot: true
