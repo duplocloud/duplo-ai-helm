@@ -2912,15 +2912,19 @@ assert_render_ok "collector kubernetes source: not validated when sources.enable
 
 # --- the audit ClickHouse source ------------------------------------------------------------------
 # The template appends it after the values-defined sources whenever the audit ClickHouse is configured.
-# audit_source <render name> -> the bootstrap's `audit` source as compact JSON ("" when there is none)
+# audit_source <render name> -> the rendered `audit` source block ("" when there is none)
 audit_source() {
-  yq '.data."bootstrap.yaml"' "$RENDER_DIR/$1.yaml" | yq -o=json -I=0 '.products[0].sources[] | select(.name == "audit") | sort_keys(..)'
+  sed -n '/^          - kind: clickhouse$/,/^              table: /p' "$RENDER_DIR/$1.yaml"
 }
-# source_names <render name> -> the bootstrap's source names, comma-joined, in order
+# source_names <render name> -> the bootstrap's source names, comma-joined, in render order
 source_names() {
-  yq '.data."bootstrap.yaml"' "$RENDER_DIR/$1.yaml" | yq '.products[0].sources[].name' | paste -sd, -
+  sed -n 's/^            name: //p' "$RENDER_DIR/$1.yaml" | paste -sd, -
 }
-AUDIT_SOURCE='{"kind":"clickhouse","name":"audit","params":{"connectionString":"{{env.HELPDESK_AUDIT_CLICKHOUSE_CONNECTION_STRING}}","table":"audit_events"}}'
+AUDIT_SOURCE="          - kind: clickhouse
+            name: audit
+            params:
+              connectionString: '{{env.HELPDESK_AUDIT_CLICKHOUSE_CONNECTION_STRING}}'
+              table: audit_events"
 
 render audit-src templates/collector/configmap.yaml "${RBAC_ARGS[@]}"
 assert_eq "collector audit source: rendered with the connection string env and the table" "$AUDIT_SOURCE" "$(audit_source audit-src)"
@@ -2928,7 +2932,7 @@ assert_eq "collector audit source: after the values-defined sources, which still
 
 render audit-src-table templates/collector/configmap.yaml "${RBAC_ARGS[@]}" --set config.auditClickHouseTableName=custom_events
 assert_eq "collector audit source: table follows config.auditClickHouseTableName" \
-  'custom_events' "$(audit_source audit-src-table | yq '.params.table')"
+  '              table: custom_events' "$(audit_source audit-src-table | tail -1)"
 
 render audit-src-off templates/collector/configmap.yaml "${RBAC_ARGS[@]}" --set clickhouse.enabled=false
 assert_eq "collector audit source: absent when ClickHouse is disabled" "portal,cluster" "$(source_names audit-src-off)"
