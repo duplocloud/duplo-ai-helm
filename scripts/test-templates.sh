@@ -2928,7 +2928,7 @@ AUDIT_SOURCE="          - kind: clickhouse
 
 render audit-src templates/collector/configmap.yaml "${RBAC_ARGS[@]}"
 assert_eq "collector audit source: rendered with the connection string env and the table" "$AUDIT_SOURCE" "$(audit_source audit-src)"
-assert_eq "collector audit source: after the values-defined sources, which still parse" "portal,cluster,audit" "$(source_names audit-src)"
+assert_eq "collector audit source: after the values-defined sources" "portal,cluster,audit" "$(source_names audit-src)"
 
 render audit-src-table templates/collector/configmap.yaml "${RBAC_ARGS[@]}" --set config.auditClickHouseTableName=custom_events
 assert_eq "collector audit source: table follows config.auditClickHouseTableName" \

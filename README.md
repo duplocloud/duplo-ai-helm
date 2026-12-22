@@ -136,6 +136,8 @@ For detailed release process documentation, see [RELEASE_PROCESS.md](docs/RELEAS
 
 ### Upgrade notes
 
+**The collector bootstrap gains an `audit` source.** While audit ClickHouse is configured and `collector.product.sources.enabled` is true, the chart appends a source named `audit` to the collector bootstrap. An existing `collector.product.sources.definitions` entry named `audit` fails the render: rename or remove it before upgrading.
+
 **Bundled ClickHouse and Audit Logs are enabled by default.** ClickHouse requests 500m CPU
 and 1Gi memory and uses a 20Gi PVC. To skip the
 bundled instance, set `clickhouse.enabled: false`. This also disables Audit Logs unless an

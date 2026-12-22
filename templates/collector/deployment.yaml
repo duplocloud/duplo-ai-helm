@@ -20,7 +20,7 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
         checksum/chart-managed-shared-secrets: {{ include (print $.Template.BasePath "/chart-managed-shared-secrets.yaml") . | sha256sum }}
-        {{- /* The bundled ClickHouse password is read from this Secret at pod start, so a rotation must roll the collector. Empty (no checksum change) when ClickHouse is not bundled. */}}
+        {{- /* The bundled ClickHouse password is read from this Secret at pod start, so a rotation must roll the collector. A constant checksum when ClickHouse is not bundled. */}}
         checksum/clickhouse-secret: {{ include (print $.Template.BasePath "/clickhouse-secret.yaml") . | sha256sum }}
         checksum/collector-bootstrap: {{ include (print $.Template.BasePath "/collector/configmap.yaml") . | sha256sum }}
         {{- include "duplo-ai-helpdesk.buildAnnotations" . | nindent 8 }}
