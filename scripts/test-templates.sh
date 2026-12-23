@@ -863,6 +863,14 @@ render_fails "a selected console block missing channelsBucket fails the render" 
   --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL" \
   --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
   --set licensing.consoles.dev.trustDevKey=true
+render_fails "a selected console block with a whitespace-only channelsBucket fails the render" \
+  "licensing.consoles.dev.channelsBucket is missing" templates/backend/deployment.yaml \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL" \
+  --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL" \
+  --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
+  --set 'licensing.consoles.dev.channelsBucket= ' \
+  --set licensing.consoles.dev.trustDevKey=true
 render_fails "a selected console block missing trustDevKey fails the render" \
   "licensing.consoles.dev.trustDevKey is missing" templates/backend/deployment.yaml \
   --set licensing.console=dev \
