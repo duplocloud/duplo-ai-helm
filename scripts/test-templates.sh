@@ -842,6 +842,27 @@ render_fails "a selected console block missing url fails the render" \
   --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
   --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET" \
   --set licensing.consoles.dev.trustDevKey=true
+render_fails "a selected console block missing urlRouteUrl fails the render" \
+  "licensing.consoles.dev.urlRouteUrl is missing" templates/backend/deployment.yaml \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL" \
+  --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
+  --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET" \
+  --set licensing.consoles.dev.trustDevKey=true
+render_fails "a selected console block missing channelsBaseUrl fails the render" \
+  "licensing.consoles.dev.channelsBaseUrl is missing" templates/backend/deployment.yaml \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL" \
+  --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL" \
+  --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET" \
+  --set licensing.consoles.dev.trustDevKey=true
+render_fails "a selected console block missing channelsBucket fails the render" \
+  "licensing.consoles.dev.channelsBucket is missing" templates/backend/deployment.yaml \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL" \
+  --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL" \
+  --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
+  --set licensing.consoles.dev.trustDevKey=true
 render_fails "a selected console block missing trustDevKey fails the render" \
   "licensing.consoles.dev.trustDevKey is missing" templates/backend/deployment.yaml \
   --set licensing.console=dev \
