@@ -842,6 +842,21 @@ render_fails "a selected console block missing url fails the render" \
   --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
   --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET" \
   --set licensing.consoles.dev.trustDevKey=true
+render_fails "a selected console block missing trustDevKey fails the render" \
+  "licensing.consoles.dev.trustDevKey is missing" templates/backend/deployment.yaml \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL" \
+  --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL" \
+  --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
+  --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET"
+render_fails "a selected console block with trustDevKey given as a string fails the render" \
+  "licensing.consoles.dev.trustDevKey must be true or false" templates/backend/deployment.yaml \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL" \
+  --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL" \
+  --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
+  --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET" \
+  --set-string licensing.consoles.dev.trustDevKey=true
 render_fails "a single installer.licenseServerUrl fails the render" \
   "installer.licenseServerUrl" templates/backend/deployment.yaml \
   --set "installer.licenseServerUrl=$DEV_CONSOLE_URL"
