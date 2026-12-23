@@ -1308,6 +1308,17 @@ firstRunSetup:
       memory: 256Mi
   nodeSelector: {}
   tolerations: []
+# One switch for every license-console setting the backend and the installer read. The chart ships only the prod
+# block, since this repo is public. A dev block comes from values the upgrader or an operator supplies.
+licensing:
+  console: prod
+  consoles:
+    prod:
+      url: https://console.duplocloud.com
+      urlRouteUrl: https://results.prod-apps.duplocloud.net/urls
+      channelsBaseUrl: https://channels.prod-apps.duplocloud.net
+      channelsBucket: duplo-helpdesk-channels
+      trustDevKey: false
 installer:
   enabled: true
   image:
@@ -1315,10 +1326,11 @@ installer:
     tag: main-0f401169
     pullPolicy: IfNotPresent
   port: 8080
-  licenseServerUrl: https://console.duplocloud.com
-  urlRouteUrl: https://results.prod-apps.duplocloud.net/urls
-  channelsBaseUrl: https://channels.prod-apps.duplocloud.net
-  channelsBucket: duplo-helpdesk-channels
+  # Empty means the selected licensing.consoles block. Set all four to override that block. A partial set fails.
+  licenseServerUrl: ''
+  urlRouteUrl: ''
+  channelsBaseUrl: ''
+  channelsBucket: ''
   rbac:
     create: true
     serviceAccountToken: false

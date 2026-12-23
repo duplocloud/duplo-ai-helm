@@ -221,11 +221,12 @@ spec:
             {{- if .Values.installer.enabled }}
             - name: Extensions__InstallerUrl
               value: {{ include "duplo-ai-helpdesk.installer.url" . | quote }}
-            {{- $console := include "duplo-ai-helpdesk.consoleUrl" . | trim }}
-            {{- if $console }}
-            - name: Licensing__ConsoleUrl
-              value: {{ $console | quote }}
             {{- end }}
+            {{- $console := include "duplo-ai-helpdesk.licenseConsole" . | fromJson }}
+            - name: Licensing__ConsoleUrl
+              value: {{ $console.url | quote }}
+            - name: Licensing__TrustDevLicenseServer
+              value: {{ $console.trustDevKey | quote }}
             {{- $rest := list }}
             {{- range .Values.backend.extraEnv }}
             {{- if ne (include "duplo-ai-helpdesk.isConsoleEnvName" .) "true" }}
@@ -234,11 +235,6 @@ spec:
             {{- end }}
             {{- with $rest }}
             {{- toYaml . | nindent 12 }}
-            {{- end }}
-            {{- else }}
-            {{- with .Values.backend.extraEnv }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
             {{- end }}
           livenessProbe:
             {{- toYaml .Values.backend.livenessProbe | nindent 12 }}

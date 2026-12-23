@@ -48,41 +48,117 @@ The installer's in-namespace URL through its Service, which the backend reads as
 {{- end }}
 
 {{- define "duplo-ai-helpdesk.isConsoleEnvName" -}}
+{{- $n := "" -}}
+{{- if .name -}}{{- $n = .name | lower -}}{{- end -}}
+{{- if or (eq $n "licensing__consoleurl") (eq $n "licensing__trustdevlicenseserver") -}}true{{- end -}}
+{{- end -}}
+
+{{- define "duplo-ai-helpdesk.isInstallerConsoleEnvName" -}}
 {{- if .name -}}
-{{- if eq (.name | lower) "licensing__consoleurl" -}}true{{- end -}}
+{{- if has .name (list "LICENSE_SERVER_URL" "URL_ROUTE_URL" "CHANNELS_BASE_URL" "CHANNELS_BUCKET") -}}true{{- end -}}
 {{- end -}}
 {{- end -}}
 
 {{/*
-The license server the backend and the installer both get.
+Effective license-console settings as JSON. licensing.console selects a licensing.consoles block. Empty installer
+console keys take that block. All four installer keys set override it. A missing block, a missing field, a partial
+installer override, a mismatched backend.extraEnv console entry, or an installer.extraEnv console variable fails.
 */}}
-{{- define "duplo-ai-helpdesk.consoleUrl" -}}
+{{- define "duplo-ai-helpdesk.licenseConsole" -}}
 {{- range .Values.installer.extraEnv -}}
-{{- if eq .name "LICENSE_SERVER_URL" -}}
-{{- fail "installer.extraEnv cannot set LICENSE_SERVER_URL. installer.licenseServerUrl is that URL" -}}
+{{- if eq (include "duplo-ai-helpdesk.isInstallerConsoleEnvName" .) "true" -}}
+{{- fail (printf "installer.extraEnv cannot set %s. The license console comes from licensing.console" .name) -}}
 {{- end -}}
 {{- end -}}
-{{- $fromEnv := "" -}}
+{{- $licensing := .Values.licensing | default dict -}}
+{{- $name := $licensing.console | default "" | toString | trim -}}
+{{- if not $name -}}
+{{- fail "licensing.console is empty" -}}
+{{- end -}}
+{{- $consoles := $licensing.consoles | default dict -}}
+{{- if not (hasKey $consoles $name) -}}
+{{- fail (printf "licensing.console %s names no licensing.consoles block" $name) -}}
+{{- end -}}
+{{- $block := index $consoles $name | default dict -}}
+{{- range $field := list "url" "urlRouteUrl" "channelsBaseUrl" "channelsBucket" -}}
+{{- if not (index $block $field | default "" | toString | trim) -}}
+{{- fail (printf "licensing.consoles.%s.%s is missing" $name $field) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (hasKey $block "trustDevKey") -}}
+{{- fail (printf "licensing.consoles.%s.trustDevKey is missing" $name) -}}
+{{- end -}}
+{{- if not (kindIs "bool" $block.trustDevKey) -}}
+{{- fail (printf "licensing.consoles.%s.trustDevKey must be true or false" $name) -}}
+{{- end -}}
+{{- $installerKeys := list "licenseServerUrl" "urlRouteUrl" "channelsBaseUrl" "channelsBucket" -}}
+{{- $set := list -}}
+{{- $unset := list -}}
+{{- range $installerKeys -}}
+{{- $key := printf "installer.%s" . -}}
+{{- if (index $.Values.installer . | default "" | toString | trim) -}}
+{{- $set = append $set $key -}}
+{{- else -}}
+{{- $unset = append $unset $key -}}
+{{- end -}}
+{{- end -}}
+{{- if and $set $unset -}}
+{{- fail (printf "installer console keys must be set together. Set %s. Unset %s" (join ", " $set) (join ", " $unset)) -}}
+{{- end -}}
+{{- $url := index $block "url" | toString | trim -}}
+{{- $route := index $block "urlRouteUrl" | toString | trim -}}
+{{- $cdn := index $block "channelsBaseUrl" | toString | trim -}}
+{{- $bucket := index $block "channelsBucket" | toString | trim -}}
+{{- if $set -}}
+{{- $url = .Values.installer.licenseServerUrl | toString | trim -}}
+{{- $route = .Values.installer.urlRouteUrl | toString | trim -}}
+{{- $cdn = .Values.installer.channelsBaseUrl | toString | trim -}}
+{{- $bucket = .Values.installer.channelsBucket | toString | trim -}}
+{{- end -}}
+{{- $trust := ternary "true" "false" $block.trustDevKey -}}
+{{- $fromUrl := "" -}}
+{{- $fromTrust := "" -}}
 {{- range .Values.backend.extraEnv -}}
-{{- if eq (include "duplo-ai-helpdesk.isConsoleEnvName" .) "true" -}}
-{{- $url := "" -}}
+{{- $n := "" -}}
+{{- if .name -}}{{- $n = .name | lower -}}{{- end -}}
+{{- if eq $n "licensing__consoleurl" -}}
+{{- $v := "" -}}
 {{- if and (not .valueFrom) (kindIs "string" .value) -}}
-{{- $url = .value | trim -}}
+{{- $v = .value | trim -}}
 {{- end -}}
-{{- if not $url -}}
-{{- fail "backend.extraEnv Licensing__ConsoleUrl needs a value so it can match installer.licenseServerUrl" -}}
+{{- if not $v -}}
+{{- fail "backend.extraEnv Licensing__ConsoleUrl needs a value so it can match the selected license console" -}}
 {{- end -}}
-{{- if and $fromEnv (ne $fromEnv $url) -}}
+{{- if and $fromUrl (ne $fromUrl $v) -}}
 {{- fail "backend.extraEnv sets Licensing__ConsoleUrl more than once and the URLs differ" -}}
 {{- end -}}
-{{- $fromEnv = $url -}}
+{{- $fromUrl = $v -}}
+{{- end -}}
+{{- if eq $n "licensing__trustdevlicenseserver" -}}
+{{- $v := "" -}}
+{{- if not .valueFrom -}}
+{{- if kindIs "string" .value -}}
+{{- $v = .value | trim -}}
+{{- else if kindIs "bool" .value -}}
+{{- $v = ternary "true" "false" .value -}}
 {{- end -}}
 {{- end -}}
-{{- $fromChart := .Values.installer.licenseServerUrl | default "" | trim -}}
-{{- if and $fromEnv $fromChart (ne $fromEnv $fromChart) -}}
-{{- fail "Licensing__ConsoleUrl and installer.licenseServerUrl must be the same URL" -}}
+{{- if not $v -}}
+{{- fail "backend.extraEnv Licensing__TrustDevLicenseServer needs a value so it can match the selected license console" -}}
 {{- end -}}
-{{- if $fromEnv -}}{{- $fromEnv -}}{{- else -}}{{- $fromChart -}}{{- end -}}
+{{- if and $fromTrust (ne $fromTrust $v) -}}
+{{- fail "backend.extraEnv sets Licensing__TrustDevLicenseServer more than once and the values differ" -}}
+{{- end -}}
+{{- $fromTrust = $v -}}
+{{- end -}}
+{{- end -}}
+{{- if and $fromUrl (ne $fromUrl $url) -}}
+{{- fail (printf "backend.extraEnv Licensing__ConsoleUrl %s differs from the selected license console %s" $fromUrl $url) -}}
+{{- end -}}
+{{- if and $fromTrust (ne $fromTrust $trust) -}}
+{{- fail (printf "backend.extraEnv Licensing__TrustDevLicenseServer %s differs from the selected license console %s" $fromTrust $trust) -}}
+{{- end -}}
+{{- dict "url" $url "urlRouteUrl" $route "channelsBaseUrl" $cdn "channelsBucket" $bucket "trustDevKey" $trust | toJson -}}
 {{- end -}}
 
 {{/*

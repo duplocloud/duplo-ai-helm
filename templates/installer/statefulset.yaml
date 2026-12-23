@@ -73,14 +73,15 @@ spec:
             {{- /* The chart's app.kubernetes.io/instance label value, which the installer selects the backend by. */}}
             - name: RELEASE_NAME
               value: {{ .Release.Name | quote }}
+            {{- $console := include "duplo-ai-helpdesk.licenseConsole" . | fromJson }}
             - name: LICENSE_SERVER_URL
-              value: {{ include "duplo-ai-helpdesk.consoleUrl" . | trim | quote }}
+              value: {{ $console.url | quote }}
             - name: URL_ROUTE_URL
-              value: {{ .Values.installer.urlRouteUrl | quote }}
+              value: {{ $console.urlRouteUrl | quote }}
             - name: CHANNELS_BASE_URL
-              value: {{ .Values.installer.channelsBaseUrl | quote }}
+              value: {{ $console.channelsBaseUrl | quote }}
             - name: CHANNELS_BUCKET
-              value: {{ .Values.installer.channelsBucket | quote }}
+              value: {{ $console.channelsBucket | quote }}
             {{- with .Values.installer.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

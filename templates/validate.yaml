@@ -65,3 +65,7 @@ would see one healthy pod out of several and never allow the active pod to be ev
 {{- if and (include "duplo-ai-helpdesk.backend.multiReplica" .) .Values.backend.podDisruptionBudget.enabled }}
   {{- fail "backend.podDisruptionBudget.enabled cannot be combined with more than one backend pod (backend.replicaCount above 1 or backend.hpa.enabled). Only the active backend is Ready, so the budget would block every eviction of it and node drains would hang. Set backend.podDisruptionBudget.enabled=false." }}
 {{- end }}
+
+{{- /* Resolve the license console on every render, including installer.enabled=false, so a missing block or a split
+override fails here rather than leaving the backend on a console the values did not name. */}}
+{{- $_ := include "duplo-ai-helpdesk.licenseConsole" . }}
