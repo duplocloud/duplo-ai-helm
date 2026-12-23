@@ -377,8 +377,8 @@ for entry in "${installer_endpoints[@]}"; do
               value: \"$default\""
   assert_has "installer.$key overrides $env" installer-endpoints "- name: $env
               value: \"override-$key\""
-  assert_has "a blank installer.$key still renders $env, for the installer to report" installer-endpoints-blank "- name: $env
-              value: \"\""
+  assert_has "a blank installer.$key still renders $env from the selected console" installer-endpoints-blank "- name: $env
+              value: \"$default\""
 done
 assert_has "the JWT secret and license token are files from secrets.existingSecret, which the installer reads on each use" \
   installer-statefulset "
@@ -617,6 +617,8 @@ assert_has "the backend gets the installer Service's URL as Extensions__Installe
               value: \"http://test-helpdesk-installer:8080\"
             - name: Licensing__ConsoleUrl
               value: \"https://console.duplocloud.com\"
+            - name: Licensing__TrustDevLicenseServer
+              value: \"false\"
           livenessProbe:"
 render installer-backend-extra templates/backend/deployment.yaml \
   --set 'backend.extraEnv[0].name=EXTRA' --set 'backend.extraEnv[0].value=on-call'
@@ -625,22 +627,27 @@ assert_has "backend.extraEnv follows Extensions__InstallerUrl" installer-backend
               value: \"http://test-helpdesk-installer:8080\"
             - name: Licensing__ConsoleUrl
               value: \"https://console.duplocloud.com\"
+            - name: Licensing__TrustDevLicenseServer
+              value: \"false\"
             - name: EXTRA
               value: on-call
 "
 DEV_CONSOLE=https://dev-console.prod-apps.duplocloud.net
-render installer-console-follow templates/backend/deployment.yaml \
+DEV_OVERRIDE=(
   --set "installer.licenseServerUrl=$DEV_CONSOLE"
-assert_has "the backend follows installer.licenseServerUrl when extraEnv sets no console URL" installer-console-follow "
+  --set installer.urlRouteUrl=https://override-route.example/urls
+  --set installer.channelsBaseUrl=https://override-cdn.example
+  --set installer.channelsBucket=override-bucket
+)
+render installer-console-follow templates/backend/deployment.yaml "${DEV_OVERRIDE[@]}"
+assert_has "the backend follows a full installer console override when extraEnv sets no console URL" installer-console-follow "
             - name: Licensing__ConsoleUrl
               value: \"$DEV_CONSOLE\""
-render installer-console-follow-sts "$INSTALLER_DIR/statefulset.yaml" \
-  --set "installer.licenseServerUrl=$DEV_CONSOLE"
-assert_has "the installer follows the same installer.licenseServerUrl" installer-console-follow-sts "
+render installer-console-follow-sts "$INSTALLER_DIR/statefulset.yaml" "${DEV_OVERRIDE[@]}"
+assert_has "the installer follows the same full installer console override" installer-console-follow-sts "
             - name: LICENSE_SERVER_URL
               value: \"$DEV_CONSOLE\""
-render installer-console-match templates/backend/deployment.yaml \
-  --set "installer.licenseServerUrl=$DEV_CONSOLE" \
+render installer-console-match templates/backend/deployment.yaml "${DEV_OVERRIDE[@]}" \
   --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE" \
   --set 'backend.extraEnv[1].name=EXTRA' --set 'backend.extraEnv[1].value=on-call'
 console_count="$(grep -c 'name: Licensing__ConsoleUrl' "$RENDER_DIR/installer-console-match.yaml" || true)"
@@ -652,36 +659,32 @@ fi
 assert_has "the matching extraEnv console URL is the one the backend gets" installer-console-match "
             - name: Licensing__ConsoleUrl
               value: \"$DEV_CONSOLE\"
+            - name: Licensing__TrustDevLicenseServer
+              value: \"false\"
             - name: EXTRA
               value: on-call"
-render installer-console-match-sts "$INSTALLER_DIR/statefulset.yaml" \
-  --set "installer.licenseServerUrl=$DEV_CONSOLE" \
+render installer-console-match-sts "$INSTALLER_DIR/statefulset.yaml" "${DEV_OVERRIDE[@]}" \
   --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE"
 assert_has "the installer gets that same console URL" installer-console-match-sts "
             - name: LICENSE_SERVER_URL
               value: \"$DEV_CONSOLE\""
-render_fails "a different Licensing__ConsoleUrl and installer.licenseServerUrl fails the render" \
-  "must be the same URL" templates/backend/deployment.yaml \
-  --set installer.licenseServerUrl=https://console.duplocloud.com \
+render_fails "a different Licensing__ConsoleUrl and selected console fails the render" \
+  "Licensing__ConsoleUrl" templates/backend/deployment.yaml \
   --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE"
 render_fails "the installer template fails on that same split" \
-  "must be the same URL" "$INSTALLER_DIR/statefulset.yaml" \
-  --set installer.licenseServerUrl=https://console.duplocloud.com \
+  "Licensing__ConsoleUrl" "$INSTALLER_DIR/statefulset.yaml" \
   --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE"
-render installer-console-case templates/backend/deployment.yaml \
-  --set "installer.licenseServerUrl=$DEV_CONSOLE" \
+render installer-console-case templates/backend/deployment.yaml "${DEV_OVERRIDE[@]}" \
   --set 'backend.extraEnv[0].name=licensing__consoleurl' --set "backend.extraEnv[0].value=$DEV_CONSOLE"
 assert_has "another spelling of Licensing__ConsoleUrl is still the one canonical entry" installer-console-case "
             - name: Licensing__ConsoleUrl
               value: \"$DEV_CONSOLE\""
 assert_lacks "that spelling is not a second env entry" installer-console-case 'name: licensing__consoleurl'
 render_fails "another spelling with a different URL fails the render" \
-  "must be the same URL" templates/backend/deployment.yaml \
-  --set installer.licenseServerUrl=https://console.duplocloud.com \
+  "Licensing__ConsoleUrl" templates/backend/deployment.yaml \
   --set 'backend.extraEnv[0].name=licensing__consoleurl' --set "backend.extraEnv[0].value=$DEV_CONSOLE"
 render_fails "two Licensing__ConsoleUrl values fail the render" \
-  "more than once" templates/backend/deployment.yaml \
-  --set "installer.licenseServerUrl=$DEV_CONSOLE" \
+  "more than once" templates/backend/deployment.yaml "${DEV_OVERRIDE[@]}" \
   --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE" \
   --set 'backend.extraEnv[1].name=LICENSING__CONSOLEURL' --set 'backend.extraEnv[1].value=https://console.duplocloud.com'
 render_fails "Licensing__ConsoleUrl with no value fails the render" \
@@ -741,11 +744,9 @@ if [ "$uri" = "$EXTERNAL_URI" ]; then
 else
   fail "the supported route puts the external string in the release Secret, which every workload reads" "actual: ${uri:-<empty>}"
 fi
-render installer-console-off templates/backend/deployment.yaml --set installer.enabled=false \
+render_fails "installer.enabled=false still refuses a mismatched extraEnv console URL" \
+  "Licensing__ConsoleUrl" templates/backend/deployment.yaml --set installer.enabled=false \
   --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE"
-assert_has "installer.enabled=false still passes a console URL through extraEnv" installer-console-off "
-            - name: Licensing__ConsoleUrl
-              value: $DEV_CONSOLE"
 render installer-backend-off templates/backend/deployment.yaml --set installer.enabled=false
 assert_lacks "without the installer, the backend gets no Extensions__InstallerUrl" installer-backend-off 'Extensions__InstallerUrl'
 render installer-backend-off-extra templates/backend/deployment.yaml --set installer.enabled=false \
@@ -756,6 +757,168 @@ assert_has "without the installer, the backend still gets backend.extraEnv" inst
 "
 assert_lacks "without the installer, backend.extraEnv carries no Extensions__InstallerUrl" installer-backend-off-extra \
   'Extensions__InstallerUrl'
+
+echo
+echo "License console switch"
+PROD_CONSOLE_URL=https://console.duplocloud.com
+PROD_ROUTE_URL=https://results.prod-apps.duplocloud.net/urls
+PROD_CHANNELS_URL=https://channels.prod-apps.duplocloud.net
+PROD_CHANNELS_BUCKET=duplo-helpdesk-channels
+DEV_CONSOLE_URL=https://console.dev.example
+DEV_ROUTE_URL=https://route.dev.example/urls
+DEV_CHANNELS_URL=https://cdn.dev.example
+DEV_CHANNELS_BUCKET=dev-channels-bucket
+DEV_CONSOLE_ARGS=(
+  --set licensing.console=dev
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL"
+  --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL"
+  --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL"
+  --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET"
+  --set licensing.consoles.dev.trustDevKey=true
+)
+
+render licensing-default-backend templates/backend/deployment.yaml
+assert_has "default values render the prod console for the backend" licensing-default-backend "
+            - name: Licensing__ConsoleUrl
+              value: \"$PROD_CONSOLE_URL\"
+            - name: Licensing__TrustDevLicenseServer
+              value: \"false\""
+render licensing-default-installer "$INSTALLER_DIR/statefulset.yaml"
+assert_has "default values render LICENSE_SERVER_URL from the prod console" licensing-default-installer "
+            - name: LICENSE_SERVER_URL
+              value: \"$PROD_CONSOLE_URL\""
+assert_has "default values render URL_ROUTE_URL from the prod console" licensing-default-installer "
+            - name: URL_ROUTE_URL
+              value: \"$PROD_ROUTE_URL\""
+assert_has "default values render CHANNELS_BASE_URL from the prod console" licensing-default-installer "
+            - name: CHANNELS_BASE_URL
+              value: \"$PROD_CHANNELS_URL\""
+assert_has "default values render CHANNELS_BUCKET from the prod console" licensing-default-installer "
+            - name: CHANNELS_BUCKET
+              value: \"$PROD_CHANNELS_BUCKET\""
+render licensing-default-backend-off templates/backend/deployment.yaml --set installer.enabled=false
+assert_has "default values render the prod console for the backend with the installer off" licensing-default-backend-off "
+            - name: Licensing__ConsoleUrl
+              value: \"$PROD_CONSOLE_URL\"
+            - name: Licensing__TrustDevLicenseServer
+              value: \"false\""
+assert_lacks "default values with the installer off still give the backend no Extensions__InstallerUrl" \
+  licensing-default-backend-off 'Extensions__InstallerUrl'
+
+render licensing-dev-backend templates/backend/deployment.yaml "${DEV_CONSOLE_ARGS[@]}"
+assert_has "licensing.console=dev renders the dev console URL on the backend" licensing-dev-backend "
+            - name: Licensing__ConsoleUrl
+              value: \"$DEV_CONSOLE_URL\"
+            - name: Licensing__TrustDevLicenseServer
+              value: \"true\""
+render licensing-dev-installer "$INSTALLER_DIR/statefulset.yaml" "${DEV_CONSOLE_ARGS[@]}"
+assert_has "licensing.console=dev renders LICENSE_SERVER_URL from the dev console" licensing-dev-installer "
+            - name: LICENSE_SERVER_URL
+              value: \"$DEV_CONSOLE_URL\""
+assert_has "licensing.console=dev renders URL_ROUTE_URL from the dev console" licensing-dev-installer "
+            - name: URL_ROUTE_URL
+              value: \"$DEV_ROUTE_URL\""
+assert_has "licensing.console=dev renders CHANNELS_BASE_URL from the dev console" licensing-dev-installer "
+            - name: CHANNELS_BASE_URL
+              value: \"$DEV_CHANNELS_URL\""
+assert_has "licensing.console=dev renders CHANNELS_BUCKET from the dev console" licensing-dev-installer "
+            - name: CHANNELS_BUCKET
+              value: \"$DEV_CHANNELS_BUCKET\""
+render licensing-dev-backend-off templates/backend/deployment.yaml --set installer.enabled=false "${DEV_CONSOLE_ARGS[@]}"
+assert_has "licensing.console=dev renders the dev console on the backend with the installer off" licensing-dev-backend-off "
+            - name: Licensing__ConsoleUrl
+              value: \"$DEV_CONSOLE_URL\"
+            - name: Licensing__TrustDevLicenseServer
+              value: \"true\""
+assert_lacks "licensing.console=dev with the installer off still gives the backend no Extensions__InstallerUrl" \
+  licensing-dev-backend-off 'Extensions__InstallerUrl'
+
+render_fails "licensing.console=dev without a dev block fails the render" \
+  "licensing.console" templates/backend/deployment.yaml --set licensing.console=dev
+render_fails "a selected console block missing url fails the render" \
+  "licensing.consoles.dev.url" templates/backend/deployment.yaml \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL" \
+  --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
+  --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET" \
+  --set licensing.consoles.dev.trustDevKey=true
+render_fails "a selected console block missing urlRouteUrl fails the render" \
+  "licensing.consoles.dev.urlRouteUrl is missing" templates/backend/deployment.yaml \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL" \
+  --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
+  --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET" \
+  --set licensing.consoles.dev.trustDevKey=true
+render_fails "a selected console block missing channelsBaseUrl fails the render" \
+  "licensing.consoles.dev.channelsBaseUrl is missing" templates/backend/deployment.yaml \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL" \
+  --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL" \
+  --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET" \
+  --set licensing.consoles.dev.trustDevKey=true
+render_fails "a selected console block missing channelsBucket fails the render" \
+  "licensing.consoles.dev.channelsBucket is missing" templates/backend/deployment.yaml \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL" \
+  --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL" \
+  --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
+  --set licensing.consoles.dev.trustDevKey=true
+render_fails "a selected console block with a whitespace-only channelsBucket fails the render" \
+  "licensing.consoles.dev.channelsBucket is missing" templates/backend/deployment.yaml \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL" \
+  --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL" \
+  --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
+  --set 'licensing.consoles.dev.channelsBucket= ' \
+  --set licensing.consoles.dev.trustDevKey=true
+render_fails "a selected console block missing trustDevKey fails the render" \
+  "licensing.consoles.dev.trustDevKey is missing" templates/backend/deployment.yaml \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL" \
+  --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL" \
+  --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
+  --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET"
+render_fails "a selected console block with trustDevKey given as a string fails the render" \
+  "licensing.consoles.dev.trustDevKey must be true or false" templates/backend/deployment.yaml \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL" \
+  --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL" \
+  --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
+  --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET" \
+  --set-string licensing.consoles.dev.trustDevKey=true
+render_fails "a single installer.licenseServerUrl fails the render" \
+  "installer.licenseServerUrl" templates/backend/deployment.yaml \
+  --set "installer.licenseServerUrl=$DEV_CONSOLE_URL"
+render_fails "a mismatched backend.extraEnv Licensing__ConsoleUrl fails the render" \
+  "Licensing__ConsoleUrl" templates/backend/deployment.yaml \
+  --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE_URL"
+render_fails "a mismatched backend.extraEnv Licensing__TrustDevLicenseServer fails the render" \
+  "differs from the selected license console" templates/backend/deployment.yaml \
+  --set-string 'backend.extraEnv[0].name=Licensing__TrustDevLicenseServer' \
+  --set-string 'backend.extraEnv[0].value=true'
+render_fails "a mismatched boolean backend.extraEnv Licensing__TrustDevLicenseServer fails the render" \
+  "differs from the selected license console" templates/backend/deployment.yaml \
+  --set 'backend.extraEnv[0].name=Licensing__TrustDevLicenseServer' --set 'backend.extraEnv[0].value=true'
+render licensing-trust-match templates/backend/deployment.yaml \
+  --set 'backend.extraEnv[0].name=Licensing__TrustDevLicenseServer' --set 'backend.extraEnv[0].value=false'
+trust_count="$(grep -c 'name: Licensing__TrustDevLicenseServer' "$RENDER_DIR/licensing-trust-match.yaml" || true)"
+if [ "$trust_count" = 1 ]; then
+  pass "one Licensing__TrustDevLicenseServer when extraEnv names the same value"
+else
+  fail "one Licensing__TrustDevLicenseServer when extraEnv names the same value" "found $trust_count"
+fi
+assert_has "the matching extraEnv trust value is the one the backend gets" licensing-trust-match "
+            - name: Licensing__TrustDevLicenseServer
+              value: \"false\""
+render_fails "installer.extraEnv cannot set URL_ROUTE_URL" \
+  "URL_ROUTE_URL" "$INSTALLER_DIR/statefulset.yaml" \
+  --set 'installer.extraEnv[0].name=URL_ROUTE_URL' --set "installer.extraEnv[0].value=$DEV_ROUTE_URL"
+render_fails "installer.extraEnv cannot set CHANNELS_BASE_URL" \
+  "CHANNELS_BASE_URL" "$INSTALLER_DIR/statefulset.yaml" \
+  --set 'installer.extraEnv[0].name=CHANNELS_BASE_URL' --set "installer.extraEnv[0].value=$DEV_CHANNELS_URL"
+render_fails "installer.extraEnv cannot set CHANNELS_BUCKET" \
+  "CHANNELS_BUCKET" "$INSTALLER_DIR/statefulset.yaml" \
+  --set 'installer.extraEnv[0].name=CHANNELS_BUCKET' --set "installer.extraEnv[0].value=$DEV_CHANNELS_BUCKET"
 
 render_all installer-port --set installer.port=9090 --set fullnameOverride=hd
 assert_has "installer.port moves the container port and renames it http-9090" installer-port "
