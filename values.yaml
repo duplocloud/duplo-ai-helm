@@ -167,7 +167,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-ui
-    tag: rc-1.1.0-33a7541
+    tag: rc-1.1.0-c7b04a2
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
