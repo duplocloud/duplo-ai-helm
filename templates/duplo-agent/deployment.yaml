@@ -179,6 +179,18 @@ spec:
               {{- end }}
             - name: AGENT_CALLBACK_INTERNAL_BASE_URL
               value: {{ printf "http://%s-backend:%v" (include "duplo-ai-helpdesk.fullname" .) .Values.backend.service.port | quote }}
+            {{- /* extraEnv renders last, so an entry of the same name replaces this one; an empty value turns it off. */}}
+            {{- $ownToolsUrl := false }}
+            {{- range .Values.duploAgent.extraEnv }}
+            {{- if eq (toString .name) "EXTENSION_TOOLS_MCP_URL" }}
+            {{- $ownToolsUrl = true }}
+            {{- end }}
+            {{- end }}
+            {{- if and .Values.helpdeskMcp.enabled (not $ownToolsUrl) }}
+            # Where the agent gets the tools of platform extensions.
+            - name: EXTENSION_TOOLS_MCP_URL
+              value: {{ printf "http://%s-helpdesk-mcp:%v/mcp" (include "duplo-ai-helpdesk.fullname" .) .Values.helpdeskMcp.service.port | quote }}
+            {{- end }}
             # This pod's own image tag; reported on /version (images are retagged, not rebuilt).
             - name: RELEASE_TAG
               value: {{ .Values.duploAgent.image.tag | default "" | toString | quote }}
