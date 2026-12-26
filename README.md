@@ -1118,15 +1118,15 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `mongodb.selfHosted.image.toolsTag` | `""` | Tools image for the bootstrap and the backup; empty means the server image, which carries `mongosh` and the database tools |
 | `mongodb.selfHosted.image.digest` / `toolsDigest` | `""` | Optional digest pins; when set they replace the tags |
 | `mongodb.selfHosted.hardenedImage.repository` | `quay.io/duplocloud/dhi-mongodb` | Mirror of the Docker Hardened Images MongoDB tags, kept apart from the upstream and Bitnami mirrors so the source of a tag is clear from its name |
-| `mongodb.selfHosted.hardenedImage.tag` | `8.0-debian13-e71410c07a58` | Hardened MongoDB 8.0 server image (bare `mongod`: no shell, no `mongosh`). The mirror's own tag for the pinned build, which never moves |
-| `mongodb.selfHosted.hardenedImage.toolsTag` | `8.0-debian13-compat-a51179ea3527` | Its compat flavor (`mongosh`, database tools, bash), by the same kind of tag |
-| `mongodb.selfHosted.hardenedImage.digest` / `toolsDigest` | the 8.0.38 builds | Digest pins for the two images. A digest replaces its tag when both are set, so a private mirror has to keep the same digests, or these two values have to be set to the mirror's. A mirror also needs `imagePullSecrets` for its registry |
+| `mongodb.selfHosted.hardenedImage.tag` | `8.0-debian13-31291abf2221` | Hardened MongoDB 8.0 server image (bare `mongod`: no shell, no `mongosh`). The mirror's own tag for the pinned build, which never moves |
+| `mongodb.selfHosted.hardenedImage.toolsTag` | `8.0-debian13-compat-353dd55024a4` | Its compat flavor (`mongosh`, database tools, bash), by the same kind of tag |
+| `mongodb.selfHosted.hardenedImage.digest` / `toolsDigest` | the 8.0.40 builds | Digest pins for the two images. A digest replaces its tag when both are set, so a private mirror has to keep the same digests, or these two values have to be set to the mirror's. A mirror also needs `imagePullSecrets` for its registry |
 | `mongodb.selfHosted.extraArgs` | `[]` | Extra `mongod` arguments |
 | `clickhouse.enabled` | `true` | Deploy bundled ClickHouse and enable Audit Logs. Set to `false` to omit the bundled instance or to use an external audit store. Must be `true` when `langfuse-stack.enabled=true` |
 | `clickhouse.auth.password` | `""` | ClickHouse admin password. Auto-generated and persisted across upgrades if left empty |
 | `clickhouse.image.repository` | `quay.io/duplocloud/dhi-clickhouse-server` | Hardened ClickHouse server. The chart runs it itself. There is no Bitnami sub-chart |
-| `clickhouse.image.tag` | `25.8.33-debian13-5e67aabd16d6` | The mirror's tag for the pinned build. It does not move |
-| `clickhouse.image.digest` | `sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa` | Digest pin. When set, the pod pulls the digest and the tag is a label |
+| `clickhouse.image.tag` | `25.8.33-debian13-f5a1de1f0f89` | The mirror's tag for the pinned build. It does not move |
+| `clickhouse.image.digest` | `sha256:f5a1de1f0f89c638f560d80c625d84c6cb3be4d3470241314bb2d3128e4bb4e1` | Digest pin. When set, the pod pulls the digest and the tag is a label |
 | `clickhouse.nodeSelector` | renders `global.nodeSelector` | Inherits `global.nodeSelector`. Set a map here only to override it. On a shared multi-tenant cluster the pod must be pinned, or it can land on another tenant's network-isolated nodes. A release pinned through the top-level `nodeSelector` alone fails to render with `clickhouse.enabled=true` until `global.nodeSelector` (or this key) is set |
 | `clickhouse.resources` | 500m CPU, 1024Mi memory request | The old Bitnami `medium` preset. Langfuse shares this pod for trace storage |
 | `clickhouse.persistence.storageClass` | `""` | StorageClass for a new ClickHouse claim. Empty uses `mongodb.persistence.storageClass` when this chart runs MongoDB (self-hosted or Bitnami), and otherwise the cluster's default StorageClass. An upgrade keeps the class on the installed claim. A different value here fails the render with the steps to recreate the StatefulSet |
@@ -1681,7 +1681,7 @@ What to plan for around the move:
   ```shell
   PW=$(kubectl -n <ns> get secret <release>-mongodb-selfhosted -o jsonpath='{.data.MONGO_INITDB_ROOT_PASSWORD}' | base64 -d)
   kubectl -n <ns> run mongo-shell --rm -it --restart=Never --env=HOME=/tmp \
-    --image=quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-a51179ea3527 \
+    --image=quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-353dd55024a4 \
     --overrides='{"spec":{"securityContext":{"runAsUser":999,"runAsGroup":999,"runAsNonRoot":true}}}' \
     --command -- mongosh "mongodb://<rootUser>:$PW@<release>-mongodb-selfhosted:27017/?authSource=admin"
   ```

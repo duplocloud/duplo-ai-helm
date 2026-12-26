@@ -347,7 +347,7 @@ jobs:
             --set mongodb.auth.rootPassword=ci-placeholder-password \
             --show-only templates/mongodb/statefulset.yaml \
             > /tmp/selfhosted-mongodb-hardened.yaml
-          for s in 'image: "quay.io/duplocloud/dhi-mongodb@sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9"' 'image: "quay.io/duplocloud/dhi-mongodb@sha256:a51179ea35275ef04c3ad956b6a04c51e0673d759287d0225d65bb09828e5e9a"' 'key: kubernetes.io/arch' '- amd64' 'name: bootstrap' 'tcpSocket:'; do
+          for s in 'image: "quay.io/duplocloud/dhi-mongodb@sha256:31291abf2221df12bb048b989c1d216d86b4432526228c5dc32da16bf6d3fbc0"' 'image: "quay.io/duplocloud/dhi-mongodb@sha256:353dd55024a496b586bf7e142630f4901787295d752b488cc383ef9953f61163"' 'key: kubernetes.io/arch' '- amd64' 'name: bootstrap' 'tcpSocket:'; do
             grep -q -- "$s" /tmp/selfhosted-mongodb-hardened.yaml || { echo "::error::hardened self-hosted mongodb render lacks: $s"; exit 1; }
           done
 
@@ -411,7 +411,7 @@ jobs:
 
           # The render must actually contain the things the guards exist to protect. A guard that
           # passes because the object silently vanished is worse than no guard.
-          image='quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa'
+          image='quay.io/duplocloud/dhi-clickhouse-server@sha256:f5a1de1f0f89c638f560d80c625d84c6cb3be4d3470241314bb2d3128e4bb4e1'
           grep -q "image: \"$image\"" /tmp/langfuse-render.yaml
           grep -q 'image: "quay.io/duplocloud/langfuse:' /tmp/langfuse-render.yaml
           grep -q 'image: "quay.io/duplocloud/langfuse-worker:' /tmp/langfuse-render.yaml
@@ -476,7 +476,7 @@ jobs:
             --set mongodb.nodeSelector.tenantname=ci
           )
           helm template helpdesk . -n helpdesk "${AUDIT_FLAGS[@]}" > /tmp/audit-render.yaml
-          image='quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa'
+          image='quay.io/duplocloud/dhi-clickhouse-server@sha256:f5a1de1f0f89c638f560d80c625d84c6cb3be4d3470241314bb2d3128e4bb4e1'
           grep -q "image: \"$image\"" /tmp/audit-render.yaml
           grep -q 'CREATE DATABASE IF NOT EXISTS audit' /tmp/audit-render.yaml
           if grep -q 'langfuse-stack' /tmp/audit-render.yaml; then
