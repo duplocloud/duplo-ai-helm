@@ -1116,7 +1116,7 @@ collector:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: dev-8018f42ec55736abad19851f8fd97851b8c775f5
+    tag: dev-a0d97875f5926c9f527bf7dd6ebf6f2e5d4bd4b4
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -1321,7 +1321,7 @@ installer:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-installer
-    tag: main-d261d5b7
+    tag: main-e3a25b95
     pullPolicy: IfNotPresent
   port: 8080
   licenseServerUrl: ''
