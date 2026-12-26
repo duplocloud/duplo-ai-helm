@@ -915,11 +915,11 @@ assert_pull_secret templates/langfuse-proxy/deployment.yaml pullsecret-langfuse-
 
 # The proxy follows the SSO proxy release tag, not a branch build. Same three-container
 # shape as xterm.proxy: render init, nginx, and the auth app.
-if grep -qF 'image: "quay.io/duplocloud/duplo-ai-sso-proxy:v1.0.4"' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
-  && grep -qF 'image: "quay.io/duplocloud/duplo-ai-sso-proxy-nginx:v1.0.4"' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml"; then
-  pass "langfuse proxy pins the v1.0.4 app and nginx release tags"
+if grep -qF 'image: "quay.io/duplocloud/duplo-ai-sso-proxy:v1.0.6"' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
+  && grep -qF 'image: "quay.io/duplocloud/duplo-ai-sso-proxy-nginx:v1.0.6"' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml"; then
+  pass "langfuse proxy pins the v1.0.6 app and nginx release tags"
 else
-  fail "langfuse proxy pins the v1.0.4 app and nginx release tags" "$(grep 'image:' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml")"
+  fail "langfuse proxy pins the v1.0.6 app and nginx release tags" "$(grep 'image:' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml")"
 fi
 if grep -q 'name: proxy-render' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
   && grep -q 'name: proxy-app' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
