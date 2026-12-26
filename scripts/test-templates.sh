@@ -91,7 +91,7 @@ assert_not_uses() {
 echo "mongodump backup image"
 
 # The default provider is the hardened self-hosted one, so the default backup runs its tools image (DUPLOAI-4789).
-HARDENED_TOOLS_IMAGE="quay.io/duplocloud/dhi-mongodb@sha256:a51179ea35275ef04c3ad956b6a04c51e0673d759287d0225d65bb09828e5e9a"
+HARDENED_TOOLS_IMAGE="quay.io/duplocloud/dhi-mongodb@sha256:353dd55024a496b586bf7e142630f4901787295d752b488cc383ef9953f61163"
 
 render backup-default "$BACKUP_CRONJOB"
 assert_images "defaults to the hardened tools image" "$HARDENED_TOOLS_IMAGE" backup-default
@@ -1277,7 +1277,7 @@ MONGODB_STATEFULSET=templates/mongodb/statefulset.yaml
 
 render mongo-provider-default "$MONGODB_STATEFULSET"
 assert_uses "the self-hosted StatefulSet is the default, on the hardened image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9" mongo-provider-default
+  "quay.io/duplocloud/dhi-mongodb@sha256:31291abf2221df12bb048b989c1d216d86b4432526228c5dc32da16bf6d3fbc0" mongo-provider-default
 assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
   "refusing to initialise it" mongo-provider-default
 assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-provider-default
@@ -1666,7 +1666,7 @@ DHI=(
 
 render mongo-selfhosted "$MONGODB_STATEFULSET" "${DHI[@]}"
 assert_uses "selfHosted runs on the hardened image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9" mongo-selfhosted
+  "quay.io/duplocloud/dhi-mongodb@sha256:31291abf2221df12bb048b989c1d216d86b4432526228c5dc32da16bf6d3fbc0" mongo-selfhosted
 assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
   "refusing to initialise it" mongo-selfhosted
 assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-selfhosted
@@ -1720,7 +1720,7 @@ CLICKHOUSE_STATEFULSET=templates/clickhouse/statefulset.yaml
 render_all audit-default
 assert_has "default installs render the bundled ClickHouse StatefulSet" audit-default \
   '# Source: helpdesk/templates/clickhouse/statefulset.yaml'
-CLICKHOUSE_IMAGE='image: "quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa"'
+CLICKHOUSE_IMAGE='image: "quay.io/duplocloud/dhi-clickhouse-server@sha256:f5a1de1f0f89c638f560d80c625d84c6cb3be4d3470241314bb2d3128e4bb4e1"'
 assert_has "ClickHouse runs the pinned Quay image" audit-default "$CLICKHOUSE_IMAGE"
 optimize_tag=number_of_free_entries_in_pool_to_execute_optimize_entire_partition
 assert_has "ClickHouse keeps the optimize setting on one line" audit-default "<${optimize_tag}>2</${optimize_tag}>"

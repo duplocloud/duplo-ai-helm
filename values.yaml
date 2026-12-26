@@ -333,10 +333,10 @@ mongodb:
       pullPolicy: IfNotPresent
     hardenedImage:
       repository: quay.io/duplocloud/dhi-mongodb
-      tag: 8.0-debian13-e71410c07a58
-      toolsTag: 8.0-debian13-compat-a51179ea3527
-      digest: sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9
-      toolsDigest: sha256:a51179ea35275ef04c3ad956b6a04c51e0673d759287d0225d65bb09828e5e9a
+      tag: 8.0-debian13-31291abf2221
+      toolsTag: 8.0-debian13-compat-353dd55024a4
+      digest: sha256:31291abf2221df12bb048b989c1d216d86b4432526228c5dc32da16bf6d3fbc0
+      toolsDigest: sha256:353dd55024a496b586bf7e142630f4901787295d752b488cc383ef9953f61163
     extraArgs: []
     extraVolumes: []
     extraVolumeMounts: []
@@ -395,8 +395,8 @@ clickhouse:
   priorityClassName: ''
   image:
     repository: quay.io/duplocloud/dhi-clickhouse-server
-    tag: 25.8.33-debian13-5e67aabd16d6
-    digest: sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa
+    tag: 25.8.33-debian13-f5a1de1f0f89
+    digest: sha256:f5a1de1f0f89c638f560d80c625d84c6cb3be4d3470241314bb2d3128e4bb4e1
     pullPolicy: IfNotPresent
   tolerations: *id001
   podAnnotations: {}
