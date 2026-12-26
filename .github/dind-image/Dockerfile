@@ -6,6 +6,7 @@
 # containerd. buildx 0.39.1 and compose 5.8.1 in 29.10.2 are still Go 1.27.4 binaries, and both
 # still carry patchable module Highs, so this stage rebuilds them on the current golang 1.27 image
 # with golang.org/x/net 0.64.0 and, for buildx, github.com/moby/go-archive 0.3.0.
+# Published tag: 29.10.2-dind-p1.
 FROM golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS plugins
 ARG TARGETARCH
 RUN git clone --depth 1 --branch v0.39.1 https://github.com/docker/buildx.git /src/buildx \
