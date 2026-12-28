@@ -943,6 +943,10 @@ render_fails "with an installer override, a backend.extraEnv trust flag that is 
 render_fails "with an installer override, backend.extraEnv still cannot name a different console URL" \
   "differs from the selected license console" templates/backend/deployment.yaml "${PARTIAL_OVERRIDE[@]}" \
   --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set 'backend.extraEnv[0].value=https://other.example'
+render_fails "an installer key set to the block's own value still needs a backend.extraEnv trust flag that matches the block" \
+  "differs from the selected license console" templates/backend/deployment.yaml \
+  --set 'installer.licenseServerUrl=https://console.duplocloud.com' \
+  --set 'backend.extraEnv[0].name=Licensing__TrustDevLicenseServer' --set 'backend.extraEnv[0].value=true'
 render partial-override-space "$INSTALLER_DIR/statefulset.yaml" "${PARTIAL_OVERRIDE[@]}" --set 'installer.channelsBucket= '
 assert_has "a whitespace-only installer key takes the block's field" partial-override-space "
             - name: CHANNELS_BUCKET

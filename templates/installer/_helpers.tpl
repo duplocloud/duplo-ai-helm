@@ -63,8 +63,8 @@ The installer's in-namespace URL through its Service, which the backend reads as
 Effective license-console settings as JSON. licensing.console selects a licensing.consoles block. Each installer
 console key that is set overrides that one field of the block, and each empty key takes the block's field, so values
 that set only some keys (accepted before DUPLOAI-6193) still render. "filled" lists the installer keys taken from the
-block when a set key names something other than the block, for the NOTES warning. While any installer key is set, a
-backend.extraEnv Licensing__TrustDevLicenseServer gives the trust flag. A missing block, a missing field, a mismatched
+block when a set key names something other than the block, for the NOTES warning. While a set installer key names
+something other than the block, a backend.extraEnv Licensing__TrustDevLicenseServer gives the trust flag. A missing block, a missing field, a mismatched
 backend.extraEnv console entry, or an installer.extraEnv console variable fails.
 */}}
 {{- define "duplo-ai-helpdesk.licenseConsole" -}}
@@ -97,7 +97,6 @@ backend.extraEnv console entry, or an installer.extraEnv console variable fails.
 {{- /* Each installer console key and the licensing.consoles field it overrides. */ -}}
 {{- $installerKeys := list (list "licenseServerUrl" "url") (list "urlRouteUrl" "urlRouteUrl") (list "channelsBaseUrl" "channelsBaseUrl") (list "channelsBucket" "channelsBucket") -}}
 {{- $resolved := dict -}}
-{{- $override := false -}}
 {{- $differs := false -}}
 {{- $filled := list -}}
 {{- range $installerKeys -}}
@@ -106,7 +105,6 @@ backend.extraEnv console entry, or an installer.extraEnv console variable fails.
 {{- $fromBlock := index $block $field | toString | trim -}}
 {{- $v := index $.Values.installer $key | default "" | toString | trim -}}
 {{- if $v -}}
-{{- $override = true -}}
 {{- if ne $v $fromBlock -}}{{- $differs = true -}}{{- end -}}
 {{- else -}}
 {{- $v = $fromBlock -}}
@@ -159,9 +157,10 @@ backend.extraEnv console entry, or an installer.extraEnv console variable fails.
 {{- if and $fromUrl (ne $fromUrl $url) -}}
 {{- fail (printf "backend.extraEnv Licensing__ConsoleUrl %s differs from the selected license console %s" $fromUrl $url) -}}
 {{- end -}}
-{{- /* With installer keys overriding the block, the console is the operator's, so a backend.extraEnv trust value
-(how values before DUPLOAI-6193 set it) names that console's trust rather than conflicting with the block. */ -}}
-{{- if and $override $fromTrust -}}
+{{- /* With installer keys naming something other than the block, the console is the operator's, so a backend.extraEnv
+trust value (how values before DUPLOAI-6193 set it) names that console's trust rather than conflicting with the block.
+A key set to the block's own value overrides nothing, so the trust flag still has to match the block. */ -}}
+{{- if and $differs $fromTrust -}}
 {{- if not (has ($fromTrust | lower) (list "true" "false")) -}}
 {{- fail (printf "backend.extraEnv Licensing__TrustDevLicenseServer %s must be true or false" $fromTrust) -}}
 {{- end -}}
