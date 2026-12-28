@@ -1330,8 +1330,8 @@ qdrant:
   enabled: false
   image:
     repository: quay.io/duplocloud/dhi-qdrant
-    tag: 1.20.2-debian13-6bc2ad33d34f
-    digest: sha256:6bc2ad33d34ffb4f726ced46b4646333ca4974e7901b2fa634705e2f951c155c
+    tag: 1.20.4-debian13-ce7cfd8626bf
+    digest: sha256:ce7cfd8626bf60e7bab7469ef538b109d8cb2c6c267ff6d30fb2e0b4958785cd
     pullPolicy: IfNotPresent
   replicaCount: 1
   auth:
