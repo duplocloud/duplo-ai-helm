@@ -63,8 +63,8 @@ The installer's in-namespace URL through its Service, which the backend reads as
 Effective license-console settings as JSON. licensing.console selects a licensing.consoles block. Each installer
 console key that is set overrides that one field of the block, and each empty key takes the block's field, so values
 that set only some keys (accepted before DUPLOAI-6193) still render. "filled" lists the installer keys taken from the
-block when a set key names something other than the block, for the NOTES warning. While a set installer key names
-something other than the block, a backend.extraEnv Licensing__TrustDevLicenseServer gives the trust flag. A missing block, a missing field, a mismatched
+block when a set key names something other than the block, for the NOTES warning. While installer.licenseServerUrl
+names a console other than the block's, a backend.extraEnv Licensing__TrustDevLicenseServer gives the trust flag. A missing block, a missing field, a mismatched
 backend.extraEnv console entry, or an installer.extraEnv console variable fails.
 */}}
 {{- define "duplo-ai-helpdesk.licenseConsole" -}}
@@ -157,10 +157,10 @@ backend.extraEnv console entry, or an installer.extraEnv console variable fails.
 {{- if and $fromUrl (ne $fromUrl $url) -}}
 {{- fail (printf "backend.extraEnv Licensing__ConsoleUrl %s differs from the selected license console %s" $fromUrl $url) -}}
 {{- end -}}
-{{- /* With installer keys naming something other than the block, the console is the operator's, so a backend.extraEnv
-trust value (how values before DUPLOAI-6193 set it) names that console's trust rather than conflicting with the block.
-A key set to the block's own value overrides nothing, so the trust flag still has to match the block. */ -}}
-{{- if and $differs $fromTrust -}}
+{{- /* With installer.licenseServerUrl naming another console, that console is the operator's, so a backend.extraEnv
+trust value (how values before DUPLOAI-6193 set it) names its trust rather than conflicting with the block. On the
+block's own console URL, whatever the other keys say, the trust flag still has to match the block. */ -}}
+{{- if and (ne $url ($block.url | toString | trim)) $fromTrust -}}
 {{- if not (has ($fromTrust | lower) (list "true" "false")) -}}
 {{- fail (printf "backend.extraEnv Licensing__TrustDevLicenseServer %s must be true or false" $fromTrust) -}}
 {{- end -}}
