@@ -56,7 +56,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.4.0-3ee2af71f
+    tag: dev-1.4.0-22c31d813
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -167,7 +167,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-ui
-    tag: 8d51a04054f299a9b7cbe376e1ed92e1d0fb67e9-linux-amd64
+    tag: ae22c2dc44b902f2494f9aef8ceec466433784d5-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -442,7 +442,7 @@ xterm:
     targetPort: 8080
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: dev-0.1.2-c012851
+    tag: dev-0.1.2-a123936
     pullPolicy: IfNotPresent
   privileged: false
   resources: {}
@@ -1116,7 +1116,7 @@ collector:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: dev-a0d97875f5926c9f527bf7dd6ebf6f2e5d4bd4b4
+    tag: dev-5cc4d3c188ae63dfefe38f61d5ae253eb33bbe11
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
