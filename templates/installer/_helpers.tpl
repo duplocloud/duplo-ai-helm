@@ -60,12 +60,12 @@ The installer's in-namespace URL through its Service, which the backend reads as
 {{- end -}}
 
 {{/*
-Effective license-console settings as JSON. licensing.console selects a licensing.consoles block. Each installer
-console key that is set overrides that one field of the block, and each empty key takes the block's field, so values
-that set only some keys (accepted before DUPLOAI-6193) still render. "filled" lists the installer keys taken from the
-block when a set key names something other than the block, for the NOTES warning. While installer.licenseServerUrl
-names a console other than the block's, a backend.extraEnv Licensing__TrustDevLicenseServer gives the trust flag. A missing block, a missing field, a mismatched
-backend.extraEnv console entry, or an installer.extraEnv console variable fails.
+Effective license-console settings as JSON. licensing.console selects a licensing.consoles block. Each installer console
+key that is set overrides that one field of the block, and each empty key takes the block's field, so values that set
+only some keys (accepted before DUPLOAI-6193) still render. "filled" lists the installer keys taken from the block when
+a set key names something other than the block, for the NOTES warning. While installer.licenseServerUrl names a console
+other than the block's, a backend.extraEnv Licensing__TrustDevLicenseServer gives the trust flag. A missing block, a
+missing field, a mismatched backend.extraEnv console entry, or an installer.extraEnv console variable fails.
 */}}
 {{- define "duplo-ai-helpdesk.licenseConsole" -}}
 {{- range .Values.installer.extraEnv -}}
