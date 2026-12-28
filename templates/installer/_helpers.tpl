@@ -60,9 +60,12 @@ The installer's in-namespace URL through its Service, which the backend reads as
 {{- end -}}
 
 {{/*
-Effective license-console settings as JSON. licensing.console selects a licensing.consoles block. Empty installer
-console keys take that block. All four installer keys set override it. A missing block, a missing field, a partial
-installer override, a mismatched backend.extraEnv console entry, or an installer.extraEnv console variable fails.
+Effective license-console settings as JSON. licensing.console selects a licensing.consoles block. Each installer
+console key that is set overrides that one field of the block, and each empty key takes the block's field, so values
+that set only some keys (accepted before DUPLOAI-6193) still render. "filled" lists the installer keys taken from the
+block when a set key names something other than the block, for the NOTES warning. While any installer key is set, a
+backend.extraEnv Licensing__TrustDevLicenseServer gives the trust flag. A missing block, a missing field, a mismatched
+backend.extraEnv console entry, or an installer.extraEnv console variable fails.
 */}}
 {{- define "duplo-ai-helpdesk.licenseConsole" -}}
 {{- range .Values.installer.extraEnv -}}
@@ -91,30 +94,31 @@ installer override, a mismatched backend.extraEnv console entry, or an installer
 {{- if not (kindIs "bool" $block.trustDevKey) -}}
 {{- fail (printf "licensing.consoles.%s.trustDevKey must be true or false" $name) -}}
 {{- end -}}
-{{- $installerKeys := list "licenseServerUrl" "urlRouteUrl" "channelsBaseUrl" "channelsBucket" -}}
-{{- $set := list -}}
-{{- $unset := list -}}
+{{- /* Each installer console key and the licensing.consoles field it overrides. */ -}}
+{{- $installerKeys := list (list "licenseServerUrl" "url") (list "urlRouteUrl" "urlRouteUrl") (list "channelsBaseUrl" "channelsBaseUrl") (list "channelsBucket" "channelsBucket") -}}
+{{- $resolved := dict -}}
+{{- $override := false -}}
+{{- $differs := false -}}
+{{- $filled := list -}}
 {{- range $installerKeys -}}
-{{- $key := printf "installer.%s" . -}}
-{{- if (index $.Values.installer . | default "" | toString | trim) -}}
-{{- $set = append $set $key -}}
+{{- $key := index . 0 -}}
+{{- $field := index . 1 -}}
+{{- $fromBlock := index $block $field | toString | trim -}}
+{{- $v := index $.Values.installer $key | default "" | toString | trim -}}
+{{- if $v -}}
+{{- $override = true -}}
+{{- if ne $v $fromBlock -}}{{- $differs = true -}}{{- end -}}
 {{- else -}}
-{{- $unset = append $unset $key -}}
+{{- $v = $fromBlock -}}
+{{- $filled = append $filled (printf "installer.%s" $key) -}}
 {{- end -}}
+{{- $_ := set $resolved $field $v -}}
 {{- end -}}
-{{- if and $set $unset -}}
-{{- fail (printf "installer console keys must be set together. Set %s. Unset %s" (join ", " $set) (join ", " $unset)) -}}
+{{- /* NOTES warns only when keys were taken from the block beside set keys naming something else. */ -}}
+{{- if not $differs -}}
+{{- $filled = list -}}
 {{- end -}}
-{{- $url := index $block "url" | toString | trim -}}
-{{- $route := index $block "urlRouteUrl" | toString | trim -}}
-{{- $cdn := index $block "channelsBaseUrl" | toString | trim -}}
-{{- $bucket := index $block "channelsBucket" | toString | trim -}}
-{{- if $set -}}
-{{- $url = .Values.installer.licenseServerUrl | toString | trim -}}
-{{- $route = .Values.installer.urlRouteUrl | toString | trim -}}
-{{- $cdn = .Values.installer.channelsBaseUrl | toString | trim -}}
-{{- $bucket = .Values.installer.channelsBucket | toString | trim -}}
-{{- end -}}
+{{- $url := $resolved.url -}}
 {{- $trust := ternary "true" "false" $block.trustDevKey -}}
 {{- $fromUrl := "" -}}
 {{- $fromTrust := "" -}}
@@ -155,10 +159,18 @@ installer override, a mismatched backend.extraEnv console entry, or an installer
 {{- if and $fromUrl (ne $fromUrl $url) -}}
 {{- fail (printf "backend.extraEnv Licensing__ConsoleUrl %s differs from the selected license console %s" $fromUrl $url) -}}
 {{- end -}}
-{{- if and $fromTrust (ne $fromTrust $trust) -}}
+{{- /* With installer keys overriding the block, the console is the operator's, so a backend.extraEnv trust value
+(how values before DUPLOAI-6193 set it) names that console's trust rather than conflicting with the block. */ -}}
+{{- if and $override $fromTrust -}}
+{{- if not (has ($fromTrust | lower) (list "true" "false")) -}}
+{{- fail (printf "backend.extraEnv Licensing__TrustDevLicenseServer %s must be true or false" $fromTrust) -}}
+{{- end -}}
+{{- $trust = $fromTrust | lower -}}
+{{- else if and $fromTrust (ne $fromTrust $trust) -}}
 {{- fail (printf "backend.extraEnv Licensing__TrustDevLicenseServer %s differs from the selected license console %s" $fromTrust $trust) -}}
 {{- end -}}
-{{- dict "url" $url "urlRouteUrl" $route "channelsBaseUrl" $cdn "channelsBucket" $bucket "trustDevKey" $trust | toJson -}}
+{{- $out := dict "console" $name "trustDevKey" $trust "filled" $filled -}}
+{{- toJson (merge $out $resolved) -}}
 {{- end -}}
 
 {{/*

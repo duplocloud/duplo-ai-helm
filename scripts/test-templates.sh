@@ -886,9 +886,67 @@ render_fails "a selected console block with trustDevKey given as a string fails 
   --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
   --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET" \
   --set-string licensing.consoles.dev.trustDevKey=true
-render_fails "a single installer.licenseServerUrl fails the render" \
-  "installer.licenseServerUrl" templates/backend/deployment.yaml \
-  --set "installer.licenseServerUrl=$DEV_CONSOLE_URL"
+# DUPLOAI-6531: values that set only some installer console keys (accepted before DUPLOAI-6193) still render. Each key
+# that is set wins, and each empty one takes the selected block's field.
+PARTIAL_OVERRIDE=(--set "installer.licenseServerUrl=$DEV_CONSOLE_URL" --set "installer.channelsBaseUrl=$DEV_CHANNELS_URL")
+render partial-override-sts "$INSTALLER_DIR/statefulset.yaml" "${PARTIAL_OVERRIDE[@]}"
+assert_has "a partial installer override keeps its keys and fills the rest from the selected block" partial-override-sts "
+            - name: LICENSE_SERVER_URL
+              value: \"$DEV_CONSOLE_URL\"
+            - name: URL_ROUTE_URL
+              value: \"https://results.prod-apps.duplocloud.net/urls\"
+            - name: CHANNELS_BASE_URL
+              value: \"$DEV_CHANNELS_URL\"
+            - name: CHANNELS_BUCKET
+              value: \"duplo-helpdesk-channels\""
+render partial-override-backend templates/backend/deployment.yaml "${PARTIAL_OVERRIDE[@]}"
+assert_has "the backend follows the same partially overridden console URL" partial-override-backend "
+            - name: Licensing__ConsoleUrl
+              value: \"$DEV_CONSOLE_URL\"
+            - name: Licensing__TrustDevLicenseServer
+              value: \"false\""
+render partial-override-single "$INSTALLER_DIR/statefulset.yaml" --set "installer.licenseServerUrl=$DEV_CONSOLE_URL"
+assert_has "a single installer.licenseServerUrl renders with the block's other fields" partial-override-single "
+            - name: LICENSE_SERVER_URL
+              value: \"$DEV_CONSOLE_URL\"
+            - name: URL_ROUTE_URL
+              value: \"https://results.prod-apps.duplocloud.net/urls\""
+render partial-override-dev "$INSTALLER_DIR/statefulset.yaml" \
+  --set installer.channelsBucket=override-bucket \
+  --set licensing.console=dev \
+  --set "licensing.consoles.dev.url=$DEV_CONSOLE_URL" \
+  --set "licensing.consoles.dev.urlRouteUrl=$DEV_ROUTE_URL" \
+  --set "licensing.consoles.dev.channelsBaseUrl=$DEV_CHANNELS_URL" \
+  --set "licensing.consoles.dev.channelsBucket=$DEV_CHANNELS_BUCKET" \
+  --set licensing.consoles.dev.trustDevKey=true
+assert_has "a partial installer override fills from the block licensing.console selects" partial-override-dev "
+            - name: LICENSE_SERVER_URL
+              value: \"$DEV_CONSOLE_URL\"
+            - name: URL_ROUTE_URL
+              value: \"$DEV_ROUTE_URL\"
+            - name: CHANNELS_BASE_URL
+              value: \"$DEV_CHANNELS_URL\"
+            - name: CHANNELS_BUCKET
+              value: \"override-bucket\""
+render partial-override-extraenv templates/backend/deployment.yaml "${PARTIAL_OVERRIDE[@]}" \
+  --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE_URL" \
+  --set 'backend.extraEnv[1].name=Licensing__TrustDevLicenseServer' --set 'backend.extraEnv[1].value=true'
+assert_has "with an installer override, backend.extraEnv gives the trust flag as values before DUPLOAI-6193 did" \
+  partial-override-extraenv "
+            - name: Licensing__ConsoleUrl
+              value: \"$DEV_CONSOLE_URL\"
+            - name: Licensing__TrustDevLicenseServer
+              value: \"true\""
+render_fails "with an installer override, a backend.extraEnv trust flag that is not true or false fails the render" \
+  "must be true or false" templates/backend/deployment.yaml "${PARTIAL_OVERRIDE[@]}" \
+  --set 'backend.extraEnv[0].name=Licensing__TrustDevLicenseServer' --set-string 'backend.extraEnv[0].value=yes'
+render_fails "with an installer override, backend.extraEnv still cannot name a different console URL" \
+  "differs from the selected license console" templates/backend/deployment.yaml "${PARTIAL_OVERRIDE[@]}" \
+  --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set 'backend.extraEnv[0].value=https://other.example'
+render partial-override-space "$INSTALLER_DIR/statefulset.yaml" "${PARTIAL_OVERRIDE[@]}" --set 'installer.channelsBucket= '
+assert_has "a whitespace-only installer key takes the block's field" partial-override-space "
+            - name: CHANNELS_BUCKET
+              value: \"duplo-helpdesk-channels\""
 render_fails "a mismatched backend.extraEnv Licensing__ConsoleUrl fails the render" \
   "Licensing__ConsoleUrl" templates/backend/deployment.yaml \
   --set 'backend.extraEnv[0].name=Licensing__ConsoleUrl' --set "backend.extraEnv[0].value=$DEV_CONSOLE_URL"
@@ -1618,6 +1676,21 @@ assert_contains "NOTES name the image the job runs on instead" "$AWSCLI_IMAGE_DE
 render_notes notes-legacy-disabled --set bedrockSubscription.enabled=false \
   --set bedrockSubscription.image.repository=amazon/aws-cli --set bedrockSubscription.image.tag=latest
 assert_count "NOTES stay quiet when the Bedrock job is off" "bedrockSubscription.image is set to" 0 notes-legacy-disabled
+
+# DUPLOAI-6531: values that set only some installer console keys render, and NOTES names the keys the block filled.
+render_notes notes-console-partial \
+  --set installer.licenseServerUrl=https://console.dev.example --set installer.channelsBaseUrl=https://cdn.dev.example
+assert_contains "NOTES warn which installer console keys came from the block" \
+  "installer.urlRouteUrl, installer.channelsBucket came from" notes-console-partial
+assert_contains "NOTES name the block those keys came from" "licensing.consoles.prod." notes-console-partial
+render_notes notes-console-full \
+  --set installer.licenseServerUrl=https://console.dev.example --set installer.urlRouteUrl=https://route.dev.example/urls \
+  --set installer.channelsBaseUrl=https://cdn.dev.example --set installer.channelsBucket=dev-channels-bucket
+assert_count "NOTES give no console warning for a full override" "license-console keys are set" 0 notes-console-full
+assert_count "NOTES give no console warning when no installer key is set" "license-console keys are set" 0 notes-default
+render_notes notes-console-same --set installer.licenseServerUrl=https://console.duplocloud.com
+assert_count "NOTES give no console warning when the set keys equal the block" "license-console keys are set" 0 \
+  notes-console-same
 
 echo
 echo "imagePullSecrets"
