@@ -1727,6 +1727,19 @@ render_fails "callback: the override and an extraEnv entry of the same name are 
 render_fails "callback: an integrated install needs duploMasterUrl" \
   "config.duploMasterUrl is required" "$AGENT_DEPLOYMENT" --set config.aiStudioIsMasterDisabled=false
 
+# The agent offers extension tools only when it knows the DuploCloud AI MCP server's address.
+render ext-tools "$AGENT_DEPLOYMENT" --set helpdeskMcp.service.port=8123
+assert_has "extension tools: the agent gets the in-cluster MCP server address" ext-tools '            - name: EXTENSION_TOOLS_MCP_URL
+              value: "http://test-helpdesk-helpdesk-mcp:8123/mcp"'
+render ext-tools-service templates/helpdesk-mcp/service.yaml
+assert_has "extension tools: the address names the MCP Service" ext-tools-service '  name: test-helpdesk-helpdesk-mcp'
+render ext-tools-off "$AGENT_DEPLOYMENT" --set helpdeskMcp.enabled=false
+assert_lacks "extension tools: no address without the MCP server" ext-tools-off 'EXTENSION_TOOLS_MCP_URL'
+render ext-tools-own "$AGENT_DEPLOYMENT" \
+  --set "duploAgent.extraEnv[0].name=EXTENSION_TOOLS_MCP_URL" --set-string "duploAgent.extraEnv[0].value="
+assert_count "extension tools: an extraEnv entry replaces the default" "name: EXTENSION_TOOLS_MCP_URL" 1 ext-tools-own
+assert_lacks "extension tools: an empty extraEnv value turns them off" ext-tools-own 'helpdesk-mcp:'
+
 # dind serves docker on a unix socket in a shared emptyDir rather than on 127.0.0.1, because the
 # egress sandbox gives each Bash command an empty network namespace with no route to the pod's
 # loopback. A socket is reached through the filesystem, so dind works whether egress is enforced or not.
