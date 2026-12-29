@@ -179,7 +179,7 @@ spec:
               {{- end }}
             - name: AGENT_CALLBACK_INTERNAL_BASE_URL
               value: {{ printf "http://%s-backend:%v" (include "duplo-ai-helpdesk.fullname" .) .Values.backend.service.port | quote }}
-            {{- /* extraEnv renders last, so an entry of the same name replaces this one; an empty value turns it off. */}}
+            {{- /* The chart omits this entry when extraEnv sets the same name. An empty value turns it off. */}}
             {{- $ownToolsUrl := false }}
             {{- range .Values.duploAgent.extraEnv }}
             {{- if eq (toString .name) "EXTENSION_TOOLS_MCP_URL" }}
