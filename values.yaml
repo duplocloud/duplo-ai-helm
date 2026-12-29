@@ -1033,7 +1033,7 @@ helpdeskMcp:
       memory: 256Mi
     limits:
       cpu: 500m
-      memory: 768Mi
+      memory: 512Mi
   livenessProbe:
     failureThreshold: 2
     httpGet:
