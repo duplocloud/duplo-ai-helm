@@ -2665,17 +2665,18 @@ assert_has "the literal token check lets a tokenFile through" cred-file-guard 't
 echo "deny list and authority"
 
 render cfg-default templates/configmap.yaml
-for i_col in "0:Payload" "1:AdditionalHeaders" "2:QueryString"; do
+for i_col in "0:Payload" "1:AdditionalHeaders" "2:QueryString" \
+  "3:ClientIp" "4:ForwardedForChain" "5:UserAgent" "6:SessionId" "7:TargetId" "8:ActorId"; do
   if grep -Fq "Analytics__Streams__audit-api-usage__DeniedColumns__${i_col%%:*}: \"${i_col#*:}\"" "$RENDER_DIR/cfg-default.yaml"; then
     pass "default deny list renders index ${i_col%%:*} (${i_col#*:})"
   else
     fail "default deny list renders index ${i_col%%:*} (${i_col#*:})"
   fi
 done
-if grep -Fq 'DeniedColumns__3' "$RENDER_DIR/cfg-default.yaml"; then
-  fail "default deny list has exactly three entries"
+if grep -Fq 'DeniedColumns__9' "$RENDER_DIR/cfg-default.yaml"; then
+  fail "default deny list has exactly nine entries"
 else
-  pass "default deny list has exactly three entries"
+  pass "default deny list has exactly nine entries"
 fi
 if grep -Fq 'DuploCloud__Authority: "https://controlplane.prod-apps.duplocloud.net"' "$RENDER_DIR/cfg-default.yaml"; then
   pass "authority is the control plane URL without the trailing slash"
@@ -2698,6 +2699,23 @@ else
   fail "authority trims every trailing slash"
 fi
 
+if grep -Fq 'ForwardedHeaders__' "$RENDER_DIR/cfg-default.yaml"; then
+  fail "proxy settings are left to the backend by default"
+else
+  pass "proxy settings are left to the backend by default"
+fi
+render cfg-proxy templates/configmap.yaml --set-string 'config.trustedProxyCidrs=10.0.0.0/8\,192.0.2.0/24' --set config.trustedProxyHops=2
+assert_has "trusted proxy ranges reach the backend" cfg-proxy 'ForwardedHeaders__KnownNetworks: "10.0.0.0/8,192.0.2.0/24"'
+assert_has "the proxy hop count reaches the backend" cfg-proxy 'ForwardedHeaders__ForwardLimit: "2"'
+assert_has "audit S3 copy is off by default" cfg-default 'Audit__S3__Enabled: "false"'
+assert_has "audit OCSF copy is off by default" cfg-default 'Audit__Ocsf__Enabled: "false"'
+render cfg-s3 templates/configmap.yaml --set config.auditS3Enabled=true --set config.auditS3BucketName=my-bucket \
+  --set config.auditS3Region=eu-west-1 --set config.auditOcsfEnabled=true
+assert_has "config.auditS3Enabled turns the S3 copy on" cfg-s3 'Audit__S3__Enabled: "true"'
+assert_has "the bucket name reaches the backend" cfg-s3 'Audit__S3__BucketName: "my-bucket"'
+assert_has "the region reaches the backend" cfg-s3 'Audit__S3__Region: "eu-west-1"'
+assert_has "the prefix keeps its default" cfg-s3 'Audit__S3__Prefix: "audit/"'
+assert_has "config.auditOcsfEnabled turns the OCSF copy on" cfg-s3 'Audit__Ocsf__Enabled: "true"'
 assert_has "GET auditing is on by default" cfg-default 'Audit__Http__IncludeGetRequests: "true"'
 render cfg-get-off templates/configmap.yaml --set config.auditIncludeGetRequests=false
 assert_has "config.auditIncludeGetRequests=false turns GET auditing off" cfg-get-off 'Audit__Http__IncludeGetRequests: "false"'

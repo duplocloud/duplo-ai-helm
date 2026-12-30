@@ -234,6 +234,18 @@ config:
   auditClickHouseTableName: audit_events
   auditClickHouseRetentionDays: '90'
   auditIncludeGetRequests: true
+  # Where the client address in the audit log comes from. Empty = the backend default: private networks, one proxy.
+  # Set these when the load balancer's addresses are public, or when a second proxy (a CDN, a WAF) is in front.
+  trustedProxyCidrs: ''
+  trustedProxyHops: ''
+  # Copy of the audit log in your own S3 bucket. You provide the bucket and give the backend's role
+  # (backend.serviceAccount.irsaRoleArn) permission to write to it.
+  auditS3Enabled: false
+  auditS3BucketName: ''
+  auditS3Prefix: audit/
+  auditS3Region: us-east-1
+  # Also write each batch in OCSF 1.9.0 format, under audit-ocsf/, for a SIEM. Needs auditS3Enabled.
+  auditOcsfEnabled: false
 secrets:
   existingSecret: ''
   mongoDbConnectionString: ''
@@ -268,6 +280,12 @@ analytics:
   - Payload
   - AdditionalHeaders
   - QueryString
+  - ClientIp
+  - ForwardedForChain
+  - UserAgent
+  - SessionId
+  - TargetId
+  - ActorId
 filestore:
   enabled: false
   size: 100Gi

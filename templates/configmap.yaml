@@ -30,6 +30,18 @@ data:
   Audit__ClickHouse__Enabled: {{ or .Values.clickhouse.enabled (ne .Values.externalClickhouse.connectionUrl "") (ne .Values.externalClickhouse.existingSecret "") (ne .Values.secrets.clickHouseConnectionString "") | quote }}
   Audit__ClickHouse__TableName: {{ .Values.config.auditClickHouseTableName | quote }}
   Audit__ClickHouse__RetentionDays: {{ .Values.config.auditClickHouseRetentionDays | quote }}
+  {{- /* Defaults are repeated here for upgrades with --reuse-values, which lack the new keys. An extraEnv entry of the same name still wins. */}}
+  {{- with .Values.config.trustedProxyCidrs }}
+  ForwardedHeaders__KnownNetworks: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.config.trustedProxyHops }}
+  ForwardedHeaders__ForwardLimit: {{ . | quote }}
+  {{- end }}
+  Audit__S3__Enabled: {{ .Values.config.auditS3Enabled | default false | quote }}
+  Audit__S3__BucketName: {{ .Values.config.auditS3BucketName | default "" | quote }}
+  Audit__S3__Prefix: {{ .Values.config.auditS3Prefix | default "audit/" | quote }}
+  Audit__S3__Region: {{ .Values.config.auditS3Region | default "us-east-1" | quote }}
+  Audit__Ocsf__Enabled: {{ .Values.config.auditOcsfEnabled | default false | quote }}
   {{- /* Its own scalar, so a channel or customer file can set it either way without replacing backend.extraEnv (a list: setting it replaces every entry). An extraEnv entry of the same name still wins, since env overrides envFrom. Not `default false`: Sprig's default treats an explicit false as empty, which would turn a default of true back on. */}}
   Audit__Http__IncludeGetRequests: {{ ternary "true" (.Values.config.auditIncludeGetRequests | toString) (kindIs "invalid" .Values.config.auditIncludeGetRequests) | quote }}
   {{- /* Gated on langfuse-stack.enabled alone: only Langfuse itself creates the traces/observations
