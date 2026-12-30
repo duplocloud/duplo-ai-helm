@@ -61,8 +61,8 @@ backend:
   initContainer:
     enabled: true
     image:
-      repository: mongo
-      tag: 8.3.18
+      repository: quay.io/duplocloud/mongodb
+      tag: 8.0.40-p1
       pullPolicy: IfNotPresent
     maxAttempts: 30
     retryDelaySeconds: 10
