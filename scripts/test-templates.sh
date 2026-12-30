@@ -19,9 +19,9 @@ BASE_ARGS=(
 
 # The image the mongodump CronJob must default to. Multi-arch (linux/amd64 + linux/arm64),
 # unlike the Bitnami sub-chart image, which is amd64-only and cannot be pulled on Graviton nodes.
-BACKUP_IMAGE_DEFAULT="quay.io/duplocloud/mongodb:7.0.14-p1"
+BACKUP_IMAGE_DEFAULT="quay.io/duplocloud/mongodb:8.0.40-p1"
 # The image the mongodb sub-chart itself is pinned to. The backup fix must not move this.
-MONGODB_IMAGE_PINNED="quay.io/duplocloud/mongodb:8.0.34-debian-12-p1"
+MONGODB_IMAGE_PINNED="quay.io/duplocloud/mongodb:8.0.40-debian-12-p1"
 
 BACKUP_CRONJOB=templates/mongodb-backup/cronjob.yaml
 MONGODB_WORKLOAD=charts/mongodb/templates/standalone/dep-sts.yaml
@@ -190,7 +190,7 @@ fi
 
 render selfhosted-hardened-pinned "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" \
   --set mongodb.selfHosted.hardened=true \
-  --set mongodbBackup.image.tag=7.0.14-p1
+  --set mongodbBackup.image.tag=8.0.40-p1
 assert_images "selfHosted hardened: a pinned tag runs the multi-arch image" \
   "$BACKUP_IMAGE_DEFAULT" selfhosted-hardened-pinned
 if grep -q 'key: kubernetes.io/arch' "$RENDER_DIR/selfhosted-hardened-pinned.yaml"; then

@@ -23,7 +23,7 @@ This chart deploys the DuploCloud AI application stack:
 - **Agent** (`duploAgent`) — the AI agent runtime that works tickets, with an optional Docker-in-Docker sidecar. Its
   environment variables use the `CCA_` prefix
 - **MCP servers** — `helpdeskMcp` and `coreMcp`, Model Context Protocol servers for DuploCloud AI and the DuploCloud platform
-- **MongoDB** - Bitnami subchart on MongoDB 8.0.34 (amd64 only) by default. A self-hosted StatefulSet on the hardened MongoDB 8.0 image is opt-in (see [Self-hosted MongoDB](#self-hosted-mongodb))
+- **MongoDB** - Bitnami subchart on MongoDB 8.0.40 (amd64 only) by default. A self-hosted StatefulSet on the hardened MongoDB 8.0 image is opt-in (see [Self-hosted MongoDB](#self-hosted-mongodb))
 - **ClickHouse** - chart-owned single node on the hardened ClickHouse 25.8 image. Indexed store shared by Audit Logs and, when enabled, Langfuse. One instance, not one per feature
 - **Langfuse** — optional LLM observability platform, fronted by an SSO auth proxy; uses the shared ClickHouse above rather than bundling its own
 - **xterm terminal** — optional web-based terminal integration
@@ -289,12 +289,12 @@ upgrading (no redeploy needed). `duploAgent.networkEgress.enabled` is gone: set 
 
 **MongoDB's default provider is the self-hosted StatefulSet.** A release still on the Bitnami sub-chart moves on the next upgrade, with no value change. The move is a dump and restore onto a new volume, described in [Self-hosted MongoDB](#self-hosted-mongodb). To stay on Bitnami, set `mongodb.enabled=true` and `mongodb.selfHosted.enabled=false` before upgrading.
 
-A release that stays on Bitnami moves its server image from `7.0.14-debian-12-r3-p1` to `8.0.34-debian-12-p1` on the same volume. The new server opens the existing data directory. Nothing is dumped or restored.
+A release that stays on Bitnami moves its server image from `7.0.14-debian-12-r3-p1` to `8.0.40-debian-12-p1` on the same volume. The new server opens the existing data directory. Nothing is dumped or restored.
 
 - **Rollout.** `mongodb.updateStrategy` is `RollingUpdate` with `maxUnavailable: 1` and no `maxSurge`. The data volume is ReadWriteOnce, so the old pod stops before the new one starts, and the backend loses MongoDB for that restart.
-- **Feature compatibility version.** 8.0.34 opens data at feature compatibility version 7.0 and leaves it there. Data still at 6.0 makes it exit with code 62, so check first with `db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })` and raise a 6.0 release to 7.0 on its current chart before upgrading. A fresh Bitnami install runs `mongodb.initdbScripts.pin-fcv-7.0.js`, which sets 7.0 on the new volume.
+- **Feature compatibility version.** 8.0.40 opens data at feature compatibility version 7.0 and leaves it there. Data still at 6.0 makes it exit with code 62, so check first with `db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })` and raise a 6.0 release to 7.0 on its current chart before upgrading. A fresh Bitnami install runs `mongodb.initdbScripts.pin-fcv-7.0.js`, which sets 7.0 on the new volume.
 - **Rollback.** Data at 7.0 opens on 7.0.14 again, so going back to 0.2.24.3 is the same image swap in reverse. Raising the feature compatibility version to 8.0 removes that path, so leave it at 7.0 until 8.0 is settled.
-- **Architecture.** The Bitnami server image is linux/amd64 only, as the 7.0.14 image was. With `mongodbBackup.image` left empty, a Bitnami release's backup job uses the multi-arch `quay.io/duplocloud/mongodb:7.0.14-p1`.
+- **Architecture.** The Bitnami server image is linux/amd64 only, as the 7.0.14 image was. With `mongodbBackup.image` left empty, a Bitnami release's backup job uses the multi-arch `quay.io/duplocloud/mongodb:8.0.40-p1`.
 
 **Langfuse Sessions search follows `langfuse-stack.enabled`.** Earlier charts also
 switched it on when `clickhouse.enabled`, `secrets.existingSecret` or
@@ -1101,7 +1101,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `qdrant.persistence.size` / `.storageClass` | `25Gi` / `""` | Qdrant's volume; empty storage class uses the cluster default |
 | `qdrant.podSecurityContext` | uid/gid/fsGroup `65532`, `runAsNonRoot` | Fits the bundled hardened image, which runs as 65532; `fsGroup` lets it write a new (root-owned) volume. With your own `qdrant.image`, set the uid/gid it runs as |
 | `mongodb.enabled` | `false` | Bitnami sub-chart, opt-in. Mutually exclusive with `mongodb.selfHosted.enabled` |
-| `mongodb.image.tag` | `8.0.34-debian-12-p1` | Bitnami server image (`quay.io/duplocloud/mongodb`), linux/amd64 only |
+| `mongodb.image.tag` | `8.0.40-debian-12-p1` | Bitnami server image (`quay.io/duplocloud/mongodb`), linux/amd64 only |
 | `mongodb.updateStrategy` | `RollingUpdate`, `maxUnavailable: 1` | One pod holds the ReadWriteOnce volume, so the old pod stops before the new one starts. No `maxSurge`, since `mongodb.useStatefulSet` renders this onto a StatefulSet, which refuses that field |
 | `mongodb.initdbScripts` | `pin-fcv-7.0.js` | Runs once on an empty volume and sets feature compatibility version 7.0, so 0.2.24.3 (7.0.14) can still open the data |
 | `mongodb.auth.rootPassword` | `""` | MongoDB root password. Required for the Bitnami sub-chart unless `mongodb.auth.existingSecret` is set. The self-hosted provider reuses the release's existing password (the Bitnami Secret, then its own) when this is empty, and generates one on a fresh install. A fresh install with `secrets.existingSecret` needs it set to the password in that Secret's `MongoDB__ConnectionString`, and the render fails without it |
@@ -1144,7 +1144,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `busyboxImage.digest` | `""` | Optional digest pin; replaces the tag when set |
 | `backend.waitForMongo.resources` | `10m/16Mi → 100m/32Mi` | CPU/memory for the backend's `wait-for-mongo` init container (in-cluster MongoDB only) |
 | `mongodbBackup.enabled` | `true` | Chart-managed nightly `mongodump` CronJob |
-| `mongodbBackup.image.registry` | `""` | Empty follows the provider. The self-hosted job uses its tools image. A Bitnami job uses `quay.io/duplocloud/mongodb:7.0.14-p1`. Set to pin a registry |
+| `mongodbBackup.image.registry` | `""` | Empty follows the provider. The self-hosted job uses its tools image. A Bitnami job uses `quay.io/duplocloud/mongodb:8.0.40-p1`. Set to pin a registry |
 | `mongodbBackup.image.repository` | `""` | Empty follows the provider. Set to pin a repository |
 | `mongodbBackup.image.tag` | `""` | Empty follows the provider. Set to pin a tag. See [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes) |
 | `mongodbBackup.image.pullPolicy` | `IfNotPresent` | Pull policy for the mongodump container |
@@ -2009,14 +2009,14 @@ clickhouse:
 
 ## MongoDB backup on arm64 / Graviton nodes
 
-The Bitnami image the mongodb sub-chart runs (`mongodb.image`, `8.0.34-debian-12-p1`) is
+The Bitnami image the mongodb sub-chart runs (`mongodb.image`, `8.0.40-debian-12-p1`) is
 published for **linux/amd64 only**. mongod itself rarely notices — its PVC keeps it on one
 node — but the `mongodump` pod is recreated from scratch on every schedule and has no such
 anchor. On a mixed or Graviton cluster it eventually lands on an arm64 node and the pull
 fails:
 
 ```
-Failed to pull image "quay.io/duplocloud/mongodb:8.0.34-debian-12-p1":
+Failed to pull image "quay.io/duplocloud/mongodb:8.0.40-debian-12-p1":
   no match for platform in manifest: not found
 ```
 
@@ -2024,7 +2024,7 @@ DuploCloud surfaces that as the fault `Image '<image>' not found.`, which reads 
 tag — the tag is fine, the architecture isn't. The Job stays `Active` and retries forever, so
 backups silently stop.
 
-The backup CronJob therefore has its **own** image, `mongodbBackup.image`. Left empty, a Bitnami release uses the multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:7.0.14-p1`, linux/amd64 and linux/arm64). It ships `mongodump` and the CronJob overrides the image entrypoint.
+The backup CronJob therefore has its **own** image, `mongodbBackup.image`. Left empty, a Bitnami release uses the multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:8.0.40-p1`, linux/amd64 and linux/arm64). It ships `mongodump` and the CronJob overrides the image entrypoint.
 
 In self-hosted mode the job runs the provider's tools image (same major version as the
 server). On the hardened images that build is linux/amd64 only, like the server, and the job

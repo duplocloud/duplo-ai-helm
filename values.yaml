@@ -299,7 +299,7 @@ mongodb:
   image:
     registry: quay.io
     repository: duplocloud/mongodb
-    tag: 8.0.34-debian-12-p1
+    tag: 8.0.40-debian-12-p1
   updateStrategy:
     type: RollingUpdate
     rollingUpdate:
