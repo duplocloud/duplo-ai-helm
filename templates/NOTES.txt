@@ -103,3 +103,11 @@ ticket drives one shared docker daemon: `docker run -v /data:/x` reads other tic
 host, even with network egress control turned on in Agent Policies → Network Egress. Set
 duploAgent.dind.egress.enabled=true to seal dind (needs an agent image that ships /opt/cca-dind).
 {{- end }}
+{{- $console := include "duplo-ai-helpdesk.licenseConsole" . | fromJson }}
+{{- with $console.filled }}
+
+WARNING: only some installer license-console keys are set, so {{ join ", " . }} came from
+licensing.consoles.{{ $console.console }}. All four keys must name the same console, or the installer
+refuses its extension downloads. Set licensing.console to the console you want and remove the installer.* console
+keys, or set all four.
+{{- end }}
