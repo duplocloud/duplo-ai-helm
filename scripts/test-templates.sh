@@ -994,6 +994,9 @@ render_fails "installer.extraEnv cannot set CHANNELS_BASE_URL" \
 render_fails "installer.extraEnv cannot set CHANNELS_BUCKET" \
   "CHANNELS_BUCKET" "$INSTALLER_DIR/statefulset.yaml" \
   --set 'installer.extraEnv[0].name=CHANNELS_BUCKET' --set "installer.extraEnv[0].value=$DEV_CHANNELS_BUCKET"
+render_fails "installer.extraEnv cannot set CHANNELS_BUCKETS, and the error names the value to set" \
+  "Set installer.channelsBuckets" "$INSTALLER_DIR/statefulset.yaml" \
+  --set 'installer.extraEnv[0].name=CHANNELS_BUCKETS' --set 'installer.extraEnv[0].value=bucket-a'
 
 render_all installer-port --set installer.port=9090 --set fullnameOverride=hd
 assert_has "installer.port moves the container port and renames it http-9090" installer-port "
