@@ -7,7 +7,7 @@
 #   via-1.0.0: upgrade to chart 1.0.0 first, which lost the history, and write 100 audit rows and the Langfuse schema
 #     there, as the backend and Langfuse would. The upgrade to this chart copies both histories and keeps the 100 rows.
 #   timeout: 40,000 more audit rows (about 1 GiB) and an upgrade with --timeout 30s. The import Job is suspended as
-#     soon as its pod is Running, so Helm times out with the import unfinished. The next upgrade replaces that Job
+#     soon as Helm creates it, so Helm times out with the import unfinished. The next upgrade replaces that Job
 #     and finishes the copy with the exact count and no row twice.
 #   Every path then upgrades again (no new marker rows, the counts stay), keeps the Bitnami claim, renders no import
 #   while the succeeded Job stands, renders it again once that Job is deleted, and renders none with
@@ -126,16 +126,10 @@ jobs:
             kubectl -n "$NS" describe job -l app.kubernetes.io/component=clickhouse-import | tail -30 || true
             kubectl -n "$NS" logs -l app.kubernetes.io/component=clickhouse-import --tail=50 || true
           }
-          import_running() {
-            local phase
-            phase=$(kubectl -n "$NS" get pods -l app.kubernetes.io/component=clickhouse-import \
-              --field-selector=status.phase=Running \
-              -o jsonpath='{.items[0].status.phase}' 2>/dev/null || true)
-            [[ "$phase" == Running ]]
-          }
           # Kubernetes deletes the suspended Job's pod and keeps the Job for the next upgrade to replace.
+          # The patch fails until Helm has created the Job.
           hold_import() {
-            kubectl -n "$NS" patch job "$JOB" --type merge -p '{"spec":{"suspend":true}}' >/dev/null
+            kubectl -n "$NS" patch job "$JOB" --type merge -p '{"spec":{"suspend":true}}' >/dev/null 2>&1
             import_held
           }
           import_held() {
@@ -177,19 +171,20 @@ jobs:
             CREATE TABLE langfuse.traces ($TRACES_COLUMNS, extra_col UInt8 DEFAULT 0) $TRACES_ENGINE"
           expect "audit rows on 1.0.0 before the import" "$(ch "$NEW_POD" 'SELECT count() FROM audit.audit_events')" 100
 
-      - name: Upgrade with a 30s timeout, which stops while the import runs
+      - name: Upgrade with a 30s timeout while the import Job is suspended
         if: matrix.path == 'timeout'
         run: |
           set -euo pipefail
           source /tmp/ch.sh
-          # Suspend the Job while Helm waits. Left running, it can finish the 1 GiB copy within the 30s timeout.
+          # Suspend the Job without waiting for its pod. The pod can take over 30s to start, and once started
+          # it can finish the copy inside that window.
           rm -f /tmp/helm-timeout.out
           upgrade_local --timeout 30s >/tmp/helm-timeout.out 2>&1 &
           helm_pid=$!
           held=0
           while kill -0 "$helm_pid" 2>/dev/null; do
             if [[ "$held" == 0 ]]; then
-              if import_held || { import_running && hold_import; }; then
+              if hold_import; then
                 held=1
                 echo "- suspended import Job $JOB so it cannot finish" >> "$GITHUB_STEP_SUMMARY"
               fi
