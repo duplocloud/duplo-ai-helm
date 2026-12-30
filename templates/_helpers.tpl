@@ -439,7 +439,7 @@ in step with values.yaml.
 {{- if eq $image.repository "duplocloud/langfuse-clickhouse" -}}
 {{- include "duplo-ai-helpdesk.imageRef" (dict
       "repository" "quay.io/duplocloud/dhi-clickhouse-server"
-      "digest" "sha256:f5a1de1f0f89c638f560d80c625d84c6cb3be4d3470241314bb2d3128e4bb4e1") -}}
+      "digest" "sha256:5c7ec375bb1c86c191fd7d2c568e2672b374129c212d0f0e63e7785af14d4524") -}}
 {{- else -}}
 {{- $host := index (splitList "/" (default "" $image.repository)) 0 -}}
 {{- if and $image.registry (not (or (contains "." $host) (contains ":" $host))) -}}
