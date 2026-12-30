@@ -82,6 +82,10 @@ spec:
               value: {{ $console.channelsBaseUrl | quote }}
             - name: CHANNELS_BUCKET
               value: {{ $console.channelsBucket | quote }}
+            {{- with .Values.installer.channelsBuckets }}
+            - name: CHANNELS_BUCKETS
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.installer.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

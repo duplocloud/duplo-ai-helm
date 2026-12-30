@@ -1328,6 +1328,7 @@ installer:
   urlRouteUrl: ''
   channelsBaseUrl: ''
   channelsBucket: ''
+  channelsBuckets: duplo-helpdesk-channels,duplo-helpdesk-channels-903804972090-us-west-2-an
   rbac:
     create: true
     serviceAccountToken: false

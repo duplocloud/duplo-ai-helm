@@ -380,6 +380,15 @@ for entry in "${installer_endpoints[@]}"; do
   assert_has "a blank installer.$key still renders $env from the selected console" installer-endpoints-blank "- name: $env
               value: \"$default\""
 done
+# The buckets a catalog build may name besides CHANNELS_BUCKET, comma-separated as the installer reads them.
+channels_buckets_default="duplo-helpdesk-channels,duplo-helpdesk-channels-903804972090-us-west-2-an"
+assert_has "CHANNELS_BUCKETS defaults to $channels_buckets_default" installer-statefulset "- name: CHANNELS_BUCKETS
+              value: \"$channels_buckets_default\""
+render installer-buckets "$INSTALLER_DIR/statefulset.yaml" --set 'installer.channelsBuckets=bucket-a\,bucket-b'
+assert_has "installer.channelsBuckets overrides CHANNELS_BUCKETS" installer-buckets "- name: CHANNELS_BUCKETS
+              value: \"bucket-a,bucket-b\""
+render installer-buckets-blank "$INSTALLER_DIR/statefulset.yaml" --set installer.channelsBuckets=
+assert_lacks "a blank installer.channelsBuckets renders no CHANNELS_BUCKETS" installer-buckets-blank "CHANNELS_BUCKETS"
 assert_has "the JWT secret and license token are files from secrets.existingSecret, which the installer reads on each use" \
   installer-statefulset "
         - name: secrets
