@@ -4,14 +4,14 @@ set -euo pipefail
 
 # The instance is pinned for the same reason as the audience below: unset, it is generated per render.
 collector=(--set collector.enabled=true --set collector.product.instance=ci)
-# The audience and the hashing salt are pinned: unset, helm template generates a new random one per render
-# (lookup is empty), which changes the pods' checksum/chart-managed-shared-secrets annotation and defeats the
-# "must not change" comparisons.
+# The audience, the hashing salt and the bundled ClickHouse password are pinned: unset, helm template generates a
+# new random one per render (lookup is empty), which changes the pods' checksum/chart-managed-shared-secrets and
+# collector checksum/clickhouse-secret annotations and defeats the "must not change" comparisons.
 r() {
   helm template test . -f ./values.yaml --set secrets.existingSecret=ci-placeholder-secret \
     --set backend.persistence.storageClass=standard "${collector[@]}" \
     --set secrets.duploCloudPairingAudience=ci-fixed-audience \
-    --set secrets.hashingSalt=ci-fixed-salt "$@"
+    --set secrets.hashingSalt=ci-fixed-salt --set clickhouse.auth.password=ci-fixed-clickhouse-password "$@"
 }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 env_value() { r "${@:2}" --show-only "templates/$1/deployment.yaml" | grep -A1 'name: RELEASE_TAG$' | sed -n 's/.*value: //p'; }

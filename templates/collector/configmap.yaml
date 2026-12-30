@@ -1,6 +1,16 @@
 {{- if .Values.collector.enabled }}
 {{- include "duplo-ai-helpdesk.collector.validateRbac" . -}}
 {{- include "duplo-ai-helpdesk.collector.validateKubernetesSources" . -}}
+{{- include "duplo-ai-helpdesk.collector.validateAuditSource" . -}}
+{{- /*
+The audit source is appended here, not shipped as a values default: the chart upgrader's channel metadata replaces
+lists wholesale, so a default in definitions would be lost on upgrade. Its table is the one the backend writes, and
+the collector requires it (no default on its side).
+*/ -}}
+{{- $sources := default (list) .Values.collector.product.sources.definitions -}}
+{{- if eq (include "duplo-ai-helpdesk.auditClickHouseEnabled" .) "true" -}}
+{{- $sources = append $sources (dict "name" "audit" "kind" "clickhouse" "params" (dict "connectionString" "{{env.HELPDESK_AUDIT_CLICKHOUSE_CONNECTION_STRING}}" "table" .Values.config.auditClickHouseTableName)) -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -31,7 +41,7 @@ data:
           {{- end }}
         {{- if .Values.collector.product.sources.enabled }}
         sources:
-          {{- toYaml .Values.collector.product.sources.definitions | nindent 10 }}
+          {{- toYaml $sources | nindent 10 }}
         {{- else }}
         hints:
           storage:
