@@ -6,8 +6,9 @@
 #     the langfuse database stays on the old claim.
 #   via-1.0.0: upgrade to chart 1.0.0 first, which lost the history, and write 100 audit rows and the Langfuse schema
 #     there, as the backend and Langfuse would. The upgrade to this chart copies both histories and keeps the 100 rows.
-#   timeout: 40,000 more audit rows (about 1 GiB) and an upgrade with --timeout 30s, which fails while the Job runs and
-#     leaves it running. The next upgrade replaces that Job and finishes the copy: the exact count, no row twice.
+#   timeout: 40,000 more audit rows (about 1 GiB) and an upgrade with --timeout 30s. The import Job is suspended as
+#     soon as its pod is Running, so Helm times out with the import unfinished. The next upgrade replaces that Job
+#     and finishes the copy with the exact count and no row twice.
 #   Every path then upgrades again (no new marker rows, the counts stay), keeps the Bitnami claim, renders no import
 #   while the succeeded Job stands, renders it again once that Job is deleted, and renders none with
 #   clickhouse.migrateFromBitnami=false.
@@ -125,6 +126,24 @@ jobs:
             kubectl -n "$NS" describe job -l app.kubernetes.io/component=clickhouse-import | tail -30 || true
             kubectl -n "$NS" logs -l app.kubernetes.io/component=clickhouse-import --tail=50 || true
           }
+          import_running() {
+            local phase
+            phase=$(kubectl -n "$NS" get pods -l app.kubernetes.io/component=clickhouse-import \
+              --field-selector=status.phase=Running \
+              -o jsonpath='{.items[0].status.phase}' 2>/dev/null || true)
+            [[ "$phase" == Running ]]
+          }
+          # Kubernetes deletes the suspended Job's pod and keeps the Job for the next upgrade to replace.
+          hold_import() {
+            kubectl -n "$NS" patch job "$JOB" --type merge -p '{"spec":{"suspend":true}}' >/dev/null
+            import_held
+          }
+          import_held() {
+            local suspend succeeded
+            suspend=$(kubectl -n "$NS" get job "$JOB" -o jsonpath='{.spec.suspend}' 2>/dev/null || echo false)
+            succeeded=$(kubectl -n "$NS" get job "$JOB" -o jsonpath='{.status.succeeded}' 2>/dev/null || echo 0)
+            [[ "$suspend" == true && "$succeeded" != 1 ]]
+          }
           SH
 
       - name: Install chart 0.2.25 and seed its Bitnami ClickHouse
@@ -163,23 +182,45 @@ jobs:
         run: |
           set -euo pipefail
           source /tmp/ch.sh
-          if upgrade_local --timeout 30s; then
+          # Suspend the Job while Helm waits. Left running, it can finish the 1 GiB copy within the 30s timeout.
+          rm -f /tmp/helm-timeout.out
+          upgrade_local --timeout 30s >/tmp/helm-timeout.out 2>&1 &
+          helm_pid=$!
+          held=0
+          while kill -0 "$helm_pid" 2>/dev/null; do
+            if [[ "$held" == 0 ]]; then
+              if import_held || { import_running && hold_import; }; then
+                held=1
+                echo "- suspended import Job $JOB so it cannot finish" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            fi
+            sleep 0.2
+          done
+          helm_rc=0
+          wait "$helm_pid" || helm_rc=$?
+          cat /tmp/helm-timeout.out
+          if [[ "$helm_rc" -eq 0 ]]; then
             echo "::error::the upgrade finished within 30s, so no interrupted import was exercised"; exit 1
-          else
-            echo "- the 30s upgrade failed as intended" >> "$GITHUB_STEP_SUMMARY"
           fi
+          if ! grep -q 'timed out waiting' /tmp/helm-timeout.out; then
+            echo "::error::the 30s upgrade failed, but Helm did not report a timeout"
+            exit 1
+          fi
+          echo "- the 30s upgrade failed as intended" >> "$GITHUB_STEP_SUMMARY"
           diagnose
-          # The next upgrade deletes this Job. Unless it has marked audit done by then, that interrupts it.
+          if [[ "$held" != 1 ]] || ! import_held; then
+            echo "::error::the import Job was not held, so no interrupted import was exercised"
+            exit 1
+          fi
           audit_done=$(markers "database = 'audit' AND state = 'done'" 2>/dev/null || echo 0)
           staged=$(ch "$NEW_POD" "SELECT count() FROM system.tables WHERE startsWith(name, 'bitnami_import__')" \
             2>/dev/null || echo 0)
-          if [[ "$audit_done" == 0 ]]; then
-            echo "- the first Job had not finished audit (staging tables: $staged), so the next upgrade interrupts it" \
-              >> "$GITHUB_STEP_SUMMARY"
-          else
+          if [[ "$audit_done" != 0 ]]; then
             echo "::error::the first Job finished audit before the next upgrade, so no interrupted import was exercised"
             exit 1
           fi
+          echo "- the first Job is suspended and has not finished audit (staging tables: $staged), so the next upgrade interrupts it" \
+            >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upgrade to this chart; the Job copies the history
         run: |
