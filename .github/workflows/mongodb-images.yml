@@ -24,8 +24,8 @@ permissions:
 
 env:
   REPO: quay.io/duplocloud/mongodb
-  BITNAMI_TAG: 8.0.34-debian-12-p1
-  OFFICIAL_TAG: 8.0.34-p1
+  BITNAMI_TAG: 8.0.40-debian-12-p1
+  OFFICIAL_TAG: 8.0.40-p1
   # The server the chart pinned before, which swap.sh rolls back to (7.0.14-debian-12-r3-p1).
   PREVIOUS_BITNAMI: quay.io/duplocloud/mongodb@sha256:eeb7e49c3229a6951b39b5ee94ee290c26fd23a341c29683630a35f4a0e80be5
   # Each one fails the build when the scan still finds it. CVE-2026-111497 is Brotli, CVE-2025-14847 is MongoBleed.
@@ -80,7 +80,7 @@ jobs:
       - name: Build
         run: |
           set -euo pipefail
-          docker run -d -p 127.0.0.1:5000:5000 registry:3.1.2@sha256:d4032d4cc323c1731c707931ecada07a53076eac38e3b61ae57533f170f2c6c3
+          docker run -d -p 127.0.0.1:5000:5000 registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
           echo "| Image | Platform | Manifest digest |" >>"$GITHUB_STEP_SUMMARY"
           echo "| --- | --- | --- |" >>"$GITHUB_STEP_SUMMARY"
           for img in $IMAGES; do

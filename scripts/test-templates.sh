@@ -19,9 +19,9 @@ BASE_ARGS=(
 
 # The image the mongodump CronJob must default to. Multi-arch (linux/amd64 + linux/arm64),
 # unlike the Bitnami sub-chart image, which is amd64-only and cannot be pulled on Graviton nodes.
-BACKUP_IMAGE_DEFAULT="quay.io/duplocloud/mongodb:7.0.14-p1"
+BACKUP_IMAGE_DEFAULT="quay.io/duplocloud/mongodb:8.0.40-p1"
 # The image the mongodb sub-chart itself is pinned to. The backup fix must not move this.
-MONGODB_IMAGE_PINNED="quay.io/duplocloud/mongodb:8.0.34-debian-12-p1"
+MONGODB_IMAGE_PINNED="quay.io/duplocloud/mongodb:8.0.40-debian-12-p1"
 
 BACKUP_CRONJOB=templates/mongodb-backup/cronjob.yaml
 MONGODB_WORKLOAD=charts/mongodb/templates/standalone/dep-sts.yaml
@@ -91,7 +91,7 @@ assert_not_uses() {
 echo "mongodump backup image"
 
 # The default provider is the hardened self-hosted one, so the default backup runs its tools image (DUPLOAI-4789).
-HARDENED_TOOLS_IMAGE="quay.io/duplocloud/dhi-mongodb@sha256:a51179ea35275ef04c3ad956b6a04c51e0673d759287d0225d65bb09828e5e9a"
+HARDENED_TOOLS_IMAGE="quay.io/duplocloud/dhi-mongodb@sha256:bd9a02c0d6feb0aa6525ac5cb752af588f231ba981be8e0066691baaf1baf13d"
 
 render backup-default "$BACKUP_CRONJOB"
 assert_images "defaults to the hardened tools image" "$HARDENED_TOOLS_IMAGE" backup-default
@@ -190,7 +190,7 @@ fi
 
 render selfhosted-hardened-pinned "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" \
   --set mongodb.selfHosted.hardened=true \
-  --set mongodbBackup.image.tag=7.0.14-p1
+  --set mongodbBackup.image.tag=8.0.40-p1
 assert_images "selfHosted hardened: a pinned tag runs the multi-arch image" \
   "$BACKUP_IMAGE_DEFAULT" selfhosted-hardened-pinned
 if grep -q 'key: kubernetes.io/arch' "$RENDER_DIR/selfhosted-hardened-pinned.yaml"; then
@@ -1144,11 +1144,11 @@ assert_pull_secret templates/langfuse-proxy/deployment.yaml pullsecret-langfuse-
 
 # The proxy follows the SSO proxy release tag, not a branch build. Same three-container
 # shape as xterm.proxy: render init, nginx, and the auth app.
-if grep -qF 'image: "quay.io/duplocloud/duplo-ai-sso-proxy:v1.0.4"' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
-  && grep -qF 'image: "quay.io/duplocloud/duplo-ai-sso-proxy-nginx:v1.0.4"' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml"; then
-  pass "langfuse proxy pins the v1.0.4 app and nginx release tags"
+if grep -qF 'image: "quay.io/duplocloud/duplo-ai-sso-proxy:v1.0.7"' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
+  && grep -qF 'image: "quay.io/duplocloud/duplo-ai-sso-proxy-nginx:v1.0.7"' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml"; then
+  pass "langfuse proxy pins the v1.0.7 app and nginx release tags"
 else
-  fail "langfuse proxy pins the v1.0.4 app and nginx release tags" "$(grep 'image:' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml")"
+  fail "langfuse proxy pins the v1.0.7 app and nginx release tags" "$(grep 'image:' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml")"
 fi
 if grep -q 'name: proxy-render' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
   && grep -q 'name: proxy-app' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
@@ -1506,7 +1506,7 @@ MONGODB_STATEFULSET=templates/mongodb/statefulset.yaml
 
 render mongo-provider-default "$MONGODB_STATEFULSET"
 assert_uses "the self-hosted StatefulSet is the default, on the hardened image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9" mongo-provider-default
+  "quay.io/duplocloud/dhi-mongodb@sha256:a2d7c04c3796f1f0e2c063b0384e91d52692f916f035e1461c0e6d261aed1bfb" mongo-provider-default
 assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
   "refusing to initialise it" mongo-provider-default
 assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-provider-default
@@ -1923,7 +1923,7 @@ DHI=(
 
 render mongo-selfhosted "$MONGODB_STATEFULSET" "${DHI[@]}"
 assert_uses "selfHosted runs on the hardened image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9" mongo-selfhosted
+  "quay.io/duplocloud/dhi-mongodb@sha256:a2d7c04c3796f1f0e2c063b0384e91d52692f916f035e1461c0e6d261aed1bfb" mongo-selfhosted
 assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
   "refusing to initialise it" mongo-selfhosted
 assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-selfhosted
@@ -1977,7 +1977,7 @@ CLICKHOUSE_STATEFULSET=templates/clickhouse/statefulset.yaml
 render_all audit-default
 assert_has "default installs render the bundled ClickHouse StatefulSet" audit-default \
   '# Source: helpdesk/templates/clickhouse/statefulset.yaml'
-CLICKHOUSE_IMAGE='image: "quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa"'
+CLICKHOUSE_IMAGE='image: "quay.io/duplocloud/dhi-clickhouse-server@sha256:5c7ec375bb1c86c191fd7d2c568e2672b374129c212d0f0e63e7785af14d4524"'
 assert_has "ClickHouse runs the pinned Quay image" audit-default "$CLICKHOUSE_IMAGE"
 optimize_tag=number_of_free_entries_in_pool_to_execute_optimize_entire_partition
 assert_has "ClickHouse keeps the optimize setting on one line" audit-default "<${optimize_tag}>2</${optimize_tag}>"
@@ -3738,7 +3738,7 @@ fi
 render qdrant-on templates/qdrant/statefulset.yaml --set qdrant.enabled=true
 assert_has "qdrant.enabled: Qdrant runs" qdrant-on 'name: test-helpdesk-qdrant'
 assert_has "Qdrant pulls the pinned Quay digest" qdrant-on \
-  'image: "quay.io/duplocloud/dhi-qdrant@sha256:6bc2ad33d34ffb4f726ced46b4646333ca4974e7901b2fa634705e2f951c155c"'
+  'image: "quay.io/duplocloud/dhi-qdrant@sha256:ce7cfd8626bf60e7bab7469ef538b109d8cb2c6c267ff6d30fb2e0b4958785cd"'
 # The hardened image runs as 65532 and a new volume is root-owned, so the pod's fsGroup must let it write storage/.
 assert_has "Qdrant can write its volume (fsGroup 65532)" qdrant-on 'fsGroup: 65532'
 assert_has "Qdrant runs as the image's non-root user" qdrant-on 'runAsUser: 65532'

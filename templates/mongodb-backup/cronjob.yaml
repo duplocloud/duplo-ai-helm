@@ -27,7 +27,7 @@ below. The tag the Bitnami sub-chart pins is linux/amd64 only, and this pod has 
 mixed or Graviton cluster it would land on arm64 and fail the pull. Any of the three fields set pins that image, with
 the unset ones taken from the multi-arch build. `mongodbBackup.image: null` puts a Bitnami release on mongodb.image.
 */}}
-{{- $multiArch := dict "registry" "quay.io" "repository" "duplocloud/mongodb" "tag" "7.0.14-p1" -}}
+{{- $multiArch := dict "registry" "quay.io" "repository" "duplocloud/mongodb" "tag" "8.0.40-p1" -}}
 {{- $backupImage := .Values.mongodbBackup.image | default dict -}}
 {{- $pinned := or $backupImage.registry $backupImage.repository $backupImage.tag -}}
 {{- $toolsImage := and $selfHosted (not $pinned) -}}
