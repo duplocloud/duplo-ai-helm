@@ -56,7 +56,7 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: dev-1.4.0-4fc968ec1
+    tag: dev-1.4.0-d70b32120
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -167,7 +167,7 @@ backend:
 frontend:
   image:
     repository: quay.io/duplocloud/duplo-ai-ui
-    tag: 27ee64ae878505542fc2aee47e02f1f7dac887ca-linux-amd64
+    tag: 122c449cbb05f1fd541c47b0a4ac357c3cfaa1af-linux-amd64
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -442,7 +442,7 @@ xterm:
     targetPort: 8080
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: dev-0.1.2-a123936
+    tag: dev-0.1.2-9617486
     pullPolicy: IfNotPresent
   privileged: false
   resources: {}
@@ -753,7 +753,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: dev-0.1.2-cadbc4be
+    tag: dev-0.1.2-c90b0cd4
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 7200
@@ -893,7 +893,7 @@ slackBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/duplo-ai-slack-backend
-    tag: dev-0.1.5-a164994
+    tag: dev-0.1.5-ddb99ae
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -948,7 +948,7 @@ teamsBackend:
   enabled: false
   image:
     repository: quay.io/duplocloud/duplo-ai-teams-backend
-    tag: dev-0.1.5-a164994
+    tag: dev-0.1.5-ddb99ae
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1014,7 +1014,7 @@ helpdeskMcp:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-mcp
-    tag: dev-0.1.0-aed0e5b
+    tag: dev-0.1.0-6e2d33d
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -1116,7 +1116,7 @@ collector:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: dev-5cc4d3c188ae63dfefe38f61d5ae253eb33bbe11
+    tag: dev-c255d7693317078c1ffc1931f9a280b54b16b85d
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -1321,7 +1321,7 @@ installer:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-installer
-    tag: main-e3a25b95
+    tag: main-e20a9dd6
     pullPolicy: IfNotPresent
   port: 8080
   licenseServerUrl: ''
