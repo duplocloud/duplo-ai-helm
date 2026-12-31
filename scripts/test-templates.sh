@@ -19,9 +19,9 @@ BASE_ARGS=(
 
 # The image the mongodump CronJob must default to. Multi-arch (linux/amd64 + linux/arm64),
 # unlike the Bitnami sub-chart image, which is amd64-only and cannot be pulled on Graviton nodes.
-BACKUP_IMAGE_DEFAULT="quay.io/duplocloud/mongodb:7.0.14-p1"
+BACKUP_IMAGE_DEFAULT="quay.io/duplocloud/mongodb:8.0.40-p1"
 # The image the mongodb sub-chart itself is pinned to. The backup fix must not move this.
-MONGODB_IMAGE_PINNED="quay.io/duplocloud/mongodb:8.0.34-debian-12-p1"
+MONGODB_IMAGE_PINNED="quay.io/duplocloud/mongodb:8.0.40-debian-12-p1"
 
 BACKUP_CRONJOB=templates/mongodb-backup/cronjob.yaml
 MONGODB_WORKLOAD=charts/mongodb/templates/standalone/dep-sts.yaml
@@ -91,7 +91,7 @@ assert_not_uses() {
 echo "mongodump backup image"
 
 # The default provider is the hardened self-hosted one, so the default backup runs its tools image (DUPLOAI-4789).
-HARDENED_TOOLS_IMAGE="quay.io/duplocloud/dhi-mongodb@sha256:a51179ea35275ef04c3ad956b6a04c51e0673d759287d0225d65bb09828e5e9a"
+HARDENED_TOOLS_IMAGE="quay.io/duplocloud/dhi-mongodb@sha256:bd9a02c0d6feb0aa6525ac5cb752af588f231ba981be8e0066691baaf1baf13d"
 
 render backup-default "$BACKUP_CRONJOB"
 assert_images "defaults to the hardened tools image" "$HARDENED_TOOLS_IMAGE" backup-default
@@ -190,7 +190,7 @@ fi
 
 render selfhosted-hardened-pinned "$BACKUP_CRONJOB" "${SELF_HOSTED[@]}" \
   --set mongodb.selfHosted.hardened=true \
-  --set mongodbBackup.image.tag=7.0.14-p1
+  --set mongodbBackup.image.tag=8.0.40-p1
 assert_images "selfHosted hardened: a pinned tag runs the multi-arch image" \
   "$BACKUP_IMAGE_DEFAULT" selfhosted-hardened-pinned
 if grep -q 'key: kubernetes.io/arch' "$RENDER_DIR/selfhosted-hardened-pinned.yaml"; then
@@ -326,8 +326,8 @@ assert_lacks "installer.enabled=false gives the backend no Extensions__Installer
 
 render installer-statefulset "$INSTALLER_DIR/statefulset.yaml"
 case "$(unique_images installer-statefulset)" in
-  quay.io/duplocloud/helpdesk-installer:*) pass "runs the helpdesk-installer image" ;;
-  *) fail "runs the helpdesk-installer image" "images found: $(unique_images installer-statefulset)" ;;
+  quay.io/duplocloud/duplo-ai-installer:*) pass "runs the duplo-ai-installer image" ;;
+  *) fail "runs the duplo-ai-installer image" "images found: $(unique_images installer-statefulset)" ;;
 esac
 assert_has "a StatefulSet, which creates its pod again only once the old one is gone" installer-statefulset "kind: StatefulSet"
 assert_has "one replica, Parallel so a rollback is not held behind a pod that never became Ready" installer-statefulset "spec:
@@ -913,6 +913,24 @@ helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" \
   > "$RENDER_DIR/pullsecret-langfuse-proxy.yaml"
 assert_pull_secret templates/langfuse-proxy/deployment.yaml pullsecret-langfuse-proxy
 
+# The proxy follows the SSO proxy release tag, not a branch build. Same three-container
+# shape as xterm.proxy: render init, nginx, and the auth app.
+if grep -qF 'image: "quay.io/duplocloud/duplo-ai-sso-proxy:v1.0.7"' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
+  && grep -qF 'image: "quay.io/duplocloud/duplo-ai-sso-proxy-nginx:v1.0.7"' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml"; then
+  pass "langfuse proxy pins the v1.0.7 app and nginx release tags"
+else
+  fail "langfuse proxy pins the v1.0.7 app and nginx release tags" "$(grep 'image:' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml")"
+fi
+if grep -q 'name: proxy-render' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
+  && grep -q 'name: proxy-app' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
+  && grep -q 'containerPort: 8080' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml" \
+  && grep -q 'mountPath: /hooks/post_login.py' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml"; then
+  pass "langfuse proxy renders the DHI three-container shape with the post-login hook"
+else
+  fail "langfuse proxy renders the DHI three-container shape with the post-login hook" \
+    "$(grep -E 'name: proxy|containerPort:|mountPath: /hooks' "$RENDER_DIR/pullsecret-langfuse-proxy.yaml")"
+fi
+
 render pullsecret-mongodb-selfhosted templates/mongodb/statefulset.yaml "${SELF_HOSTED[@]}" \
   --set "imagePullSecrets[0].name=$PULL_SECRET"
 assert_pull_secret templates/mongodb/statefulset.yaml pullsecret-mongodb-selfhosted
@@ -1238,6 +1256,18 @@ assert_has "egress off: the operator deny list still renders" egress-off-floor '
 # Unconfined seccomp profile whatever the kubelet default is (RuntimeDefault blocks pivot_root).
 assert_has "egress off: the agent container still pins an Unconfined seccomp profile" egress-off-floor '            seccompProfile:
               type: Unconfined'
+# containerd's default AppArmor profile denies the bwrap sandbox's mounts on GKE and AKS nodes
+# ("bwrap: Failed to make / slave: Permission denied"), so the agent container is exempt by default.
+assert_has "the agent container is exempt from the default AppArmor profile" egress-off-floor '            appArmorProfile:
+              type: Unconfined'
+# Kubernetes before 1.30 does not know the appArmorProfile field. The README's recipe there is null plus the annotation.
+render agent-apparmor-off "$AGENT_DEPLOYMENT" --set duploAgent.enabled=true \
+  --set duploAgent.securityContext.appArmorProfile=null \
+  --set-string 'duploAgent.podAnnotations.container\.apparmor\.security\.beta\.kubernetes\.io/duplo-agent=unconfined'
+assert_lacks "a null appArmorProfile removes the agent's AppArmor exemption" agent-apparmor-off 'appArmorProfile'
+assert_has "a null appArmorProfile keeps the agent's capabilities" agent-apparmor-off '              - SYS_ADMIN'
+assert_has "the pre-1.30 AppArmor annotation renders on the agent pod" agent-apparmor-off \
+  '        container.apparmor.security.beta.kubernetes.io/duplo-agent: unconfined'
 
 echo
 echo "mongodb provider default (DUPLOAI-4525)"
@@ -1247,7 +1277,7 @@ MONGODB_STATEFULSET=templates/mongodb/statefulset.yaml
 
 render mongo-provider-default "$MONGODB_STATEFULSET"
 assert_uses "the self-hosted StatefulSet is the default, on the hardened image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9" mongo-provider-default
+  "quay.io/duplocloud/dhi-mongodb@sha256:a2d7c04c3796f1f0e2c063b0384e91d52692f916f035e1461c0e6d261aed1bfb" mongo-provider-default
 assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
   "refusing to initialise it" mongo-provider-default
 assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-provider-default
@@ -1534,6 +1564,19 @@ render_fails "callback: the override and an extraEnv entry of the same name are 
 render_fails "callback: an integrated install needs duploMasterUrl" \
   "config.duploMasterUrl is required" "$AGENT_DEPLOYMENT" --set config.aiStudioIsMasterDisabled=false
 
+# The agent offers extension tools only when it knows the DuploCloud AI MCP server's address.
+render ext-tools "$AGENT_DEPLOYMENT" --set helpdeskMcp.service.port=8123
+assert_has "extension tools: the agent gets the in-cluster MCP server address" ext-tools '            - name: EXTENSION_TOOLS_MCP_URL
+              value: "http://test-helpdesk-helpdesk-mcp:8123/mcp"'
+render ext-tools-service templates/helpdesk-mcp/service.yaml
+assert_has "extension tools: the address names the MCP Service" ext-tools-service '  name: test-helpdesk-helpdesk-mcp'
+render ext-tools-off "$AGENT_DEPLOYMENT" --set helpdeskMcp.enabled=false
+assert_lacks "extension tools: no address without the MCP server" ext-tools-off 'EXTENSION_TOOLS_MCP_URL'
+render ext-tools-own "$AGENT_DEPLOYMENT" \
+  --set "duploAgent.extraEnv[0].name=EXTENSION_TOOLS_MCP_URL" --set-string "duploAgent.extraEnv[0].value="
+assert_count "extension tools: an extraEnv entry replaces the default" "name: EXTENSION_TOOLS_MCP_URL" 1 ext-tools-own
+assert_lacks "extension tools: an empty extraEnv value turns them off" ext-tools-own 'helpdesk-mcp:'
+
 # dind serves docker on a unix socket in a shared emptyDir rather than on 127.0.0.1, because the
 # egress sandbox gives each Bash command an empty network namespace with no route to the pod's
 # loopback. A socket is reached through the filesystem, so dind works whether egress is enforced or not.
@@ -1636,7 +1679,7 @@ DHI=(
 
 render mongo-selfhosted "$MONGODB_STATEFULSET" "${DHI[@]}"
 assert_uses "selfHosted runs on the hardened image" \
-  "quay.io/duplocloud/dhi-mongodb@sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9" mongo-selfhosted
+  "quay.io/duplocloud/dhi-mongodb@sha256:a2d7c04c3796f1f0e2c063b0384e91d52692f916f035e1461c0e6d261aed1bfb" mongo-selfhosted
 assert_contains "the bootstrap refuses a volume that holds something other than a MongoDB data directory" \
   "refusing to initialise it" mongo-selfhosted
 assert_count "no migration mount without a Bitnami workload to move" "name: migration" 0 mongo-selfhosted
@@ -1690,7 +1733,7 @@ CLICKHOUSE_STATEFULSET=templates/clickhouse/statefulset.yaml
 render_all audit-default
 assert_has "default installs render the bundled ClickHouse StatefulSet" audit-default \
   '# Source: helpdesk/templates/clickhouse/statefulset.yaml'
-CLICKHOUSE_IMAGE='image: "quay.io/duplocloud/dhi-clickhouse-server@sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa"'
+CLICKHOUSE_IMAGE='image: "quay.io/duplocloud/dhi-clickhouse-server@sha256:5c7ec375bb1c86c191fd7d2c568e2672b374129c212d0f0e63e7785af14d4524"'
 assert_has "ClickHouse runs the pinned Quay image" audit-default "$CLICKHOUSE_IMAGE"
 optimize_tag=number_of_free_entries_in_pool_to_execute_optimize_entire_partition
 assert_has "ClickHouse keeps the optimize setting on one line" audit-default "<${optimize_tag}>2</${optimize_tag}>"
@@ -2492,6 +2535,19 @@ else
   fail "authority trims every trailing slash"
 fi
 
+assert_has "GET auditing is on by default" cfg-default 'Audit__Http__IncludeGetRequests: "true"'
+render cfg-get-off templates/configmap.yaml --set config.auditIncludeGetRequests=false
+assert_has "config.auditIncludeGetRequests=false turns GET auditing off" cfg-get-off 'Audit__Http__IncludeGetRequests: "false"'
+render cfg-get-off-str templates/configmap.yaml --set-string config.auditIncludeGetRequests=false
+assert_has "the string \"false\" also turns GET auditing off" cfg-get-off-str 'Audit__Http__IncludeGetRequests: "false"'
+render cfg-get-null templates/configmap.yaml --set config.auditIncludeGetRequests=null
+assert_has "a null value falls back to the default (on)" cfg-get-null 'Audit__Http__IncludeGetRequests: "true"'
+# The point of the dedicated value: it must not touch backend.extraEnv, a list that a values override replaces whole.
+render backend-get-on templates/backend/deployment.yaml --set config.auditIncludeGetRequests=true \
+  --set 'backend.extraEnv[0].name=KEEP_ME' --set 'backend.extraEnv[0].value=1'
+assert_has "turning GET auditing on leaves a customer's backend.extraEnv entries alone" backend-get-on 'name: KEEP_ME'
+assert_lacks "GET auditing is not injected through backend env" backend-get-on 'Audit__Http__IncludeGetRequests'
+
 # A blank list item is a YAML null; `quote` skips nil, which would render a key with no value and
 # make the API server reject the ConfigMap (data values must be strings).
 render cfg-blank-denied templates/configmap.yaml \
@@ -2721,6 +2777,10 @@ else
   fail "collector: POD_NAMESPACE comes from the pod namespace, before COLLECTOR_BOOTSTRAP_CONFIG_PATH"
 fi
 
+# The BI collections do not touch Kubernetes, so they ship in the default features with the sources left disabled.
+render features-default templates/collector/configmap.yaml "${RBAC_ARGS[@]}"
+assert_rbac_has "collector features: defaults include reporting, billing, extension_engagement, entity_graph and audit_api_usage without sources" features-default \
+  '- "reporting"' '- "billing"' '- "extension_engagement"' '- "entity_graph"' '- "audit_api_usage"'
 KSRC=(--set collector.product.sources.enabled=true)
 k8s_defs() { # k8s_defs <access> <namespaces json>
   printf '[{"name":"cluster","kind":"kubernetes","params":{"access":"%s","namespaces":%s}}]' "$1" "$2"
@@ -2857,10 +2917,14 @@ UB_SRC="# Source: helpdesk/templates/upgrader-bootstrap/"
 # unreleased one at UPGRADER_CHART_DIR.
 ub_ver="$(awk '/^    bootstrapVersion:/ {print $2; exit}' "$CHART_DIR/values.yaml")"
 ub_ref="$(awk '/^    chartRef:/ {print $2; exit}' "$CHART_DIR/values.yaml")"
-UB_UPGRADER_CHART="${UPGRADER_CHART_DIR:-$RENDER_DIR/ub-upgrader/${ub_ref##*/}}"
-if [ -z "${UPGRADER_CHART_DIR:-}" ] \
-  && ! ub_pull="$(helm pull "$ub_ref" --version "$ub_ver" --untar --untardir "$RENDER_DIR/ub-upgrader" 2>&1)"; then
-  fail "bootstrap: pull the upgrader chart $ub_ref at $ub_ver" "$ub_pull"
+UB_UPGRADER_CHART="${UPGRADER_CHART_DIR:-}"
+if [ -z "$UB_UPGRADER_CHART" ]; then
+  if ub_pull="$(helm pull "$ub_ref" --version "$ub_ver" --untar --untardir "$RENDER_DIR/ub-upgrader" 2>&1)"; then
+    # helm untars under the chart's own name, which stays helpdesk-upgrader while the OCI path no longer matches it.
+    UB_UPGRADER_CHART="$(dirname "$(find "$RENDER_DIR/ub-upgrader" -maxdepth 2 -name Chart.yaml | head -n 1)")"
+  else
+    fail "bootstrap: pull the upgrader chart $ub_ref at $ub_ver" "$ub_pull"
+  fi
 fi
 
 # The API versions the cluster serves. helm template serves none of the optional CRD groups unless told. The hook Role
@@ -2996,10 +3060,11 @@ else
 fi
 
 ub_has "bootstrap: the Job runs the upgrader image at bootstrapVersion" ub-default \
-  "image: \"quay.io/duplocloud/duplo-helpdesk-upgrader:$ub_ver\""
+  "image: \"quay.io/duplocloud/duplo-ai-upgrader:$ub_ver\""
 ub_has "bootstrap: the Job runs the binary's -bootstrap entrypoint" ub-default '- -bootstrap'
 for pair in RELEASE_NAME=helpdesk UPGRADER_RELEASE_NAME=helpdesk-upgrader "BOOTSTRAP_VERSION=$ub_ver" \
-  CHART_RELEASE_OCI_URL=oci://quay.io/duplocloud/helpdesk-upgrader BOOTSTRAP_VALUES_FILE=/etc/upgrader-bootstrap/values.yaml HOME=/tmp; do
+  CHART_RELEASE_OCI_URL=oci://quay.io/duplocloud/duplo-ai-upgrader-chart \
+  BOOTSTRAP_VALUES_FILE=/etc/upgrader-bootstrap/values.yaml HOME=/tmp; do
   ub_env_is "bootstrap: the Job sets $pair" ub-default "$pair"
 done
 for pair in NAMESPACE:metadata.namespace POD_NAME:metadata.name; do
@@ -3029,7 +3094,7 @@ ub_has "bootstrap: the image pullPolicy comes from values" ub-image 'imagePullPo
 ub_render ub-override --set upgrader.bootstrap.chartRef=oci://registry.example.test/upgrader \
   --set upgrader.bootstrap.bootstrapVersion=0.7.1 --set upgrader.bootstrap.releaseName=hd-upgrader
 ub_has "bootstrap: a bootstrapVersion override picks the image tag" ub-override \
-  'image: "quay.io/duplocloud/duplo-helpdesk-upgrader:0.7.1"'
+  'image: "quay.io/duplocloud/duplo-ai-upgrader:0.7.1"'
 for pair in UPGRADER_RELEASE_NAME=hd-upgrader BOOTSTRAP_VERSION=0.7.1 CHART_RELEASE_OCI_URL=oci://registry.example.test/upgrader; do
   ub_env_is "bootstrap: an override sets $pair" ub-override "$pair"
 done
@@ -3099,7 +3164,7 @@ done
 ub_render ub-null-image --set upgrader.bootstrap.image=null
 ub_has "bootstrap: a null image still renders the hook Job" ub-null-image 'kind: Job'
 ub_has "bootstrap: a null image falls back to the quay repository" ub-null-image \
-  "image: \"quay.io/duplocloud/duplo-helpdesk-upgrader:$ub_ver\""
+  "image: \"quay.io/duplocloud/duplo-ai-upgrader:$ub_ver\""
 ub_render extra-rules \
   --set-json 'upgrader.bootstrap.values.rbac.extraRules=[{"apiGroups":["example.test"],"resources":["widgets"],"verbs":["get"]}]' \
   --set upgrader.bootstrap.values.rbac.namespaceScopeExtensions.gkeHealthCheckPolicy=true
@@ -3401,7 +3466,7 @@ fi
 render qdrant-on templates/qdrant/statefulset.yaml --set qdrant.enabled=true
 assert_has "qdrant.enabled: Qdrant runs" qdrant-on 'name: test-helpdesk-qdrant'
 assert_has "Qdrant pulls the pinned Quay digest" qdrant-on \
-  'image: "quay.io/duplocloud/dhi-qdrant@sha256:6bc2ad33d34ffb4f726ced46b4646333ca4974e7901b2fa634705e2f951c155c"'
+  'image: "quay.io/duplocloud/dhi-qdrant@sha256:ce7cfd8626bf60e7bab7469ef538b109d8cb2c6c267ff6d30fb2e0b4958785cd"'
 # The hardened image runs as 65532 and a new volume is root-owned, so the pod's fsGroup must let it write storage/.
 assert_has "Qdrant can write its volume (fsGroup 65532)" qdrant-on 'fsGroup: 65532'
 assert_has "Qdrant runs as the image's non-root user" qdrant-on 'runAsUser: 65532'
@@ -3440,7 +3505,6 @@ render frs-embed-noqdrant "$FRS_JOB" "${FRS_ARGS[@]}" --set qdrant.enabled=false
 assert_lacks "qdrant.enabled=false: no embedding model" frs-embed-noqdrant 'EMBEDDING_MODEL_JSON'
 render frs-embed-nollm "$FRS_JOB" --set secrets.authProvisioningToken=dahp_x
 assert_lacks "no Bedrock: no embedding model" frs-embed-nollm 'EMBEDDING_MODEL_JSON'
-
 
 echo "first-run setup: providers (DUPLOAI-5822 Azure/GCP)"
 
@@ -3501,6 +3565,78 @@ render_fails "two providers fail the render" "set only one of bedrock, azureFoun
 render backend-podlabels templates/backend/deployment.yaml --set 'backend.podLabels.azure\.workload\.identity/use=true'
 assert_has "backend.podLabels reach the backend pod" backend-podlabels 'azure.workload.identity/use: "true"'
 
+# ── Backend active/standby (backend.activeStandby.enabled) ───────────────────────────────────
+# Uses grep-based checks under its own names: assert_has/assert_lacks are redefined more than once above.
+ha_has() { if grep -Fq -- "$3" "$RENDER_DIR/$2.yaml"; then pass "$1"; else fail "$1" "missing: $3"; fi; }
+ha_lacks() { if grep -Fq -- "$3" "$RENDER_DIR/$2.yaml"; then fail "$1" "unexpected: $3"; else pass "$1"; fi; }
+ha_render_fails() {
+  local label="$1" fragment="$2" output
+  shift 2
+  if output="$(helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "$@" 2>&1)"; then
+    fail "$label" "render succeeded, expected a failure"
+  elif printf '%s' "$output" | grep -Fq -- "$fragment"; then
+    pass "$label"
+  else
+    fail "$label" "expected: $fragment" "actual:   $output"
+  fi
+}
+HA=(
+  --set backend.activeStandby.enabled=true
+  --set mongodb.selfHosted.enabled=false
+)
+HA_GATEWAY=(
+  --set gateway.enabled=true
+  --set gateway.tls.secretName=hd-tls
+  --set config.authFrontendBaseUrl=https://hd.example.test
+)
+
+echo
+echo "backend active/standby"
+helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "${HA_GATEWAY[@]}" > "$RENDER_DIR/ha-off.yaml"
+ha_lacks "off by default: backend is not told to run active/standby" ha-off 'HighAvailability__Enabled'
+ha_has "off by default: ALB checks /healthz" ha-off 'alb.ingress.kubernetes.io/healthcheck-path: /healthz'
+ha_lacks "off by default: no load balancer check on /readyz" ha-off '/readyz'
+
+helm template test "$CHART_DIR" "${BASE_ARGS[@]}" "${HA_GATEWAY[@]}" "${HA[@]}" > "$RENDER_DIR/ha-on.yaml"
+ha_has "on: backend is told to run active/standby" ha-on '- name: HighAvailability__Enabled'
+ha_has "on: ALB sends users only to the active backend" ha-on 'alb.ingress.kubernetes.io/healthcheck-path: /readyz'
+ha_has "on: GKE health check follows the active backend" ha-on 'requestPath: /readyz'
+
+# The pod's own probes stay on /healthz: a standby must be Ready, or rollouts and `helm --wait` never finish.
+render ha-backend "$BACKEND_DEPLOYMENT" "${HA[@]}"
+ha_lacks "on: no pod probe moves to /readyz" ha-backend 'path: /readyz'
+ha_has "on: rollout still surges one pod, which stands by until the old one stops" ha-backend 'maxSurge: 1'
+
+ha_render_fails "on: an in-cluster MongoDB is refused" "needs a MongoDB that every install of the pair can reach" \
+  --set backend.activeStandby.enabled=true
+ha_render_fails "on: the Bitnami MongoDB is refused" "needs a MongoDB that every install of the pair can reach" \
+  "${HA[@]}" --set mongodb.enabled=true --set mongodb.auth.rootPassword=x
+# More than one backend pod in one install: the chart turns the lease gate on by itself, and the Service and the
+# rollout have to follow the one active pod.
+render ha-multi "$BACKEND_DEPLOYMENT" --set backend.replicaCount=2
+ha_has "two replicas: backend is told to run lease-gated without the flag" ha-multi '- name: HighAvailability__Enabled'
+ha_has "two replicas: readiness follows the active pod" ha-multi 'path: /readyz'
+ha_has "two replicas: readiness outlasts the backend's own database check" ha-multi 'timeoutSeconds: 4'
+ha_has "two replicas: liveness and startup stay on /healthz" ha-multi 'path: /healthz'
+ha_has "two replicas: the rollout may take every pod down, or it would stall on unready standbys" ha-multi 'maxUnavailable: 100%'
+render ha-multi-svc templates/backend/service.yaml --set backend.replicaCount=2
+ha_has "two replicas: ALB sends users only to the active pod" ha-multi-svc 'healthcheck-path: /readyz'
+
+ha_render_fails "two replicas: a backend PodDisruptionBudget is refused" "would block every eviction" \
+  --set backend.replicaCount=2 --set backend.podDisruptionBudget.enabled=true
+
+render ha-hpa "$BACKEND_DEPLOYMENT" --set backend.hpa.enabled=true
+ha_has "HPA: backend is told to run lease-gated" ha-hpa '- name: HighAvailability__Enabled'
+ha_has "HPA: readiness follows the active pod" ha-hpa 'path: /readyz'
+
+render ha-single "$BACKEND_DEPLOYMENT"
+ha_lacks "one replica, flag off: backend is not lease-gated" ha-single 'HighAvailability__Enabled'
+ha_lacks "one replica, flag off: readiness stays on /healthz" ha-single 'path: /readyz'
+ha_has "one replica, flag off: rollout never drops the running pod" ha-single 'maxUnavailable: 0'
+
+render ha-pair-multi "$BACKEND_DEPLOYMENT" "${HA[@]}" --set backend.replicaCount=2
+ha_has "pair with two replicas each: allowed, readiness follows the active pod" ha-pair-multi 'path: /readyz'
+
 echo
 echo "helpdesk-mcp spec source (DUPLOAI-5969)"
 # The Helpdesk MCP server stays not-ready until it has fetched the backend's OpenAPI spec. Through the public URL that
@@ -3516,6 +3652,165 @@ assert_lacks "helpdesk-mcp does not fetch its spec through the public URL" mcp '
 render mcp-port templates/helpdesk-mcp/deployment.yaml --set backend.service.port=8080 --set fullnameOverride=hd
 assert_has "the spec URL follows the backend Service's name and port" mcp-port \
   'value: "http://hd-backend:8080/swagger/v1/swagger.json"'
+
+echo
+echo "customer pod hooks: priorityClassName and extraVolumes / extraVolumeMounts / extraInitContainers (DUPLOAI-6282)"
+# Every workload takes the same four customer-owned values, so a customer can mount a CA, add an init container or set a
+# priority class without a patch. They are purely additive: the chart's own entries render first and are untouched, and
+# with none of them set the pod spec carries no trace of them.
+HOOK_ENABLE=(
+  --set coreMcp.enabled=true
+  --set config.duploMasterUrl=https://example.test
+  --set duploAgent.enabled=true
+  --set helpdeskMcp.enabled=true
+  --set installer.enabled=true
+  --set slackBackend.enabled=true
+  --set teamsBackend.enabled=true
+  --set xterm.enabled=true
+  --set qdrant.enabled=true
+  --set collector.enabled=true
+  --set bedrockSubscription.enabled=true
+  --set mongodbBackup.enabled=true
+  --set secrets.authProvisioningToken=dahp_x
+  --set firstRunSetup.llm.bedrock.iamRoleArn=arn:aws:iam::1:role/r
+  --set config.infraRegion=eu-west-1
+  "${CH_IMPORT_CLAIM[@]}"
+)
+# <values path>|<template>. Pods that run as more than one workload share a template, never a values path.
+HOOK_PODS=(
+  "backend|templates/backend/deployment.yaml"
+  "duploAgent|templates/duplo-agent/deployment.yaml"
+  "helpdeskMcp|templates/helpdesk-mcp/deployment.yaml"
+  "coreMcp|templates/core-mcp/deployment.yaml"
+  "collector|templates/collector/deployment.yaml"
+  "frontend|templates/frontend/deployment.yaml"
+  "xterm|templates/xterm/deployment.yaml"
+  "slackBackend|templates/slack-backend/deployment.yaml"
+  "teamsBackend|templates/teams-backend/deployment.yaml"
+  "qdrant|templates/qdrant/statefulset.yaml"
+  "installer|templates/installer/statefulset.yaml"
+  "clickhouse|templates/clickhouse/statefulset.yaml"
+  "mongodb.selfHosted|templates/mongodb/statefulset.yaml"
+)
+HOOK_JOBS=(
+  "firstRunSetup|templates/first-run-setup/job.yaml"
+  "bedrockSubscription|templates/bedrock-subscription/job.yaml"
+  "mongodbBackup|templates/mongodb-backup/cronjob.yaml"
+  "clickhouse|templates/clickhouse/import-bitnami-job.yaml"
+)
+
+for entry in "${HOOK_PODS[@]}" "${HOOK_JOBS[@]}"; do
+  path="${entry%%|*}"
+  template="${entry#*|}"
+  name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
+  render "$name-off" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}"
+  assert_lacks "$path ($name): no priorityClassName unless set" "$name-off" 'priorityClassName'
+  # assert_lacks here is the fixed-string version, so a regex alternation would be searched for literally.
+  assert_lacks "$path ($name): no extraInitContainers unless set" "$name-off" 'extra-init'
+  assert_lacks "$path ($name): no extraVolumes unless set" "$name-off" 'extra-vol'
+done
+for entry in "${HOOK_PODS[@]}"; do
+  path="${entry%%|*}"
+  template="${entry#*|}"
+  name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
+  render "$name-on" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" \
+    --set "$path.priorityClassName=hook-pc" \
+    --set "$path.extraInitContainers[0].name=extra-init" \
+    --set "$path.extraInitContainers[0].image=busybox" \
+    --set "$path.extraVolumes[0].name=extra-vol" \
+    --set "$path.extraVolumes[0].emptyDir.sizeLimit=1Mi" \
+    --set "$path.extraVolumeMounts[0].name=extra-vol" \
+    --set "$path.extraVolumeMounts[0].mountPath=/extra"
+  assert_has "$path ($name): priorityClassName renders" "$name-on" 'priorityClassName: "hook-pc"'
+  assert_has "$path ($name): extraInitContainers render" "$name-on" 'name: extra-init'
+  assert_has "$path ($name): extraVolumes render" "$name-on" 'name: extra-vol'
+  assert_has "$path ($name): extraVolumeMounts render" "$name-on" 'mountPath: /extra'
+done
+for entry in "${HOOK_JOBS[@]}"; do
+  path="${entry%%|*}"
+  template="${entry#*|}"
+  name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
+  render "$name-on" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" --set "$path.priorityClassName=hook-pc"
+  assert_has "$path ($name): Job priorityClassName renders" "$name-on" 'priorityClassName: "hook-pc"'
+done
+
+# langfuse-stack pins its sub-chart fullnameOverrides to release "helpdesk", so this one can't go through render().
+helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" \
+  --show-only templates/langfuse-proxy/deployment.yaml \
+  --set langfuse-stack.enabled=true \
+  --set langfuse-stack.langfuse.nextauth.url=https://langfuse.example.test \
+  --set langfuseProxy.hostname=langfuse.example.test \
+  --set langfuseProxy.portalHost=https://example.test \
+  --set clickhouse.enabled=true --set clickhouse.auth.password=ci-placeholder \
+  --set langfuseProxy.priorityClassName=hook-pc \
+  --set 'langfuseProxy.extraInitContainers[0].name=extra-init' --set 'langfuseProxy.extraInitContainers[0].image=busybox' \
+  --set 'langfuseProxy.extraVolumes[0].name=extra-vol' --set 'langfuseProxy.extraVolumes[0].emptyDir.sizeLimit=1Mi' \
+  --set 'langfuseProxy.extraVolumeMounts[0].name=extra-vol' --set 'langfuseProxy.extraVolumeMounts[0].mountPath=/extra' \
+  > "$RENDER_DIR/hook-langfuse-proxy.yaml"
+assert_has "langfuseProxy: priorityClassName renders" hook-langfuse-proxy 'priorityClassName: "hook-pc"'
+assert_has "langfuseProxy: extraInitContainers render" hook-langfuse-proxy 'name: extra-init'
+assert_has "langfuseProxy: extraVolumes render" hook-langfuse-proxy 'name: extra-vol'
+assert_has "langfuseProxy: extraVolumeMounts render" hook-langfuse-proxy 'mountPath: /extra'
+
+# global.priorityClassName is the default for every pod and Job; a component's own value wins.
+for entry in "${HOOK_PODS[@]}" "${HOOK_JOBS[@]}"; do
+  path="${entry%%|*}"
+  template="${entry#*|}"
+  name="hook-$(basename "$(dirname "$template")")-$(basename "$template" .yaml)"
+  render "$name-global" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" --set global.priorityClassName=global-pc
+  assert_has "$path ($name): global.priorityClassName is the default" "$name-global" 'priorityClassName: "global-pc"'
+  render "$name-own" "$template" "${HOOK_ENABLE[@]}" "${SELF_HOSTED[@]}" --set global.priorityClassName=global-pc \
+    --set "$path.priorityClassName=own-pc"
+  assert_has "$path ($name): its own priorityClassName wins over the global one" "$name-own" 'priorityClassName: "own-pc"'
+  assert_lacks "$path ($name): the global value is not rendered as well" "$name-own" 'global-pc'
+done
+
+echo "customer pod hooks: upgrader bootstrap Job and langfuse-proxy allowedRoles"
+ub_render ub-pc-off
+ub_lacks "upgrader bootstrap: no priorityClassName unless set" ub-pc-off 'priorityClassName'
+ub_render ub-pc --set upgrader.bootstrap.priorityClassName=ub-pc
+ub_has "upgrader bootstrap: its own priorityClassName renders" ub-pc 'priorityClassName: "ub-pc"'
+ub_render ub-pc-global --set global.priorityClassName=global-pc
+ub_has "upgrader bootstrap: global.priorityClassName is the default" ub-pc-global 'priorityClassName: "global-pc"'
+ub_render ub-pc-own --set global.priorityClassName=global-pc --set upgrader.bootstrap.priorityClassName=ub-pc
+ub_has "upgrader bootstrap: its own priorityClassName wins over the global one" ub-pc-own 'priorityClassName: "ub-pc"'
+ub_lacks "upgrader bootstrap: the global value is not rendered as well" ub-pc-own 'global-pc'
+
+# ALLOWED_ROLES is a chart value that renders ahead of extraEnv, so extraEnv stays empty and the customer's.
+LF_ARGS=(
+  --show-only templates/langfuse-proxy/deployment.yaml
+  --set langfuse-stack.enabled=true
+  --set langfuse-stack.langfuse.nextauth.url=https://langfuse.example.test
+  --set langfuseProxy.hostname=langfuse.example.test
+  --set langfuseProxy.portalHost=https://example.test
+  --set clickhouse.enabled=true --set clickhouse.auth.password=ci-placeholder
+)
+helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LF_ARGS[@]}" > "$RENDER_DIR/lf-roles-default.yaml"
+assert_has "langfuseProxy: ALLOWED_ROLES defaults to Administrator" lf-roles-default 'name: ALLOWED_ROLES'
+helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LF_ARGS[@]}" --set langfuseProxy.allowedRoles=Operator \
+  --set 'langfuseProxy.extraEnv[0].name=CUSTOM_VAR' --set 'langfuseProxy.extraEnv[0].value=1' > "$RENDER_DIR/lf-roles-extra.yaml"
+assert_has "langfuseProxy: allowedRoles sets the roles" lf-roles-extra 'value: "Operator"'
+assert_has "langfuseProxy: a customer extraEnv keeps ALLOWED_ROLES" lf-roles-extra 'name: ALLOWED_ROLES'
+assert_has "langfuseProxy: extraEnv renders" lf-roles-extra 'name: CUSTOM_VAR'
+helm template helpdesk "$CHART_DIR" "${BASE_ARGS[@]}" "${LF_ARGS[@]}" --set langfuseProxy.allowedRoles= > "$RENDER_DIR/lf-roles-none.yaml"
+assert_lacks "langfuseProxy: an empty allowedRoles renders no ALLOWED_ROLES" lf-roles-none 'ALLOWED_ROLES'
+
+# The extras come after the chart's own entries and never displace them, with the custom CA wired in as well.
+render hook-order templates/helpdesk-mcp/deployment.yaml "${CA_INLINE[@]}" \
+  --set 'helpdeskMcp.extraInitContainers[0].name=extra-init' --set 'helpdeskMcp.extraInitContainers[0].image=busybox' \
+  --set 'helpdeskMcp.extraVolumes[0].name=extra-vol' --set 'helpdeskMcp.extraVolumes[0].emptyDir.sizeLimit=1Mi' \
+  --set 'helpdeskMcp.extraVolumeMounts[0].name=extra-vol' --set 'helpdeskMcp.extraVolumeMounts[0].mountPath=/extra'
+hook_order() { # <label> <first> <second>: <first> appears before <second> in the render
+  local first second
+  first="$(grep -n -m1 -- "$2" "$RENDER_DIR/hook-order.yaml" | cut -d: -f1)"
+  second="$(grep -n -m1 -- "$3" "$RENDER_DIR/hook-order.yaml" | cut -d: -f1)"
+  if [ -n "$first" ] && [ -n "$second" ] && [ "$first" -lt "$second" ]; then pass "$1"; else fail "$1" "$2 line ${first:-none}, $3 line ${second:-none}"; fi
+}
+hook_order "the chart's CA init container renders before extraInitContainers" 'name: custom-ca-bundle' 'name: extra-init'
+# Anchored on the volume bodies: the first `name: custom-ca-source` is the init container's mount, which precedes the
+# volumes whichever way they are ordered.
+hook_order "the chart's CA volume renders before extraVolumes" 'sizeLimit: 5Mi' 'sizeLimit: 1Mi'
+hook_order "the chart's CA mount renders before extraVolumeMounts" 'mountPath: /etc/ssl/custom-ca' 'mountPath: /extra'
 
 # ── Backend active/standby (backend.activeStandby.enabled) ───────────────────────────────────
 # Uses grep-based checks under its own names: assert_has/assert_lacks are redefined more than once above.

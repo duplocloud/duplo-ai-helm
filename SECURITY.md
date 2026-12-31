@@ -27,4 +27,4 @@ upstream, unless they come from DuploCloud's changes to those charts.
 ## Supported versions
 
 Security fixes go into the latest release. Install it with
-`helm upgrade --install <RELEASE_NAME> oci://quay.io/duplocloud/helpdesk --version <VERSION>`.
+`helm upgrade --install <RELEASE_NAME> oci://quay.io/duplocloud/duplo-ai --version <VERSION>`.

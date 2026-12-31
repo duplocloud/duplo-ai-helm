@@ -38,10 +38,17 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ .Values.clickhouse.priorityClassName) }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       securityContext:
         fsGroup: 1001
         seccompProfile:
           type: RuntimeDefault
+      {{- with .Values.clickhouse.extraInitContainers }}
+      initContainers:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: clickhouse
           securityContext:
@@ -109,6 +116,9 @@ spec:
               subPath: create-databases.sql
             - name: data
               mountPath: /var/lib/clickhouse
+            {{- with .Values.clickhouse.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: clickhouse-config
           configMap:
@@ -121,6 +131,9 @@ spec:
         {{- /* No claim. An emptyDir keeps the data directory off the container writable layer. */}}
         - name: data
           emptyDir: {}
+        {{- end }}
+        {{- with .Values.clickhouse.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       {{- $chSelector := dict "value" .Values.clickhouse.nodeSelector "scope" .Values.clickhouse }}
       {{- $nodeSelector := include "duplo-ai-helpdesk.subchartNodeSelector" (list . $chSelector) | fromYaml }}

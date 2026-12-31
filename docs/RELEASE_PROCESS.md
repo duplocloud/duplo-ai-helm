@@ -33,14 +33,14 @@ chart always tracks the branch tip.
 Install a specific dev version:
 
 ```bash
-helm install my-dev-release oci://quay.io/duplocloud/helpdesk \
+helm install my-dev-release oci://quay.io/duplocloud/duplo-ai \
   --version 0.2.18-feature-auth
 ```
 
 List all available dev versions:
 
 ```bash
-helm search repo oci://quay.io/duplocloud/helpdesk --versions
+helm search repo oci://quay.io/duplocloud/duplo-ai --versions
 ```
 
 ### Finding Your Dev Chart Version
@@ -82,7 +82,7 @@ helm search repo oci://quay.io/duplocloud/helpdesk --versions
    - Check GitHub Releases page for new release
    - Verify chart in registry:
      ```bash
-     helm pull oci://quay.io/duplocloud/helpdesk --version 1.2.3
+     helm pull oci://quay.io/duplocloud/duplo-ai --version 1.2.3
      ```
 
 ### Version Numbering Guidelines
@@ -111,7 +111,7 @@ Before triggering a release:
 Install the latest release version (highest SemVer):
 
 ```bash
-helm install my-release oci://quay.io/duplocloud/helpdesk
+helm install my-release oci://quay.io/duplocloud/duplo-ai
 ```
 
 ### Specific Release
@@ -119,7 +119,7 @@ helm install my-release oci://quay.io/duplocloud/helpdesk
 Install a specific release version:
 
 ```bash
-helm install my-release oci://quay.io/duplocloud/helpdesk --version 1.2.3
+helm install my-release oci://quay.io/duplocloud/duplo-ai --version 1.2.3
 ```
 
 ### Dev Version
@@ -127,8 +127,28 @@ helm install my-release oci://quay.io/duplocloud/helpdesk --version 1.2.3
 Install a specific dev version:
 
 ```bash
-helm install my-dev oci://quay.io/duplocloud/helpdesk --version 0.2.18-feature-auth
+helm install my-dev oci://quay.io/duplocloud/duplo-ai --version 0.2.18-feature-auth
 ```
+
+## Registry paths and the helpdesk-named repos
+
+Images and charts moved to Quay names without "helpdesk".
+
+| Old | New |
+| --- | --- |
+| `quay.io/duplocloud/duplo-ai-helpdesk-ui` | `quay.io/duplocloud/duplo-ai-ui` |
+| `quay.io/duplocloud/duplo-ai-helpdesk-mcp` | `quay.io/duplocloud/duplo-ai-mcp` |
+| `quay.io/duplocloud/helpdesk-installer` | `quay.io/duplocloud/duplo-ai-installer` |
+| `quay.io/duplocloud/ai-helpdesk-slack-backend` | `quay.io/duplocloud/duplo-ai-slack-backend` |
+| `quay.io/duplocloud/ai-helpdesk-ms-teams-backend` | `quay.io/duplocloud/duplo-ai-teams-backend` |
+| `quay.io/duplocloud/duplo-helpdesk-upgrader` | `quay.io/duplocloud/duplo-ai-upgrader` |
+| `oci://quay.io/duplocloud/helpdesk` | `oci://quay.io/duplocloud/duplo-ai` |
+| `oci://quay.io/duplocloud/helpdesk-upgrader` | `oci://quay.io/duplocloud/duplo-ai-upgrader-chart` |
+
+- Images: tags stop at the old names on 2027-06-30. The repos stay readable.
+- Charts: the old paths stay published. The new paths are the documented ones.
+- 1.1.0 is the first release whose defaults use the new names. Earlier versions are also readable from the new path.
+- The chart name in `Chart.yaml` stays `helpdesk` because resource names derive from it.
 
 ## Troubleshooting
 
@@ -153,7 +173,7 @@ helm install my-dev oci://quay.io/duplocloud/helpdesk --version 0.2.18-feature-a
 Wait 1-2 minutes after workflow completes for registry indexing. Then try:
 
 ```bash
-helm search repo oci://quay.io/duplocloud/helpdesk --versions | head -20
+helm search repo oci://quay.io/duplocloud/duplo-ai --versions | head -20
 ```
 
 ## FAQ

@@ -1,11 +1,12 @@
 # DuploCloud AI Helm Chart
 
 The Helm chart for **DuploCloud AI** by [DuploCloud](https://duplocloud.com). The chart is still named `helpdesk`
-and is published to `oci://quay.io/duplocloud/helpdesk`.
+and is published to `oci://quay.io/duplocloud/duplo-ai`.
 
 - [Overview](#overview)
 - [Install](#deploy)
 - [First-run setup](#first-run-setup)
+- [User provisioning from Okta or Microsoft Entra ID](#user-provisioning-from-okta-or-microsoft-entra-id)
 - [Argo CD and other GitOps tools](#argo-cd-and-other-gitops-tools)
 - [Versioning and Releases](#versioning-and-releases)
 - [Cloud-Specific Configuration](#cloud-specific-configuration)
@@ -22,7 +23,7 @@ This chart deploys the DuploCloud AI application stack:
 - **Agent** (`duploAgent`) — the AI agent runtime that works tickets, with an optional Docker-in-Docker sidecar. Its
   environment variables use the `CCA_` prefix
 - **MCP servers** — `helpdeskMcp` and `coreMcp`, Model Context Protocol servers for DuploCloud AI and the DuploCloud platform
-- **MongoDB** - Bitnami subchart on MongoDB 8.0.34 (amd64 only) by default. A self-hosted StatefulSet on the hardened MongoDB 8.0 image is opt-in (see [Self-hosted MongoDB](#self-hosted-mongodb))
+- **MongoDB** - Bitnami subchart on MongoDB 8.0.40 (amd64 only) by default. A self-hosted StatefulSet on the hardened MongoDB 8.0 image is opt-in (see [Self-hosted MongoDB](#self-hosted-mongodb))
 - **ClickHouse** - chart-owned single node on the hardened ClickHouse 25.8 image. Indexed store shared by Audit Logs and, when enabled, Langfuse. One instance, not one per feature
 - **Langfuse** — optional LLM observability platform, fronted by an SSO auth proxy; uses the shared ClickHouse above rather than bundling its own
 - **xterm terminal** — optional web-based terminal integration
@@ -48,7 +49,7 @@ The chart is **cloud-agnostic**. Cloud-specific configuration (ingress controlle
 Install the published chart from the OCI registry:
 
 ```bash
-helm upgrade --install <RELEASE_NAME> oci://quay.io/duplocloud/helpdesk \
+helm upgrade --install <RELEASE_NAME> oci://quay.io/duplocloud/duplo-ai \
   --version <VERSION> \
   --namespace <NAMESPACE> --create-namespace \
   --values ./values-myenv.yaml \
@@ -118,17 +119,17 @@ This chart uses two versioning schemes:
 ### Installing Latest Release
 
 ```bash
-helm install my-release oci://quay.io/duplocloud/helpdesk
+helm install my-release oci://quay.io/duplocloud/duplo-ai
 ```
 
 ### Installing Specific Version
 
 ```bash
 # Release version
-helm install my-release oci://quay.io/duplocloud/helpdesk --version 1.2.3
+helm install my-release oci://quay.io/duplocloud/duplo-ai --version 1.2.3
 
 # Dev version
-helm install my-dev oci://quay.io/duplocloud/helpdesk --version 0.2.25-main
+helm install my-dev oci://quay.io/duplocloud/duplo-ai --version 0.2.25-main
 ```
 
 For detailed release process documentation, see [RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md).
@@ -288,12 +289,12 @@ upgrading (no redeploy needed). `duploAgent.networkEgress.enabled` is gone: set 
 
 **MongoDB's default provider is the self-hosted StatefulSet.** A release still on the Bitnami sub-chart moves on the next upgrade, with no value change. The move is a dump and restore onto a new volume, described in [Self-hosted MongoDB](#self-hosted-mongodb). To stay on Bitnami, set `mongodb.enabled=true` and `mongodb.selfHosted.enabled=false` before upgrading.
 
-A release that stays on Bitnami moves its server image from `7.0.14-debian-12-r3-p1` to `8.0.34-debian-12-p1` on the same volume. The new server opens the existing data directory. Nothing is dumped or restored.
+A release that stays on Bitnami moves its server image from `7.0.14-debian-12-r3-p1` to `8.0.40-debian-12-p1` on the same volume. The new server opens the existing data directory. Nothing is dumped or restored.
 
 - **Rollout.** `mongodb.updateStrategy` is `RollingUpdate` with `maxUnavailable: 1` and no `maxSurge`. The data volume is ReadWriteOnce, so the old pod stops before the new one starts, and the backend loses MongoDB for that restart.
-- **Feature compatibility version.** 8.0.34 opens data at feature compatibility version 7.0 and leaves it there. Data still at 6.0 makes it exit with code 62, so check first with `db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })` and raise a 6.0 release to 7.0 on its current chart before upgrading. A fresh Bitnami install runs `mongodb.initdbScripts.pin-fcv-7.0.js`, which sets 7.0 on the new volume.
+- **Feature compatibility version.** 8.0.40 opens data at feature compatibility version 7.0 and leaves it there. Data still at 6.0 makes it exit with code 62, so check first with `db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })` and raise a 6.0 release to 7.0 on its current chart before upgrading. A fresh Bitnami install runs `mongodb.initdbScripts.pin-fcv-7.0.js`, which sets 7.0 on the new volume.
 - **Rollback.** Data at 7.0 opens on 7.0.14 again, so going back to 0.2.24.3 is the same image swap in reverse. Raising the feature compatibility version to 8.0 removes that path, so leave it at 7.0 until 8.0 is settled.
-- **Architecture.** The Bitnami server image is linux/amd64 only, as the 7.0.14 image was. With `mongodbBackup.image` left empty, a Bitnami release's backup job uses the multi-arch `quay.io/duplocloud/mongodb:7.0.14-p1`.
+- **Architecture.** The Bitnami server image is linux/amd64 only, as the 7.0.14 image was. With `mongodbBackup.image` left empty, a Bitnami release's backup job uses the multi-arch `quay.io/duplocloud/mongodb:8.0.40-p1`.
 
 **Langfuse Sessions search follows `langfuse-stack.enabled`.** Earlier charts also
 switched it on when `clickhouse.enabled`, `secrets.existingSecret` or
@@ -412,6 +413,64 @@ When it runs:
   the Job's log for what it created or skipped: `kubectl logs -n <namespace> job/<release>-first-run-setup`. A pod
   that never starts within `activeDeadlineSeconds` (an image pull or scheduling stall) still fails the Job, and with it
   the post-install hook and the release.
+
+## User provisioning from Okta or Microsoft Entra ID
+
+The backend can create and update users from groups in Okta or Microsoft Entra ID (user provisioning, also called IdP
+sync). Every few minutes it reads:
+
+- the admin group, whose members become Administrators;
+- every group whose name starts with the user group prefix. A group named `<prefix>DevOps` gives its members the
+  permission set `DevOps`.
+
+At each sync, users synced earlier who are no longer in any of these groups lose access, and admins who are no longer
+in the admin group become regular users.
+
+On a standalone install (`config.aiStudioIsMasterDisabled=true`), set it up in the portal: on the **Access Control**
+page open the **Identity Providers** tab, choose **Set up** or **Edit** on Okta or Microsoft, turn on **User
+provisioning**, enter the group names and choose **Save credentials**. No Helm change or restart is needed, and a change
+applies from the next sync. Other installs have no such screen and use the values below.
+
+- A permission set must already exist with the name a group maps to. Members of a group that maps to none are still
+  created as users, but get no permission set from it.
+- Check the group names before saving. A wrong value in either box removes access, at the next sync, from the users it
+  no longer matches. If neither the admin group nor any group with the prefix is found, that is every user synced from
+  that provider.
+- Okta sync needs an API token and the Okta org's address, and works without Okta sign-in.
+- Microsoft sync uses the sign-in app (client ID and secret) and reads the directory of the tenant set for sign-in, so
+  enter the organization's tenant ID there. That also limits Microsoft sign-in to that organization.
+
+### Helm values and the portal
+
+| Value | Default | Meaning |
+|---|---|---|
+| `config.authIdpSyncOktaEnabled` / `config.authIdpSyncAzureAdEnabled` | `'false'` | Turns sync on. |
+| `config.authIdpSyncOktaAdminGroupName` / `config.authIdpSyncAzureAdAdminGroupName` | `HelpDesk-Admin` | Admin group name. |
+| `config.authIdpSyncOktaUserGroupPrefix` / `config.authIdpSyncAzureAdUserGroupPrefix` | `HelpDesk-UG-` | User group prefix. |
+| `config.authIdpSyncOktaDomain` | `''` | The Okta org that groups are read from, for example `https://<org>.okta.com`. While Okta has not been saved in the portal, a blank value here means Okta sync does nothing; blank in the portal means "same as the sign-in domain". |
+| `secrets.idpSyncOktaApiToken` | `''` | Okta API token for sync. With `secrets.existingSecret`, put it in that Secret as `Authentication__IdpSync__Okta__ApiToken`. |
+
+Microsoft sync also uses the sign-in values `secrets.microsoftClientId`, `secrets.microsoftClientSecret` and
+`secrets.microsoftTenantId`.
+
+`config.authIdpSyncIntervalMinutes` (default `'5'`) is the time between syncs for both providers. It is set only in
+Helm; the portal does not change it.
+
+The backend reads the values in the table, and a provider's sign-in values, from Helm for as long as that provider has
+not been saved in the portal. So an install that syncs through them keeps syncing after an upgrade, and the portal shows
+them. Once a provider is saved in the portal, the backend uses what was saved there for sign-in and for sync, and later
+Helm changes to that provider are ignored, a rotated `secrets.microsoftClientSecret` or a changed `secrets.oktaDomain`
+included.
+
+One exception: a provider that was saved in the portal **before** upgrading to a version with these settings has no
+group names saved. It keeps following the two Helm group values until it is next saved in the portal, and the editor
+shows those values. Until then, removing them from Helm applies the chart defaults and changing them applies the new
+names, with the effect on access described above. To end the exception, open the provider after the upgrade and choose
+**Save credentials** once.
+
+**Use deployment settings** in the provider's editor forgets the credentials and the user provisioning settings saved
+in the portal for that provider and returns them to the Helm values. The provider's sign-in on/off switch stays as it
+is.
 
 ## Argo CD and other GitOps tools
 
@@ -630,6 +689,11 @@ The PVC's storage class and size must match what's already bound, since both are
 - Azure Files CSI Driver enabled (built-in on AKS >= 1.21)
 - Azure Blob Storage container for object storage
 - Azure Workload Identity or Pod Identity configured
+- Linux nodes on Azure Linux 3 (`az aks nodepool add --os-sku AzureLinux`; `AzureLinux3` in ARM and Terraform),
+  not Ubuntu. Ubuntu 24.04 nodes set
+  `kernel.apparmor_restrict_unprivileged_userns=1`, which denies the agent's bwrap sandbox its user namespace,
+  and every shell command a ticket runs fails with `bwrap: setting up uid map: Permission denied`. No pod
+  setting lifts it, `privileged: true` included.
 
 ```yaml
 config:
@@ -1030,13 +1094,14 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `secrets.duploCloudPairingAudience` | `""` | Pairing audience shared by the backend (`DuploCloud__PairingAudience`) and the collector. Auto-generated once as `duplo-helpdesk-pairing:<namespace>:<32 random chars>` and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. An existing value is reused from `<fullname>-secrets` or from a `DuploCloud__PairingAudience` key already in `secrets.existingSecret` (checked first). Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new random value on every render, which restarts the backend and collector each time: set this value to pin it |
 | `secrets.hashingSalt` | `""` | General-purpose, deployment-scoped salt (HMAC key) the backend uses to hash data so it can be correlated without being readable (`Hashing__Salt`). Its first use is pseudonymizing user emails in the audit analytics stream. Auto-generated once as 48 random alphanumeric characters and reused on upgrade. Stored in the chart-managed `<fullname>-chart-managed-shared-secrets` Secret (kept on uninstall), so it works the same with `secrets.existingSecret`: nothing to add to your own Secret. Only the backend reads it. Losing or changing it changes every hash derived from it, so identities hashed before and after no longer match. Releases deployed by rendering and applying (no `lookup`, e.g. `helm template \| kubectl apply`) get a new salt on every render and restart the backend each time: set this value to pin it |
 | `secrets.authProvisioningToken` | `""` | Deploy-time Administrator API token (`dahp_…`, valid 24 h) used only by [first-run setup](#first-run-setup). Generated on a fresh install when `firstRunSetup.enabled`, and dropped on the first upgrade. Set it only to run setup under `helm template` / Argo CD, and unset it after the first sync |
+| `config.authIdpSync*`, `secrets.idpSyncOktaApiToken` | see [User provisioning](#user-provisioning-from-okta-or-microsoft-entra-id) | User sync from Okta or Microsoft Entra ID groups. On a standalone install these are normally set in the portal instead, except `config.authIdpSyncIntervalMinutes`. |
 | `firstRunSetup.*` | see [First-run setup](#first-run-setup) | Seeds the agent, Bedrock LLM provider, models, persona, a starter `devops` workspace and (with `qdrant.enabled`) the Qdrant Knowledge Base provider and, on Bedrock, a default embedding model on a fresh install |
 | `qdrant.enabled` | `false` | Bundled Qdrant vector database for the Knowledge Base. When on, first-run setup registers it with its API key |
 | `qdrant.auth.existingSecret` / `.existingSecretKey` | `""` / `api-key` | Your own Secret holding the Qdrant API key. Required under Argo CD, where the chart-generated key changes on every render |
 | `qdrant.persistence.size` / `.storageClass` | `25Gi` / `""` | Qdrant's volume; empty storage class uses the cluster default |
 | `qdrant.podSecurityContext` | uid/gid/fsGroup `65532`, `runAsNonRoot` | Fits the bundled hardened image, which runs as 65532; `fsGroup` lets it write a new (root-owned) volume. With your own `qdrant.image`, set the uid/gid it runs as |
 | `mongodb.enabled` | `false` | Bitnami sub-chart, opt-in. Mutually exclusive with `mongodb.selfHosted.enabled` |
-| `mongodb.image.tag` | `8.0.34-debian-12-p1` | Bitnami server image (`quay.io/duplocloud/mongodb`), linux/amd64 only |
+| `mongodb.image.tag` | `8.0.40-debian-12-p1` | Bitnami server image (`quay.io/duplocloud/mongodb`), linux/amd64 only |
 | `mongodb.updateStrategy` | `RollingUpdate`, `maxUnavailable: 1` | One pod holds the ReadWriteOnce volume, so the old pod stops before the new one starts. No `maxSurge`, since `mongodb.useStatefulSet` renders this onto a StatefulSet, which refuses that field |
 | `mongodb.initdbScripts` | `pin-fcv-7.0.js` | Runs once on an empty volume and sets feature compatibility version 7.0, so 0.2.24.3 (7.0.14) can still open the data |
 | `mongodb.auth.rootPassword` | `""` | MongoDB root password. Required for the Bitnami sub-chart unless `mongodb.auth.existingSecret` is set. The self-hosted provider reuses the release's existing password (the Bitnami Secret, then its own) when this is empty, and generates one on a fresh install. A fresh install with `secrets.existingSecret` needs it set to the password in that Secret's `MongoDB__ConnectionString`, and the render fails without it |
@@ -1053,15 +1118,15 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `mongodb.selfHosted.image.toolsTag` | `""` | Tools image for the bootstrap and the backup; empty means the server image, which carries `mongosh` and the database tools |
 | `mongodb.selfHosted.image.digest` / `toolsDigest` | `""` | Optional digest pins; when set they replace the tags |
 | `mongodb.selfHosted.hardenedImage.repository` | `quay.io/duplocloud/dhi-mongodb` | Mirror of the Docker Hardened Images MongoDB tags, kept apart from the upstream and Bitnami mirrors so the source of a tag is clear from its name |
-| `mongodb.selfHosted.hardenedImage.tag` | `8.0-debian13-e71410c07a58` | Hardened MongoDB 8.0 server image (bare `mongod`: no shell, no `mongosh`). The mirror's own tag for the pinned build, which never moves |
-| `mongodb.selfHosted.hardenedImage.toolsTag` | `8.0-debian13-compat-a51179ea3527` | Its compat flavor (`mongosh`, database tools, bash), by the same kind of tag |
-| `mongodb.selfHosted.hardenedImage.digest` / `toolsDigest` | the 8.0.38 builds | Digest pins for the two images. A digest replaces its tag when both are set, so a private mirror has to keep the same digests, or these two values have to be set to the mirror's. A mirror also needs `imagePullSecrets` for its registry |
+| `mongodb.selfHosted.hardenedImage.tag` | `8.0-debian13-a2d7c04c3796` | Hardened MongoDB 8.0 server image (bare `mongod`: no shell, no `mongosh`). The mirror's own tag for the pinned build, which never moves |
+| `mongodb.selfHosted.hardenedImage.toolsTag` | `8.0-debian13-compat-bd9a02c0d6fe` | Its compat flavor (`mongosh`, database tools, bash), by the same kind of tag |
+| `mongodb.selfHosted.hardenedImage.digest` / `toolsDigest` | the 8.0.40 builds | Digest pins for the two images. A digest replaces its tag when both are set, so a private mirror has to keep the same digests, or these two values have to be set to the mirror's. A mirror also needs `imagePullSecrets` for its registry |
 | `mongodb.selfHosted.extraArgs` | `[]` | Extra `mongod` arguments |
 | `clickhouse.enabled` | `true` | Deploy bundled ClickHouse and enable Audit Logs. Set to `false` to omit the bundled instance or to use an external audit store. Must be `true` when `langfuse-stack.enabled=true` |
 | `clickhouse.auth.password` | `""` | ClickHouse admin password. Auto-generated and persisted across upgrades if left empty |
 | `clickhouse.image.repository` | `quay.io/duplocloud/dhi-clickhouse-server` | Hardened ClickHouse server. The chart runs it itself. There is no Bitnami sub-chart |
-| `clickhouse.image.tag` | `25.8.33-debian13-5e67aabd16d6` | The mirror's tag for the pinned build. It does not move |
-| `clickhouse.image.digest` | `sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa` | Digest pin. When set, the pod pulls the digest and the tag is a label |
+| `clickhouse.image.tag` | `25.8.33-debian13-5c7ec375bb1c` | The mirror's tag for the pinned build. It does not move |
+| `clickhouse.image.digest` | `sha256:5c7ec375bb1c86c191fd7d2c568e2672b374129c212d0f0e63e7785af14d4524` | Digest pin. When set, the pod pulls the digest and the tag is a label |
 | `clickhouse.nodeSelector` | renders `global.nodeSelector` | Inherits `global.nodeSelector`. Set a map here only to override it. On a shared multi-tenant cluster the pod must be pinned, or it can land on another tenant's network-isolated nodes. A release pinned through the top-level `nodeSelector` alone fails to render with `clickhouse.enabled=true` until `global.nodeSelector` (or this key) is set |
 | `clickhouse.resources` | 500m CPU, 1024Mi memory request | The old Bitnami `medium` preset. Langfuse shares this pod for trace storage |
 | `clickhouse.persistence.storageClass` | `""` | StorageClass for a new ClickHouse claim. Empty uses `mongodb.persistence.storageClass` when this chart runs MongoDB (self-hosted or Bitnami), and otherwise the cluster's default StorageClass. An upgrade keeps the class on the installed claim. A different value here fails the render with the steps to recreate the StatefulSet |
@@ -1073,12 +1138,13 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `externalClickhouse.connectionUrl` | `""` | ADO.NET-style connection string for an external ClickHouse. Only read when `clickhouse.enabled=false` and `secrets.existingSecret` is unset |
 | `externalClickhouse.existingSecret` | `""` | Secret holding the connection string instead, read the same way the bundled ClickHouse is, and this works regardless of `secrets.existingSecret` |
 | `config.auditClickHouseRetentionDays` | `"90"` | Audit event row TTL in ClickHouse |
+| `config.auditIncludeGetRequests` | `true` | Also audit successful GET requests (`Audit__Http__IncludeGetRequests`). Writes and failed requests of any method are always audited. GET traffic is far higher than writes and shares the audit queue (10,000 events, oldest dropped when full, logged as a warning), so set it to `false` where that volume is a concern. The chart default is `true`; the backend's own default is `false`. The api-usage collector stream carries these events. A `backend.extraEnv` entry of the same name still wins |
 | `busyboxImage.repository` | `quay.io/duplocloud/dhi-busybox` | Hardened busybox (Docker Hardened Images `busybox:1-debian13`, multi-arch, mirrored to Quay under a `dhi-` name, so the source of a tag is clear from its name) for the MongoDB waits and the Bedrock subscription job's shell. Runs as uid 65532, read-only root, no capabilities |
 | `busyboxImage.tag` | `1-debian13` | busybox image tag |
 | `busyboxImage.digest` | `""` | Optional digest pin; replaces the tag when set |
 | `backend.waitForMongo.resources` | `10m/16Mi → 100m/32Mi` | CPU/memory for the backend's `wait-for-mongo` init container (in-cluster MongoDB only) |
 | `mongodbBackup.enabled` | `true` | Chart-managed nightly `mongodump` CronJob |
-| `mongodbBackup.image.registry` | `""` | Empty follows the provider. The self-hosted job uses its tools image. A Bitnami job uses `quay.io/duplocloud/mongodb:7.0.14-p1`. Set to pin a registry |
+| `mongodbBackup.image.registry` | `""` | Empty follows the provider. The self-hosted job uses its tools image. A Bitnami job uses `quay.io/duplocloud/mongodb:8.0.40-p1`. Set to pin a registry. With `tag` empty, that registry has to carry `8.0.40-p1` |
 | `mongodbBackup.image.repository` | `""` | Empty follows the provider. Set to pin a repository |
 | `mongodbBackup.image.tag` | `""` | Empty follows the provider. Set to pin a tag. See [MongoDB backup on arm64](#mongodb-backup-on-arm64--graviton-nodes) |
 | `mongodbBackup.image.pullPolicy` | `IfNotPresent` | Pull policy for the mongodump container |
@@ -1135,8 +1201,8 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `backend.serviceAccount.annotations` | `{}` | IRSA / Workload Identity / Pod Identity annotations |
 | `xterm.hostname` | `""` | XTerm hostname (leave empty to disable) |
 | `xterm.privileged` | `false` | Run the xterm container `privileged: true` instead of the default user-namespaced pod (uid 1001, no capabilities, no privilege escalation). Only for clusters that cannot run `hostUsers: false` pods; see [XTerm without privileged mode](#xterm-without-privileged-mode) |
-| `xterm.proxy.image.tag` | `v1.0.3` | SSO proxy application image tag (1.0.0 or later, the first version that runs the proxy as three containers) |
-| `xterm.proxy.nginxImage.tag` | `v1.0.3` | SSO proxy nginx image tag, the same version as `xterm.proxy.image.tag` |
+| `xterm.proxy.image.tag` | `v1.0.7` | SSO proxy application image tag (1.0.0 or later, the first version that runs the proxy as three containers) |
+| `xterm.proxy.nginxImage.tag` | `v1.0.7` | SSO proxy nginx image tag, the same version as `xterm.proxy.image.tag` |
 | `xterm.service.targetPort` | `8080` | Port the SSO proxy container listens on; the xterm Service and GKE health check target it. The image fixes nginx on 8080, so keep the default. Replaces `xterm.proxy.port`, which now fails the render |
 | `xterm.proxy.portalHost` | `""` | Portal URL for the proxy (CORS origin and token validation); defaults to `config.authFrontendBaseUrl`; must be a plain http(s) URL |
 | `xterm.proxy.backendUrl` | `http://localhost:6060` | URL the proxy forwards authenticated requests to; must be a plain http(s) URL |
@@ -1148,7 +1214,12 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `langfuseProxy.hostname` | `""` | Public hostname users reach Langfuse on, via the SSO proxy. Required when `langfuse-stack.enabled=true` |
 | `langfuseProxy.portalHost` | `""` (falls back to `config.authFrontendBaseUrl`) | The site that issues the user's login token. The proxy validates every token against `<portalHost>/admin/GetUserRoleInfo`, and also uses it as the default CSP `frame-ancestors` (who may embed Langfuse in an iframe). **Must be set explicitly on an INTEGRATED install that logs in through the DuploCloud portal** (`config.aiStudioIsMasterDisabled: false`): set it to the portal URL, e.g. `https://portal.example.com`. Left empty there, the proxy checks the token against the DuploCloud AI URL, which did not issue it, and every Langfuse login fails with `403 No Permission to view this page`. Leave it empty for STANDALONE, or INTEGRATED with DuploCloud AI's own login URL (`aiStudioIsMasterDisabled: true`): the fallback is correct there. See [Langfuse login on an INTEGRATED install](#langfuse-login-on-an-integrated-install) |
 | `langfuseProxy.exposePublicApi` | `false` | Expose Langfuse's `/api/public/*` (SDK ingestion **and** the key-authenticated read API) unauthenticated on the public hostname. Off by default: `duplo-agent` reaches langfuse-web's ClusterIP Service directly and needs nothing here. Enable only for a deliberate external integration |
-| `langfuseProxy.image.tag` | `duplo-ai-sso-helpdesk-bd129c34d932302d39f12745b02fe99f4cb94c41` | SSO proxy image tag. `v0.0.16` fails to embed Langfuse in an iframe (Google's OAuth challenge triggers `NS_ERROR_XFO_VIOLATION` when rendered in a frame) |
+| `langfuseProxy.image.tag` | `v1.0.7` | SSO proxy auth-app image tag (init renderer + `proxy-app`). Same three-container shape as `xterm.proxy`. Keep in lockstep with `langfuseProxy.nginxImage.tag` |
+| `langfuseProxy.nginxImage.tag` | `v1.0.7` | SSO proxy nginx image tag. The Service keeps port 80 and targets 8080 |
+| `langfuseProxy.service.targetPort` | `8080` | Port the nginx container listens on. The DHI image fixes nginx on 8080. An install that still carries `targetPort: 80` or probe `httpGet.port: 80` in stored values will keep failing probes after upgrade. Clear those overrides (or reset-then-reuse) when moving onto this chart |
+| `langfuseProxy.resources` | `{}` | CPU and memory for the nginx container (`proxy`). An install that sized this for the old single Flask container should move those limits to `appResources` |
+| `langfuseProxy.appResources` | `{}` | CPU and memory for the auth app container (`proxy-app`) |
+| `langfuseProxy.initResources` | `{}` | CPU and memory for the `proxy-render` init container |
 | `langfuseProxy.loginRedirectUrl` | `""` | Where unauthenticated browsers are sent for a token, including the trailing return-address parameter. Defaults to `<portalHost or config.authFrontendBaseUrl>/app/external-url-auth?redirectUrl=`: the portal form-POSTs the token it already holds, so there is no Google round-trip. The proxy hostname must be allow-listed there as an AI setting labelled `sso-proxy` |
 | `langfuseProxy.workspaceId` | `""` | Set for a standalone Langfuse that belongs to one workspace: the portal then also checks that workspace's `sso-proxy` settings. Leave empty for the Langfuse bundled with DuploCloud AI (global settings only) |
 | `langfuseProxy.backendUrl` | `""` | Override the upstream Langfuse URL (defaults to the bundled `<release>-langfuse-stack-web:3000`) |
@@ -1166,7 +1237,7 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `duploAgent.dind.egress.apiMode` | `enforce` | `CCA_DIND_DOCKER_API_MODE`. `audit` forwards unlisted Docker API endpoints and fields with an `AUDIT` log line (isolation and escape checks still apply); use it for a first rollout. Anything but `audit`/`enforce` fails the render |
 | `duploAgent.dind.egress.toolsResources` | requests `10m`/`16Mi`, limits `100m`/`64Mi` | Resources for the `cca-dind-tools` init container, which copies `/opt/cca-dind` from the agent image for the dind sidecar; set for namespaces whose `ResourceQuota` counts requests |
 | `duploAgent.dind.image.repository` | `quay.io/duplocloud/docker` | DinD daemon image repository (multi-arch, built from `docker.io/library/docker`) |
-| `duploAgent.dind.image.tag` | `29.9.3-dind-p3` | DinD daemon image tag (29.9.3-dind-p1 or newer for CVE-2024-41110) |
+| `duploAgent.dind.image.tag` | `29.10.2-dind-p2` | DinD daemon image tag (29.9.3-dind-p1 or newer for CVE-2024-41110) |
 | `duploAgent.dind.resources` | `250m/512Mi → 2/4Gi` | CPU/memory for the dind sidecar |
 | `duploAgent.dind.storage.sizeLimit` | `20Gi` | Node-local emptyDir size for `/var/lib/docker` |
 | `bootstrap.networkEgress.enabled` | `false` | Initial value of the Global **Enforce network egress** toggle (see [Network egress allowlist](#network-egress-allowlist)). The backend writes it (`Bootstrap__NetworkEgress__Enabled`) into its settings at startup only when no value is stored; after that the toggle on Admin → Agent Policies → Network Egress decides, both ways, on the next message — no redeploy — and this value is ignored. Must be an unquoted `true`/`false`: anything else fails the render, since the backend would refuse to start on it |
@@ -1202,14 +1273,15 @@ kubectl delete serviceaccount,role,rolebinding,configmap,job -n <NAMESPACE> \
 | `upgrader.bootstrap.enabled` | `false` | Off unless set, so an install or upgrade does not create the hook Role and cannot fail on it. `true` runs a post-install and post-upgrade hook Job that installs the `helpdesk-upgrader` release beside this one when nothing manages it yet, with a namespace-scoped ServiceAccount, Role, RoleBinding and values ConfigMap of its own that helm removes once the hook succeeds. Right after installing it, the hook starts the upgrader's first run as a Job from its CronJob, so a fresh install does not wait for the schedule. The identity running `helm install` or `helm upgrade` must hold every rule of the hook Role, since Kubernetes refuses a Role granting more than its creator holds. On a cluster serving `monitoring.coreos.com` or `gateway.networking.k8s.io`, a namespace `admin` holds those rules only when the CRDs aggregate into `admin`, and otherwise helm cannot create the hook Role and the release fails. `helm template` and a GitOps render without cluster lookups always include the hook when this is `true`, because `lookup` is empty there. The binary skips an existing `helpdesk-upgrader` release by name, so that render is harmless to the release, and the namespace-wide Role is recreated on each sync. See [Upgrader bootstrap hook cleanup](#upgrader-bootstrap-hook-cleanup) for a hook that failed |
 | `upgrader.bootstrap.mode` | `install-if-missing` | The only mode. Any other value fails the render |
 | `upgrader.bootstrap.releaseName` | `helpdesk-upgrader` | Name of the upgrader release the hook installs |
-| `upgrader.bootstrap.chartRef` / `bootstrapVersion` | `oci://quay.io/duplocloud/helpdesk-upgrader` / `0.6.28` | Upgrader chart the hook installs, and the version it installs, which also tags the hook image |
-| `upgrader.bootstrap.image.repository` / `digest` / `pullPolicy` | `quay.io/duplocloud/duplo-helpdesk-upgrader` / `""` / `IfNotPresent` | Hook image, tagged `bootstrapVersion` unless a digest pins it. A digest pins this hook image only. The upgrader chart is installed by `bootstrapVersion`. A mirror also sets `upgrader.bootstrap.values.image.repository`, so the upgrader the hook installs pulls from the mirror too |
+| `upgrader.bootstrap.chartRef` / `bootstrapVersion` | `oci://quay.io/duplocloud/duplo-ai-upgrader-chart` / `1.0.1` | Upgrader chart the hook installs, and the version it installs, which also tags the hook image |
+| `upgrader.bootstrap.image.repository` / `digest` / `pullPolicy` | `quay.io/duplocloud/duplo-ai-upgrader` / `""` / `IfNotPresent` | Hook image, tagged `bootstrapVersion` unless a digest pins it. A digest pins this hook image only. The upgrader chart is installed by `bootstrapVersion`. A mirror also sets `upgrader.bootstrap.values.image.repository`, so the upgrader the hook installs pulls from the mirror too |
 | `upgrader.bootstrap.values` | `{}` | Upgrader chart values, merged over the ones the hook computes (this release's name, its nodeSelector and tolerations, and the RBAC flags for the Roles this release renders) |
 | `upgrader.bootstrap.activeDeadlineSeconds` / `ttlSecondsAfterFinished` | `270` / `3600` | The hook Job fails at the deadline, under helm's default 5m timeout, so the deadline is the failure the release reports. `null` or `0` omits the bound. Kubernetes deletes the finished Job after the TTL |
 | `upgrader.bootstrap.resources` | requests `50m` CPU, `128Mi`, limits `500m` CPU, `512Mi` | Hook container resources |
 | `frontend.customConfig.enabled` | `false` | Serve custom UI branding config at `/custom-config/config.json` |
 | `frontend.customConfig.config` | `{}` | Branding JSON, rendered verbatim (see [Custom UI Branding](#custom-ui-branding)) |
 | `duploAgent.callbackBaseUrl` | `""` | Override `AGENT_CALLBACK_BASE_URL` on a **standalone** install (`config.aiStudioIsMasterDisabled=true`), e.g. `http://<release>-helpdesk-backend:60021` to keep the agent's callback in-cluster. Empty = `config.authFrontendBaseUrl`. **Warning:** the agent also passes this URL to skills as `DUPLO_HOST`, so it changes where skills send API calls too. The render fails on an integrated install (`aiStudioIsMasterDisabled=false`), where `DUPLO_HOST` must stay the portal (`config.duploMasterUrl`, which is then required), if the URL does not start with `http://` or `https://`, or if `duploAgent.extraEnv` also sets `AGENT_CALLBACK_BASE_URL`. A trailing `/` is stripped |
+| `helpdeskMcp.enabled` | `true` | Run the DuploCloud AI MCP server. The agent also gets its in-cluster address as `EXTENSION_TOOLS_MCP_URL`, which gives it the tools of platform extensions. To use another address, set that variable in `duploAgent.extraEnv`; an empty value turns extension tools off |
 | `duploAgent.apiAuth.enforce` | `false` | Inject `CCA_API_AUTH_TOKEN` into the agent so it **enforces** the bearer header (401 without it). The token itself is always minted; this only controls enforcement. Flip true once the backend is confirmed sending and every other agent caller has been audited. |
 | `secrets.agentApiAuthToken` | `""` | Explicit shared bearer token. Empty = auto-generate on first mint and reuse across upgrades. The token is always minted; set this to bring your own value or to rotate. |
 | `secrets.agentApiAuthTokenPrevious` | `""` | The token being replaced, during a rotation only (chart-managed Secret only — with `secrets.existingSecret` the previous token goes in your own Secret's `CCA_API_AUTH_TOKEN_PREVIOUS`). Both sides accept it on **inbound** requests and neither ever sends it, which is what stops a 401 while the backend and agent Deployments roll independently — mid-roll a pod holding the new token talks to a pod holding the old one, and a failed agent callback is a fail-closed deny on a human approval. Rotating takes **three** upgrades, not two: a rolled pod sends only its own current value, so going straight to (token=new, previous=old) still 401s when a rolled pod calls one that has not rolled yet. Every pod must accept the new value before any pod sends it — (1) `Previous=<new>, Token=<old>`, (2) `Previous=<old>, Token=<new>`, (3) `Previous=''` — letting both Deployments finish rolling between each step. |
@@ -1261,6 +1333,59 @@ Not covered: frontend, xterm, langfuse-proxy, Langfuse itself, the `bedrockSubsc
 `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`, not these variables; set it in `duploAgent.extraEnv` to the bundle path
 if the agent runs gcloud through the proxy.
 
+### Customizing pods: `extra*` values and customer-owned fields
+
+Every workload this chart renders can be customized from your own values file, with no post-render patching.
+Two kinds of value are involved, and the name tells you which.
+
+**`extra*` values add to what the chart already renders.** The chart's own entries (its init containers,
+volumes, mounts and environment) always render first and are never altered. Yours are appended after them,
+so a chart upgrade can change the chart's entries without touching yours.
+
+| Value | Appended to | Components |
+|---|---|---|
+| `extraInitContainers` | the pod's init containers | every Deployment and StatefulSet |
+| `extraVolumes` | the pod's volumes | every Deployment and StatefulSet |
+| `extraVolumeMounts` | the main application container's mounts | every Deployment and StatefulSet |
+| `extraEnv` | the main container's environment | backend, duploAgent, helpdeskMcp, coreMcp, collector, langfuseProxy, qdrant, installer |
+
+**Plain names are yours to set and replace the chart's default.** These are `priorityClassName`, `nodeSelector`,
+`tolerations`, `affinity`, `podSecurityContext`, `securityContext` and `resources`.
+xterm and ClickHouse set their security contexts in the chart and expose no `podSecurityContext` or
+`securityContext` value. `priorityClassName` is empty by default (the pod gets the cluster's default priority). It
+is also available on the `firstRunSetup`, `bedrockSubscription` and `mongodbBackup` Jobs, the ClickHouse Bitnami
+import Job (it shares `clickhouse.priorityClassName`) and the `upgrader.bootstrap` hook Job. Set
+`global.priorityClassName` to give every pod and Job the same class; a component's own `priorityClassName` wins
+over it. For self-hosted MongoDB the extra values and `priorityClassName` live under `mongodb.selfHosted`, and
+`priorityClassName` there also covers the Bitnami migration Job.
+
+Everything is off by default: with none of these values set, the rendered manifests are identical to a chart
+without them.
+
+Where a component has its own values key, set the value there. For example, to trust an internal CA on the
+frontend, which `global.customCA` does not cover, and run it at a mandatory priority class:
+
+```yaml
+frontend:
+  priorityClassName: best-effort-tier
+  extraVolumes:
+    - name: corp-ca
+      configMap:
+        name: corp-ca
+  extraVolumeMounts:
+    - name: corp-ca
+      mountPath: /etc/ssl/corp
+      readOnly: true
+```
+
+`global.customCA` stays the supported way to trust an extra CA. It builds one combined bundle and sets the
+right variable for each runtime. The `extra*` values are for anything it doesn't cover, such as another
+component or another layout, and you take on the runtime-specific details there.
+
+The init containers, volumes and mounts you add are not validated by the chart. Names must not collide with
+the chart's own (for example `custom-ca-bundle`, `custom-ca-source`), and extras on a component are not applied to
+its sidecars, only to the main container.
+
 ### Langfuse login on an INTEGRATED install
 
 On an INTEGRATED install where users sign in through the DuploCloud portal
@@ -1274,7 +1399,7 @@ langfuseProxy:
 ```
 
 The proxy calls `<portalHost>/admin/GetUserRoleInfo` with the user's token to check their role; by default only
-`Administrator` is let in (`langfuseProxy.extraEnv` `ALLOWED_ROLES`). When `portalHost` is empty it falls back to `config.authFrontendBaseUrl`, the DuploCloud AI
+`Administrator` is let in (`langfuseProxy.allowedRoles`; a values file that still sets `ALLOWED_ROLES` under `langfuseProxy.extraEnv` should move it there; until it does the container gets two `ALLOWED_ROLES` entries and the `extraEnv` one wins, since it renders last). When `portalHost` is empty it falls back to `config.authFrontendBaseUrl`, the DuploCloud AI
 URL. That site never issued the token, so the check fails and every user sees `403 No Permission to view this
 page`. The same value is the default CSP `frame-ancestors`, so it also lets the portal embed Langfuse in its
 iframe.
@@ -1397,6 +1522,17 @@ Requirements and caveats:
   and every sandboxed Bash command then fails before it runs with `bwrap: pivot_root: Operation
   not permitted`, which reads as a broken allowlist rather than a seccomp denial. `SYS_ADMIN` and
   `NET_ADMIN` are still required, and are already in `duploAgent.securityContext`.
+- **AppArmor on GKE and AKS, and user namespaces on Ubuntu 24.04.** GKE and AKS nodes run AppArmor, and
+  containerd's default profile denies the sandbox's mounts whatever capabilities the container holds: every
+  Bash command a ticket runs fails with `bwrap: Failed to make / slave: Permission denied`. So
+  `duploAgent.securityContext` sets `appArmorProfile.type: Unconfined` by default. It changes nothing on
+  Amazon Linux 2023 and Bottlerocket EKS nodes, which don't run AppArmor. The field needs Kubernetes 1.30. An
+  older cluster does not know the field, so there set `duploAgent.securityContext.appArmorProfile: null` and
+  add `container.apparmor.security.beta.kubernetes.io/duplo-agent: unconfined` to `duploAgent.podAnnotations`
+  instead. To keep the node's default profile on any cluster, set only
+  `duploAgent.securityContext.appArmorProfile: null`. Separately, Ubuntu 24.04 nodes deny unprivileged
+  user namespaces through `kernel.apparmor_restrict_unprivileged_userns=1` (`bwrap: setting up uid map:
+  Permission denied`), which no pod setting lifts; run AKS on Azure Linux 3. See [Azure (AKS)](#azure-aks).
 - **Why that mattered, not just tidiness.** `hostUsers: false` put the whole pod in a user
   namespace, and a user namespace idmaps every volume mount. NFS and EFS have no idmap support, so
   the `/data` volume could not be mounted: both `duplo-agent` and `dind` failed at container create
@@ -1546,7 +1682,7 @@ What to plan for around the move:
   ```shell
   PW=$(kubectl -n <ns> get secret <release>-mongodb-selfhosted -o jsonpath='{.data.MONGO_INITDB_ROOT_PASSWORD}' | base64 -d)
   kubectl -n <ns> run mongo-shell --rm -it --restart=Never --env=HOME=/tmp \
-    --image=quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-a51179ea3527 \
+    --image=quay.io/duplocloud/dhi-mongodb:8.0-debian13-compat-bd9a02c0d6fe \
     --overrides='{"spec":{"securityContext":{"runAsUser":999,"runAsGroup":999,"runAsNonRoot":true}}}' \
     --command -- mongosh "mongodb://<rootUser>:$PW@<release>-mongodb-selfhosted:27017/?authSource=admin"
   ```
@@ -1606,6 +1742,9 @@ Set it in **both** installs, with these also in place:
   An in-cluster MongoDB belongs to one cluster and cannot be shared; the render fails if one is enabled.
 - **The same file store, version, secrets and public address** in both installs. The file store has to be one
   that both clusters mount; a store that exists in one region only does not qualify.
+- **`firstRunSetup.enabled=false` in the second install.** The first-run hook calls this install's own backend,
+  which is a standby there, so the hook would fail and with it the install. The shared database is already seeded
+  by the first install.
 
 ### When the backend runs lease-gated
 
@@ -1652,9 +1791,6 @@ Either way an upgrade makes the service unavailable for one backend start.
 - **No preferred cluster.** Whichever backend takes the lease first is active, and it stays active until it stops.
   After a failover the active backend may be in a different region from the database's primary. Use the takeover
   route below to move it back.
-- **Do not enable `backend.podDisruptionBudget` with more than one backend pod.** A disruption budget counts
-  Ready pods, and only the active backend is Ready, so the budget never allows the active pod to be evicted and a
-  node drain waits on it indefinitely. The chart does not refuse the combination.
 - **`helm upgrade --wait` is a weaker check in these modes.** A standby is Ready (one pod per install), or the
   rollout is allowed to have every pod unavailable (several pods), so the wait returns before the new backend
   serves. Confirm with `/v1/aistudio/readyz` after an upgrade.
@@ -1873,14 +2009,14 @@ clickhouse:
 
 ## MongoDB backup on arm64 / Graviton nodes
 
-The Bitnami image the mongodb sub-chart runs (`mongodb.image`, `8.0.34-debian-12-p1`) is
+The Bitnami image the mongodb sub-chart runs (`mongodb.image`, `8.0.40-debian-12-p1`) is
 published for **linux/amd64 only**. mongod itself rarely notices — its PVC keeps it on one
 node — but the `mongodump` pod is recreated from scratch on every schedule and has no such
 anchor. On a mixed or Graviton cluster it eventually lands on an arm64 node and the pull
 fails:
 
 ```
-Failed to pull image "quay.io/duplocloud/mongodb:8.0.34-debian-12-p1":
+Failed to pull image "quay.io/duplocloud/mongodb:8.0.40-debian-12-p1":
   no match for platform in manifest: not found
 ```
 
@@ -1888,7 +2024,7 @@ DuploCloud surfaces that as the fault `Image '<image>' not found.`, which reads 
 tag — the tag is fine, the architecture isn't. The Job stays `Active` and retries forever, so
 backups silently stop.
 
-The backup CronJob therefore has its **own** image, `mongodbBackup.image`. Left empty, a Bitnami release uses the multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:7.0.14-p1`, linux/amd64 and linux/arm64). It ships `mongodump` and the CronJob overrides the image entrypoint.
+The backup CronJob therefore has its **own** image, `mongodbBackup.image`. Left empty, a Bitnami release uses the multi-arch MongoDB Inc build (`quay.io/duplocloud/mongodb:8.0.40-p1`, linux/amd64 and linux/arm64). It ships `mongodump` and the CronJob overrides the image entrypoint.
 
 In self-hosted mode the job runs the provider's tools image (same major version as the
 server). On the hardened images that build is linux/amd64 only, like the server, and the job

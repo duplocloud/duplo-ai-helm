@@ -24,6 +24,7 @@ the default embedding model, so a knowledge base can be created straight away. T
 AWS identity (duploAgent.serviceAccount.irsaRoleArn), not the backend's Bedrock role, and the backend embeds a probe
 string through the agent before it saves the model, so this step runs last and waits for the agent to come up.
 
+
 Every step finds its record by name (or endpoint) before creating it and never changes one that exists, so a
 re-run (Argo CD runs post-install hooks on every sync) is a no-op. The one exception is a System mapping that no
 LLM scope backs: the backend's own LlmModelSeeder can create that on a restart, and left alone it would make every
@@ -275,6 +276,7 @@ def azure_organization(env):
     return {"organizationName": (env.get("AZURE_FOUNDRY_ORG_NAME") or "").strip(),
             "industry": (env.get("AZURE_FOUNDRY_ORG_INDUSTRY") or "").strip(),
             "countryCode": (env.get("AZURE_FOUNDRY_ORG_COUNTRY") or "").strip().upper()}
+
 
 
 def azure_arm_token(env, api):
@@ -832,6 +834,7 @@ def ensure_embedding_model(api, spec, sleep):
                 raise RuntimeError(EMBED_HELP % (model_id, e))
             log("  the agent can't embed yet (attempt %d/%d); retrying in %ds" % (attempt, EMBED_ATTEMPTS, EMBED_PAUSE))
             sleep(EMBED_PAUSE)
+
 
 
 def wait_healthy(api, sleep, timeout=300):

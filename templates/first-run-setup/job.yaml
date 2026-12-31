@@ -42,6 +42,9 @@ spec:
         {{- end }}
     spec:
       restartPolicy: Never
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ $f.priorityClassName) }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       {{- if or (eq $provider "azurefoundry") (eq $provider "gcpvertex") (eq $provider "bedrock") }}
       {{- /* The Job needs a cloud identity (Bedrock model check, Foundry deployments, Vertex preflight), so it runs as
              the backend's service account, which IRSA or workload identity maps to the backend's cloud identity. On

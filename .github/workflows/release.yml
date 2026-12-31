@@ -140,6 +140,14 @@ jobs:
           set -euo pipefail
           ./scripts/guard-release-size.sh "helpdesk-${VERSION}.tgz"
 
+      # crane cannot reuse the credentials helm registry login stores in Helm's own config.
+      - name: Login to Quay for crane
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: quay.io
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_PASSWORD }}
+
       - name: Login to OCI registry
         run: |
           echo "${{ secrets.QUAY_PASSWORD }}" | helm registry login quay.io \
@@ -151,6 +159,12 @@ jobs:
           VERSION="${{ needs.validate-version.outputs.version }}"
           helm push helpdesk-${VERSION}.tgz oci://quay.io/duplocloud
           echo "✓ Chart pushed to oci://quay.io/duplocloud/helpdesk:${VERSION}"
+
+      - name: Install crane
+        run: ./.github/mongodb-images/install-crane.sh
+
+      - name: Copy chart to duplo-ai
+        run: ./scripts/publish-chart-copy.sh "${{ needs.validate-version.outputs.version }}"
 
       - name: Logout from OCI registry
         if: always()
@@ -185,12 +199,12 @@ jobs:
 
           **Install:**
           \`\`\`bash
-          helm install my-release oci://quay.io/duplocloud/helpdesk --version ${VERSION}
+          helm install my-release oci://quay.io/duplocloud/duplo-ai --version ${VERSION}
           \`\`\`
 
           **Upgrade:**
           \`\`\`bash
-          helm upgrade my-release oci://quay.io/duplocloud/helpdesk --version ${VERSION}
+          helm upgrade my-release oci://quay.io/duplocloud/duplo-ai --version ${VERSION}
           \`\`\`
 
           ## Changes

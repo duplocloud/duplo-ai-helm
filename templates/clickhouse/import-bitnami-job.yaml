@@ -49,6 +49,9 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       restartPolicy: Never
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ .Values.clickhouse.priorityClassName) }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       # The Bitnami pod ran as 1001:1001 with fsGroup 1001 and fsGroupChangePolicy Always, so the old volume is group
       # 1001 throughout and its root already matches: OnRootMismatch leaves it as it is.
       securityContext:

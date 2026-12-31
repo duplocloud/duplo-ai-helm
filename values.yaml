@@ -8,6 +8,7 @@ busyboxImage:
   pullPolicy: IfNotPresent
 global:
   nodeSelector: {}
+  priorityClassName: ''
   customCA:
     enabled: false
     existingConfigMap: ''
@@ -55,13 +56,13 @@ gracefulDrain:
 backend:
   image:
     repository: quay.io/duplocloud/backend
-    tag: 1.0.1
+    tag: 1.1.0
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
     image:
-      repository: mongo
-      tag: 8.3.13
+      repository: quay.io/duplocloud/mongodb
+      tag: 8.0.40-p1
       pullPolicy: IfNotPresent
     maxAttempts: 30
     retryDelaySeconds: 10
@@ -118,6 +119,10 @@ backend:
     name: ''
     irsaRoleArn: ''
     annotations: {}
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ''
   podAnnotations: {}
   podLabels: {}
   podSecurityContext:
@@ -161,8 +166,8 @@ backend:
     subPath: ''
 frontend:
   image:
-    repository: quay.io/duplocloud/duplo-ai-helpdesk-ui
-    tag: 1.0.1
+    repository: quay.io/duplocloud/duplo-ai-ui
+    tag: 1.1.0
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -191,6 +196,10 @@ frontend:
     initialDelaySeconds: 5
     periodSeconds: 10
     failureThreshold: 3
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ''
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
@@ -224,6 +233,7 @@ config:
   authIdpSyncOktaDomain: ''
   auditClickHouseTableName: audit_events
   auditClickHouseRetentionDays: '90'
+  auditIncludeGetRequests: true
 secrets:
   existingSecret: ''
   mongoDbConnectionString: ''
@@ -289,7 +299,7 @@ mongodb:
   image:
     registry: quay.io
     repository: duplocloud/mongodb
-    tag: 8.0.34-debian-12-p1
+    tag: 8.0.40-debian-12-p1
   updateStrategy:
     type: RollingUpdate
     rollingUpdate:
@@ -323,11 +333,15 @@ mongodb:
       pullPolicy: IfNotPresent
     hardenedImage:
       repository: quay.io/duplocloud/dhi-mongodb
-      tag: 8.0-debian13-e71410c07a58
-      toolsTag: 8.0-debian13-compat-a51179ea3527
-      digest: sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9
-      toolsDigest: sha256:a51179ea35275ef04c3ad956b6a04c51e0673d759287d0225d65bb09828e5e9a
+      tag: 8.0-debian13-a2d7c04c3796
+      toolsTag: 8.0-debian13-compat-bd9a02c0d6fe
+      digest: sha256:a2d7c04c3796f1f0e2c063b0384e91d52692f916f035e1461c0e6d261aed1bfb
+      toolsDigest: sha256:bd9a02c0d6feb0aa6525ac5cb752af588f231ba981be8e0066691baaf1baf13d
     extraArgs: []
+    extraVolumes: []
+    extraVolumeMounts: []
+    extraInitContainers: []
+    priorityClassName: ''
     resources:
       requests:
         cpu: 500m
@@ -342,6 +356,7 @@ mongodb:
     enabled: false
 mongodbBackup:
   enabled: true
+  priorityClassName: ''
   image:
     registry: ''
     repository: ''
@@ -374,10 +389,14 @@ mongodbBackup:
     resourcePolicy: keep
 clickhouse:
   enabled: true
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ''
   image:
     repository: quay.io/duplocloud/dhi-clickhouse-server
-    tag: 25.8.33-debian13-5e67aabd16d6
-    digest: sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa
+    tag: 25.8.33-debian13-5c7ec375bb1c
+    digest: sha256:5c7ec375bb1c86c191fd7d2c568e2672b374129c212d0f0e63e7785af14d4524
     pullPolicy: IfNotPresent
   tolerations: *id001
   podAnnotations: {}
@@ -411,6 +430,10 @@ externalClickhouse:
   existingSecretKey: Audit__ClickHouse__ConnectionString
 xterm:
   enabled: true
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ''
   hostname: ''
   replicaCount: 1
   service:
@@ -419,7 +442,7 @@ xterm:
     targetPort: 8080
   image:
     repository: quay.io/duplocloud/duplo-xterm
-    tag: 1.0.1
+    tag: 1.1.0
     pullPolicy: IfNotPresent
   privileged: false
   resources: {}
@@ -429,18 +452,18 @@ xterm:
   proxy:
     image:
       repository: quay.io/duplocloud/duplo-ai-sso-proxy
-      tag: v1.0.3
+      tag: v1.0.7
       pullPolicy: IfNotPresent
     nginxImage:
       repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
-      tag: v1.0.3
+      tag: v1.0.7
       pullPolicy: IfNotPresent
     backendUrl: http://localhost:6060
     portalHost: ''
     resources: {}
     appResources: {}
     initResources: {}
-    securityContext:
+    securityContext: &id002
       runAsNonRoot: true
       runAsUser: 65532
       runAsGroup: 65532
@@ -581,12 +604,16 @@ langfuseProxy:
   replicaCount: 1
   image:
     repository: quay.io/duplocloud/duplo-ai-sso-proxy
-    tag: duplo-ai-sso-helpdesk-bd129c34d932302d39f12745b02fe99f4cb94c41
+    tag: v1.0.7
+    pullPolicy: IfNotPresent
+  nginxImage:
+    repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
+    tag: v1.0.7
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
     port: 80
-    targetPort: 80
+    targetPort: 8080
   portalHost: ''
   loginRedirectUrl: ''
   workspaceId: ''
@@ -603,26 +630,31 @@ langfuseProxy:
     enabled: true
     frameAncestors: ''
   resources: {}
+  appResources: {}
+  initResources: {}
   livenessProbe:
     httpGet:
       path: /health
-      port: 80
+      port: http
     initialDelaySeconds: 10
     periodSeconds: 10
     failureThreshold: 3
   readinessProbe:
     httpGet:
       path: /health
-      port: 80
+      port: http
     initialDelaySeconds: 5
     periodSeconds: 10
     failureThreshold: 3
-  extraEnv:
-  - name: ALLOWED_ROLES
-    value: Administrator
+  allowedRoles: Administrator
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ''
   podAnnotations: {}
   podSecurityContext: {}
-  securityContext: {}
+  securityContext: *id002
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -721,7 +753,7 @@ duploAgent:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-agent
-    tag: 1.0.1
+    tag: 1.1.0
     pullPolicy: IfNotPresent
   replicaCount: 1
   terminationGracePeriodSeconds: 7200
@@ -809,9 +841,15 @@ duploAgent:
     annotations: {}
   rbac:
     create: false
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ''
   podAnnotations: {}
   podSecurityContext: {}
   securityContext:
+    appArmorProfile:
+      type: Unconfined
     capabilities:
       add:
       - SYS_ADMIN
@@ -827,7 +865,7 @@ duploAgent:
     enabled: true
     image:
       repository: quay.io/duplocloud/docker
-      tag: 29.9.3-dind-p3
+      tag: 29.10.2-dind-p2
       pullPolicy: IfNotPresent
     resources:
       requests:
@@ -859,8 +897,8 @@ duploAgent:
 slackBackend:
   enabled: false
   image:
-    repository: quay.io/duplocloud/ai-helpdesk-slack-backend
-    tag: 1.0.1
+    repository: quay.io/duplocloud/duplo-ai-slack-backend
+    tag: 1.1.0
     pullPolicy: IfNotPresent
   replicaCount: 1
   resources:
@@ -901,6 +939,10 @@ slackBackend:
       SLACK_APP_TOKEN: ''
       SLACK_BOT_TOKEN: ''
       DUPLO_SLACK_APP_PORTALS: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ''
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
@@ -910,8 +952,8 @@ slackBackend:
 teamsBackend:
   enabled: false
   image:
-    repository: quay.io/duplocloud/ai-helpdesk-ms-teams-backend
-    tag: 1.0.1
+    repository: quay.io/duplocloud/duplo-ai-teams-backend
+    tag: 1.1.0
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -962,6 +1004,10 @@ teamsBackend:
       MS_APP_TENANT_ID: ''
       TEAMS_MODAL_SECRET: ''
       DUPLO_SLACK_APP_PORTALS: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ''
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
@@ -972,8 +1018,8 @@ teamsBackend:
 helpdeskMcp:
   enabled: true
   image:
-    repository: quay.io/duplocloud/duplo-ai-helpdesk-mcp
-    tag: 1.0.1
+    repository: quay.io/duplocloud/duplo-ai-mcp
+    tag: 1.1.0
     pullPolicy: IfNotPresent
   replicaCount: 1
   service:
@@ -987,7 +1033,7 @@ helpdeskMcp:
       memory: 256Mi
     limits:
       cpu: 500m
-      memory: 512Mi
+      memory: 768Mi
   livenessProbe:
     failureThreshold: 2
     httpGet:
@@ -1010,6 +1056,10 @@ helpdeskMcp:
     initialDelaySeconds: 30
     periodSeconds: 10
   extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ''
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
@@ -1057,6 +1107,10 @@ coreMcp:
     initialDelaySeconds: 30
     periodSeconds: 10
   extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ''
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
@@ -1067,7 +1121,7 @@ collector:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-analytics-collector
-    tag: 1.0.1
+    tag: 1.1.0
     pullPolicy: IfNotPresent
   initContainer:
     enabled: true
@@ -1092,6 +1146,9 @@ collector:
     features:
     - reporting
     - billing
+    - extension_engagement
+    - entity_graph
+    - audit_api_usage
     sources:
       enabled: false
       definitions:
@@ -1121,6 +1178,8 @@ collector:
   extraEnv: []
   extraVolumes: []
   extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ''
   podAnnotations: {}
   podSecurityContext: {}
   securityContext: {}
@@ -1130,6 +1189,7 @@ collector:
   terminationGracePeriodSeconds: 30
 bedrockSubscription:
   enabled: true
+  priorityClassName: ''
   models:
   - anthropic.claude-sonnet-5-5
   - anthropic.claude-opus-5-5
@@ -1165,6 +1225,7 @@ bedrockSubscription:
   tolerations: []
 firstRunSetup:
   enabled: true
+  priorityClassName: ''
   workspaceName: devops
   embedding:
     enabled: true
@@ -1203,8 +1264,8 @@ firstRunSetup:
 installer:
   enabled: true
   image:
-    repository: quay.io/duplocloud/helpdesk-installer
-    tag: main-0f401169
+    repository: quay.io/duplocloud/duplo-ai-installer
+    tag: main-e3a25b95
     pullPolicy: IfNotPresent
   port: 8080
   licenseServerUrl: https://console.duplocloud.com
@@ -1245,6 +1306,10 @@ installer:
     timeoutSeconds: 5
     failureThreshold: 3
   extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ''
   podAnnotations: {}
   podSecurityContext:
     runAsNonRoot: true
@@ -1265,8 +1330,8 @@ qdrant:
   enabled: false
   image:
     repository: quay.io/duplocloud/dhi-qdrant
-    tag: 1.20.2-debian13-6bc2ad33d34f
-    digest: sha256:6bc2ad33d34ffb4f726ced46b4646333ca4974e7901b2fa634705e2f951c155c
+    tag: 1.20.4-debian13-ce7cfd8626bf
+    digest: sha256:ce7cfd8626bf60e7bab7469ef538b109d8cb2c6c267ff6d30fb2e0b4958785cd
     pullPolicy: IfNotPresent
   replicaCount: 1
   auth:
@@ -1292,6 +1357,10 @@ qdrant:
       cpu: 1000m
       memory: 2Gi
   extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  priorityClassName: ''
   podAnnotations: {}
   podSecurityContext:
     runAsNonRoot: true
@@ -1308,10 +1377,11 @@ upgrader:
     enabled: false
     mode: install-if-missing
     releaseName: helpdesk-upgrader
-    chartRef: oci://quay.io/duplocloud/helpdesk-upgrader
-    bootstrapVersion: 0.6.28
+    chartRef: oci://quay.io/duplocloud/duplo-ai-upgrader-chart
+    bootstrapVersion: 1.0.1
+    priorityClassName: ''
     image:
-      repository: quay.io/duplocloud/duplo-helpdesk-upgrader
+      repository: quay.io/duplocloud/duplo-ai-upgrader
       digest: ''
       pullPolicy: IfNotPresent
     values: {}

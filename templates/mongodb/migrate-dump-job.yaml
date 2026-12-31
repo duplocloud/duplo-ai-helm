@@ -50,6 +50,9 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       restartPolicy: Never
+      {{- with include "duplo-ai-helpdesk.priorityClassName" (list $ $sh.priorityClassName) }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       securityContext:
         fsGroup: 999
         runAsNonRoot: true

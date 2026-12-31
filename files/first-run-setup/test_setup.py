@@ -43,6 +43,7 @@ class FakeClientError(Exception):
         self.response = {"Error": {"Code": code, "Message": message}}
 
 
+
 class FakeBackend:
     """Collections keyed by lowercase name, names lowercased on create, like the real backend."""
 
