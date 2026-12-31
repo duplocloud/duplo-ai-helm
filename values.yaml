@@ -61,8 +61,8 @@ backend:
   initContainer:
     enabled: true
     image:
-      repository: mongo
-      tag: 8.3.13
+      repository: quay.io/duplocloud/mongodb
+      tag: 8.0.40-p1
       pullPolicy: IfNotPresent
     maxAttempts: 30
     retryDelaySeconds: 10
@@ -299,7 +299,7 @@ mongodb:
   image:
     registry: quay.io
     repository: duplocloud/mongodb
-    tag: 8.0.34-debian-12-p1
+    tag: 8.0.40-debian-12-p1
   updateStrategy:
     type: RollingUpdate
     rollingUpdate:
@@ -333,10 +333,10 @@ mongodb:
       pullPolicy: IfNotPresent
     hardenedImage:
       repository: quay.io/duplocloud/dhi-mongodb
-      tag: 8.0-debian13-e71410c07a58
-      toolsTag: 8.0-debian13-compat-a51179ea3527
-      digest: sha256:e71410c07a58c1860ef488db0188b2c2b8f8ec701934aae1205b75e54e384dd9
-      toolsDigest: sha256:a51179ea35275ef04c3ad956b6a04c51e0673d759287d0225d65bb09828e5e9a
+      tag: 8.0-debian13-a2d7c04c3796
+      toolsTag: 8.0-debian13-compat-bd9a02c0d6fe
+      digest: sha256:a2d7c04c3796f1f0e2c063b0384e91d52692f916f035e1461c0e6d261aed1bfb
+      toolsDigest: sha256:bd9a02c0d6feb0aa6525ac5cb752af588f231ba981be8e0066691baaf1baf13d
     extraArgs: []
     extraVolumes: []
     extraVolumeMounts: []
@@ -395,8 +395,8 @@ clickhouse:
   priorityClassName: ''
   image:
     repository: quay.io/duplocloud/dhi-clickhouse-server
-    tag: 25.8.33-debian13-5e67aabd16d6
-    digest: sha256:5e67aabd16d6d7b3c2ec681aa138b210b9cedb31c6132a6d89df422f8b8e6ffa
+    tag: 25.8.33-debian13-5c7ec375bb1c
+    digest: sha256:5c7ec375bb1c86c191fd7d2c568e2672b374129c212d0f0e63e7785af14d4524
     pullPolicy: IfNotPresent
   tolerations: *id001
   podAnnotations: {}
@@ -452,11 +452,11 @@ xterm:
   proxy:
     image:
       repository: quay.io/duplocloud/duplo-ai-sso-proxy
-      tag: v1.0.3
+      tag: v1.0.7
       pullPolicy: IfNotPresent
     nginxImage:
       repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
-      tag: v1.0.3
+      tag: v1.0.7
       pullPolicy: IfNotPresent
     backendUrl: http://localhost:6060
     portalHost: ''
@@ -604,11 +604,11 @@ langfuseProxy:
   replicaCount: 1
   image:
     repository: quay.io/duplocloud/duplo-ai-sso-proxy
-    tag: v1.0.4
+    tag: v1.0.7
     pullPolicy: IfNotPresent
   nginxImage:
     repository: quay.io/duplocloud/duplo-ai-sso-proxy-nginx
-    tag: v1.0.4
+    tag: v1.0.7
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -860,7 +860,7 @@ duploAgent:
     enabled: true
     image:
       repository: quay.io/duplocloud/docker
-      tag: 29.9.3-dind-p3
+      tag: 29.10.2-dind-p2
       pullPolicy: IfNotPresent
     resources:
       requests:
@@ -1028,7 +1028,7 @@ helpdeskMcp:
       memory: 256Mi
     limits:
       cpu: 500m
-      memory: 512Mi
+      memory: 768Mi
   livenessProbe:
     failureThreshold: 2
     httpGet:
@@ -1321,7 +1321,7 @@ installer:
   enabled: true
   image:
     repository: quay.io/duplocloud/duplo-ai-installer
-    tag: main-0d510f60
+    tag: main-e3a25b95
     pullPolicy: IfNotPresent
   port: 8080
   licenseServerUrl: ''
@@ -1386,8 +1386,8 @@ qdrant:
   enabled: false
   image:
     repository: quay.io/duplocloud/dhi-qdrant
-    tag: 1.20.2-debian13-6bc2ad33d34f
-    digest: sha256:6bc2ad33d34ffb4f726ced46b4646333ca4974e7901b2fa634705e2f951c155c
+    tag: 1.20.4-debian13-ce7cfd8626bf
+    digest: sha256:ce7cfd8626bf60e7bab7469ef538b109d8cb2c6c267ff6d30fb2e0b4958785cd
     pullPolicy: IfNotPresent
   replicaCount: 1
   auth:
