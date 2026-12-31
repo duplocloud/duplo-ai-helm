@@ -82,6 +82,12 @@ spec:
               value: {{ $console.channelsBaseUrl | quote }}
             - name: CHANNELS_BUCKET
               value: {{ $console.channelsBucket | quote }}
+            {{- /* Accepted in addition to CHANNELS_BUCKET, so the selected console's own bucket is always accepted.
+                   Set per install. It does not follow licensing.console. */}}
+            {{- with .Values.installer.channelsBuckets }}
+            - name: CHANNELS_BUCKETS
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.installer.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

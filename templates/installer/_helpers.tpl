@@ -65,12 +65,16 @@ key that is set overrides that one field of the block, and each empty key takes 
 only some keys (accepted before DUPLOAI-6193) still render. "filled" lists the installer keys taken from the block when
 a set key names something other than the block, for the NOTES warning. While installer.licenseServerUrl names a console
 other than the block's, a backend.extraEnv Licensing__TrustDevLicenseServer gives the trust flag. A missing block, a
-missing field, a mismatched backend.extraEnv console entry, or an installer.extraEnv console variable fails.
+missing field, a mismatched backend.extraEnv console entry, or an installer.extraEnv entry naming a console variable
+or CHANNELS_BUCKETS fails.
 */}}
 {{- define "duplo-ai-helpdesk.licenseConsole" -}}
 {{- range .Values.installer.extraEnv -}}
 {{- if eq (include "duplo-ai-helpdesk.isInstallerConsoleEnvName" .) "true" -}}
 {{- fail (printf "installer.extraEnv cannot set %s. The license console comes from licensing.console" .name) -}}
+{{- end -}}
+{{- if eq (.name | toString) "CHANNELS_BUCKETS" -}}
+{{- fail "installer.extraEnv cannot set CHANNELS_BUCKETS. Set installer.channelsBuckets" -}}
 {{- end -}}
 {{- end -}}
 {{- $licensing := .Values.licensing | default dict -}}
